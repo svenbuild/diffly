@@ -119,6 +119,11 @@ export function createLargeFileDiff<LAnnotation>(
       : Math.max(OVERSCROLL_PX, distance + host.clientHeight)
   }
 
+  function forgetMeasuredHeights() {
+    // The library's public way to recompute the total height in place.
+    fileDiff.invalidateEditSessionLayout()
+  }
+
   function handlePointerDown(event: PointerEvent) {
     selectedAll = false
     if (!event.shiftKey) {
@@ -153,9 +158,10 @@ export function createLargeFileDiff<LAnnotation>(
       }
       lineHeight = nextLineHeight
       fileDiff.setMetrics({ lineHeight })
-      // The library's public way to recompute the total height in place.
-      fileDiff.invalidateEditSessionLayout()
+      forgetMeasuredHeights()
     },
+    /** For a change that shows or hides rows inside the diff. */
+    forgetMeasuredHeights,
     dispose() {
       host.removeEventListener('pointerdown', handlePointerDown)
       host.removeEventListener('scroll', handleScroll)

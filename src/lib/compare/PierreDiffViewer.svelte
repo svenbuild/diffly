@@ -713,6 +713,7 @@
       lastReviewRenderKey = reviewRenderKey
       if (!isInitial) {
         renderedOptions = null
+        largeFile?.forgetMeasuredHeights()
         void renderDiff()
       }
     }
