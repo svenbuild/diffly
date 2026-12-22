@@ -1,7 +1,7 @@
 {
   "name": "diffly",
   "private": true,
-  "version": "0.2.4",
+  "version": "0.2.5-rc.1",
   "description": "Desktop diff tool for Windows, macOS, and Linux.",
   "license": "GPL-3.0-only",
   "type": "module",
@@ -107,7 +107,7 @@
       "provider": "github",
       "owner": "svenbuild",
       "repo": "diffly",
-      "releaseType": "release"
+      "releaseType": "prerelease"
     },
     "afterPack": "scripts/set-windows-icon.cjs"
   }

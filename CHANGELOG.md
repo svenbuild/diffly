@@ -1,5 +1,30 @@
 # Changelog
 
+## Diffly v0.2.5-rc.1
+
+Released: 2026-12-23
+
+This is a prerelease for testing the faster compares, editor and search before the next stable release.
+
+### Highlights
+
+- Files with more than 1,000 lines open and scroll much faster. A file with 35,000 lines shows its first rows after 0.9 s instead of 8.4 s.
+- Typing in the editor no longer lags in large files. One key press in a file with 5,000 lines takes 32 ms instead of 742 ms.
+- Search in a Git working tree with 60 changed files takes 0.4 s instead of 12 s.
+- Comparing two folders with 10,000 files each takes about half the time.
+- Search now also finds matches in commits and in compares between branches.
+- Fixed an error dialog that appeared when a file that had been open in the editor changed after a new compare.
+- Git changes of files with umlauts or emoji in their names are shown again, also for renamed files and in commits.
+- A folder compare now finishes when a file is deleted while it runs.
+
+### Validation
+
+- `npm run build`
+- `npm run check`
+- `npm run test:unit`
+
+**Full Changelog**: https://github.com/svenbuild/diffly/compare/v0.2.4...v0.2.5-rc.1
+
 ## Diffly v0.2.4
 
 Released: 2026-06-22
