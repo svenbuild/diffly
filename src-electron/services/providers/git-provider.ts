@@ -18,6 +18,7 @@ import type {
   DiffSessionRecordLike,
   ProviderEntryData,
   ProviderSessionData,
+  SearchTextReader,
 } from '../diff/provider'
 import {
   buildFileDiffFromGit,
@@ -41,14 +42,17 @@ import {
   readOnlyEntryCapabilities,
 } from '../diff/capabilities'
 import {
+  decodeDocument,
   encodeDocument,
   hasTrailingNewline,
   readLocalDocument,
+  readLocalDocumentText,
   readMemoryDocument,
 } from '../documents/document-reader'
 import { revisionsEqual } from '../documents/document-revision'
 import { StaleDocumentError, writeLocalDocument } from '../documents/document-writer'
 import { readUnmergedStages, type UnmergedStage } from '../conflicts/conflict-index'
+import { fileContentsCache } from '../file-contents-cache'
 
 const GIT_ENTRY_OPTIONS = {
   maxStdoutBytes: 1024 * 1024 * 8,
@@ -58,6 +62,12 @@ const GIT_ENTRY_OPTIONS = {
 const GIT_OPTIONAL_HEAD_OPTIONS = {
   ...GIT_ENTRY_OPTIONS,
   allowNonZeroExit: true,
+}
+
+// Room for the index of a very large repository.
+const INDEX_LISTING_OPTIONS = {
+  ...GIT_ENTRY_OPTIONS,
+  maxStdoutBytes: 1024 * 1024 * 256,
 }
 
 const GIT_DIFF_ENTRY_ARGS = [
@@ -130,6 +140,15 @@ export class GitProvider implements DiffSessionProvider {
     return openGitDocument(session, target)
   }
 
+  createSearchReader(session: DiffSessionRecordLike): SearchTextReader {
+    // One listing for the whole search instead of one git process per file.
+    let index: ReturnType<typeof readIndexOids> | null = null
+    return (target) => readGitSearchText(session, target, (repositoryRoot) => {
+      index ??= readIndexOids(repositoryRoot)
+      return index
+    })
+  }
+
   saveDocument(
     session: DiffSessionRecordLike,
     request: SaveDocumentRequest,
@@ -161,6 +180,7 @@ export class GitProvider implements DiffSessionProvider {
   }
 
   dispose(session: DiffSessionRecordLike): void {
+    fileContentsCache.clear()
     if (session.source.kind === 'git') {
       // Kills the repository's cat-file --batch process. Other sessions on
       // the same repository lazily respawn it on their next request.
@@ -369,6 +389,65 @@ async function openGitDocument(
   )
 }
 
+// Resolves targets like openGitDocument, but skips the index revision, which
+// only editing needs and which costs one git process per file.
+async function readGitSearchText(
+  session: DiffSessionRecordLike,
+  target: DocumentTarget,
+  getIndexOids: (repositoryRoot: string) => Promise<Map<string, string>>,
+) {
+  const entry = session.entryData.get(target.kind === 'scratch' ? target.sourceEntryId : target.entryId)
+  if (entry?.kind === 'gitWorkingTree') {
+    if (target.kind === 'gitWorktree') {
+      return readLocalDocumentText(resolveRepositoryRelativePath(entry.repositoryRoot, entry.path))
+    }
+    if (target.kind === 'gitIndex') {
+      const oid = (await getIndexOids(entry.repositoryRoot)).get(entry.path)
+      if (!oid) throw new Error('The file is no longer present in the Git index.')
+      return readBlobText(entry.repositoryRoot, oid)
+    }
+    if (target.kind === 'scratch') {
+      const source = resolveWorkingTreeScratchSource(entry, target.sourceSide)
+      return source.kind === 'worktree'
+        ? readLocalDocumentText(resolveRepositoryRelativePath(entry.repositoryRoot, source.path))
+        : readBlobText(entry.repositoryRoot, source.oid)
+    }
+  }
+  if (entry?.kind === 'gitRef' && target.kind === 'scratch') {
+    const oid = target.sourceSide === 'left' ? entry.srcOid : entry.dstOid
+    if (oid) return readBlobText(entry.repositoryRoot, oid)
+  }
+  return (await openGitDocument(session, target)).contents
+}
+
+async function readBlobText(repositoryRoot: string, oid: string) {
+  // A blob id already identifies its contents.
+  const key = `blob:${repositoryRoot}`
+  const cached = fileContentsCache.get(`${key}:${oid}`, oid)
+  if (cached) return decodeDocument(cached).contents
+  const bytes = await readGitBlob(repositoryRoot, oid)
+  fileContentsCache.set(`${key}:${oid}`, oid, bytes)
+  return decodeDocument(bytes).contents
+}
+
+async function readGitBlob(repositoryRoot: string, oid: string) {
+  const object = await readGitObjectByOid(repositoryRoot, oid)
+  if (object.kind !== 'object' || object.type !== 'blob') {
+    throw new Error('Git blob was not found.')
+  }
+  return object.bytes
+}
+
+async function readIndexOids(repositoryRoot: string) {
+  const { stdout } = await runGit(repositoryRoot, ['ls-files', '--stage', '-z'], INDEX_LISTING_OPTIONS)
+  const oids = new Map<string, string>()
+  for (const record of stdout.split('\0')) {
+    const match = /^\d{6} ([0-9a-f]{40}) 0\t([\s\S]+)$/i.exec(record)
+    if (match) oids.set(match[2]!, match[1]!)
+  }
+  return oids
+}
+
 async function saveGitDocument(
   session: DiffSessionRecordLike,
   request: SaveDocumentRequest,
@@ -454,12 +533,8 @@ async function openGitBlob(
   indexOid: string | null,
   mode: number | null = null,
 ) {
-  const object = await readGitObjectByOid(repositoryRoot, oid)
-  if (object.kind !== 'object' || object.type !== 'blob') {
-    throw new Error('Git blob was not found.')
-  }
   return readMemoryDocument({
-    bytes: object.bytes,
+    bytes: await readGitBlob(repositoryRoot, oid),
     target,
     displayPath: path,
     readOnly,

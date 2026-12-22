@@ -12,9 +12,9 @@ import type { DocumentService } from '../documents/document-service'
 import { revisionsEqual } from '../documents/document-revision'
 import type { OperationJournal } from '../review/operation-journal'
 import { SearchJobStore, type SearchJob } from './search-job-store'
-import { createSearchMatcher, pathMatchesFilter, replaceSearchMatches } from './search-matcher'
+import { createSearchMatcher, createTextFilter, pathMatchesFilter, replaceSearchMatches } from './search-matcher'
 
-const SEARCH_CONCURRENCY = 4
+const READ_AHEAD_DOCUMENTS = 16
 
 export class SearchService {
   private readonly sessions: DiffSessionService
@@ -122,52 +122,73 @@ export class SearchService {
     documents: SearchDocumentDescriptor[],
     matcher: ReturnType<typeof createSearchMatcher>,
   ) {
-    let cursor = 0
-    const lineScopes = new Map<string, Promise<LineScopes>>()
-    const worker = async () => {
-      while (!job.cancelled) {
-        const index = cursor
-        cursor += 1
-        const descriptor = documents[index]
-        if (!descriptor) return
+    try {
+      const readText = this.sessions.createSearchReader(sessionId)
+      const mayMatch = createTextFilter(query)
+      const lineScopes = new Map<string, Promise<LineScopes>>()
+      const load = async (descriptor: SearchDocumentDescriptor) => {
         try {
-          const document = await this.sessions.openDocument(descriptor.target)
+          const contents = await readText(descriptor.target)
           const allowed = query.scope === 'all'
             ? null
             : await getLineScopes(this.sessions, lineScopes, sessionId, descriptor.entryId)
-          for (const line of iterateLines(document.contents)) {
-            if (job.cancelled) return
-            if (allowed && !lineAllowed(allowed, descriptor.side, line.lineNumber, query.scope)) continue
-            const lineMatches = matcher(line.text)
-            for (const match of lineMatches) {
-              const result: SearchMatch = {
-                id: `${descriptor.entryId}:${descriptor.side}:${line.lineNumber}:${match.startColumn}`,
-                entryId: descriptor.entryId,
-                path: descriptor.path,
-                target: descriptor.target,
-                side: descriptor.side,
-                lineNumber: line.lineNumber,
-                startColumn: match.startColumn,
-                endColumn: match.endColumn,
-                preview: line.text.slice(0, 1000),
-              }
-              job.matches.push(result)
-              job.totalMatches += 1
-              await this.jobs.waitForCapacity(job)
-            }
-          }
+          return { contents, allowed }
         } catch (error) {
-          if (!job.error) job.error = error instanceof Error ? error.message : String(error)
-        } finally {
-          job.scannedDocuments += 1
+          return { error: error instanceof Error ? error.message : String(error) }
         }
       }
-    }
 
-    try {
-      await Promise.all(Array.from({ length: Math.min(SEARCH_CONCURRENCY, documents.length) }, worker))
+      // Reads run ahead in parallel, results stay in document order.
+      const loading: Array<ReturnType<typeof load>> = []
+      let nextLoad = 0
+      for (const descriptor of documents) {
+        while (loading.length < READ_AHEAD_DOCUMENTS && nextLoad < documents.length) {
+          loading.push(load(documents[nextLoad]!))
+          nextLoad += 1
+        }
+        const loaded = (await loading.shift())!
+        if (job.cancelled) return
+        if (loaded.error !== undefined) {
+          job.error ??= loaded.error
+        } else if (mayMatch(loaded.contents)) {
+          await this.collectMatches(job, query, descriptor, loaded.contents, loaded.allowed, matcher)
+        }
+        job.scannedDocuments += 1
+      }
+    } catch (error) {
+      job.error ??= error instanceof Error ? error.message : String(error)
     } finally {
       job.done = true
+    }
+  }
+
+  private async collectMatches(
+    job: SearchJob,
+    query: ComparisonSearchQuery,
+    descriptor: SearchDocumentDescriptor,
+    contents: string,
+    allowed: LineScopes | null,
+    matcher: ReturnType<typeof createSearchMatcher>,
+  ) {
+    for (const line of iterateLines(contents)) {
+      if (job.cancelled) return
+      if (allowed && !lineAllowed(allowed, descriptor.side, line.lineNumber, query.scope)) continue
+      for (const match of matcher(line.text)) {
+        const result: SearchMatch = {
+          id: `${descriptor.entryId}:${descriptor.side}:${line.lineNumber}:${match.startColumn}`,
+          entryId: descriptor.entryId,
+          path: descriptor.path,
+          target: descriptor.target,
+          side: descriptor.side,
+          lineNumber: line.lineNumber,
+          startColumn: match.startColumn,
+          endColumn: match.endColumn,
+          preview: line.text.slice(0, 1000),
+        }
+        job.matches.push(result)
+        job.totalMatches += 1
+        if (!this.jobs.hasCapacity(job)) await this.jobs.waitForCapacity(job)
+      }
     }
   }
 }
@@ -279,14 +300,19 @@ function sideMatchesScope(side: 'left' | 'right', scope: ComparisonSearchQuery['
   return true
 }
 
-function* iterateLines(contents: string) {
+export function* iterateLines(contents: string) {
   let lineNumber = 1
   let start = 0
-  for (let index = 0; index <= contents.length; index += 1) {
-    if (index !== contents.length && contents[index] !== '\n' && contents[index] !== '\r') continue
-    yield { lineNumber, text: contents.slice(start, index) }
-    if (contents[index] === '\r' && contents[index + 1] === '\n') index += 1
-    start = index + 1
+  let lineFeed = contents.indexOf('\n')
+  let carriageReturn = contents.indexOf('\r')
+  while (lineFeed >= 0 || carriageReturn >= 0) {
+    const endsWithReturn = carriageReturn >= 0 && (lineFeed < 0 || carriageReturn < lineFeed)
+    const end = endsWithReturn ? carriageReturn : lineFeed
+    yield { lineNumber, text: contents.slice(start, end) }
+    start = endsWithReturn && lineFeed === end + 1 ? end + 2 : end + 1
+    if (lineFeed >= 0 && lineFeed < start) lineFeed = contents.indexOf('\n', start)
+    if (carriageReturn >= 0 && carriageReturn < start) carriageReturn = contents.indexOf('\r', start)
     lineNumber += 1
   }
+  yield { lineNumber, text: contents.slice(start) }
 }

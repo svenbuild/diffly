@@ -15,6 +15,7 @@ import type {
 import type {
   DiffSessionProvider,
   ProviderEntryData,
+  SearchTextReader,
 } from './provider'
 
 export interface DiffSessionMetadata {
@@ -156,6 +157,12 @@ export class DiffSessionService {
       throw new Error('Documents are unavailable for this source.')
     }
     return session.provider.openDocument(session, target)
+  }
+
+  createSearchReader(sessionId: string): SearchTextReader {
+    const session = this.getSession(sessionId)
+    return session.provider.createSearchReader?.(session) ??
+      (async (target) => (await this.openDocument(target)).contents)
   }
 
   saveDocument(request: SaveDocumentRequest): Promise<EditableDocument> {

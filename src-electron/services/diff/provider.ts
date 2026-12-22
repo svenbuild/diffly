@@ -24,6 +24,8 @@ export interface DiffSessionProvider {
     session: DiffSessionRecordLike,
     target: DocumentTarget,
   ): Promise<EditableDocument>
+  /** Reads the same contents as openDocument, for one search over many documents. */
+  createSearchReader?(session: DiffSessionRecordLike): SearchTextReader
   saveDocument?(
     session: DiffSessionRecordLike,
     request: SaveDocumentRequest,
@@ -35,6 +37,8 @@ export interface DiffSessionProvider {
   ): Promise<void>
   dispose?(session: DiffSessionRecordLike): void
 }
+
+export type SearchTextReader = (target: DocumentTarget) => Promise<string>
 
 export interface ProviderSessionData {
   entries: DiffEntry[]

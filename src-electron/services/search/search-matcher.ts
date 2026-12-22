@@ -2,6 +2,7 @@ import type { ComparisonSearchQuery } from '../../../src/lib/search-types'
 
 const MAX_REGEX_LENGTH = 256
 const MAX_MATCHES_PER_LINE = 10_000
+const WORD_CHARACTER = /[\p{L}\p{N}_]/u
 
 export interface LineMatch {
   startColumn: number
@@ -28,6 +29,14 @@ export function createSearchMatcher(query: ComparisonSearchQuery) {
     }
     return matches
   }
+}
+
+/** Cheap check over a whole text: false means that no line can match. */
+export function createTextFilter(query: ComparisonSearchQuery) {
+  if (query.regex) return () => true
+  if (query.caseSensitive) return (contents: string) => contents.includes(query.text)
+  const needle = query.text.toLocaleLowerCase()
+  return (contents: string) => contents.toLocaleLowerCase().includes(needle)
 }
 
 export function replaceSearchMatches(line: string, query: ComparisonSearchQuery, replacement: string) {
@@ -133,6 +142,5 @@ function globToRegExp(glob: string) {
 }
 
 function isWordBoundary(line: string, start: number, end: number) {
-  const word = /[\p{L}\p{N}_]/u
-  return !word.test(line[start - 1] ?? '') && !word.test(line[end] ?? '')
+  return !WORD_CHARACTER.test(line[start - 1] ?? '') && !WORD_CHARACTER.test(line[end] ?? '')
 }

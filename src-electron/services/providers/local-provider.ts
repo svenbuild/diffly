@@ -22,6 +22,7 @@ import type {
   DiffSessionRecordLike,
   ProviderEntryData,
   ProviderSessionData,
+  SearchTextReader,
 } from '../diff/provider'
 import {
   buildFileDiff,
@@ -30,7 +31,7 @@ import {
 import { runDirectoryCompare, type CompareWorkerFactory } from './directory-compare-runner'
 import type { CachedDirectoryEntry } from './directory-entry-compare'
 import { localEntryCapabilities } from '../diff/capabilities'
-import { readLocalDocument } from '../documents/document-reader'
+import { readLocalDocument, readLocalDocumentText } from '../documents/document-reader'
 import { writeLocalDocument } from '../documents/document-writer'
 import { fileContentsCache, fileContentsKey } from '../file-contents-cache'
 
@@ -120,6 +121,11 @@ export class LocalProvider implements DiffSessionProvider {
       ...document,
       readOnly: target.kind === 'scratch',
     }))
+  }
+
+  createSearchReader(session: DiffSessionRecordLike): SearchTextReader {
+    return async (target) =>
+      readLocalDocumentText(resolveLocalDocument(session, target).path)
   }
 
   dispose() {
