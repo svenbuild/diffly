@@ -13,7 +13,9 @@ import type { WorkerPoolManager } from '@pierre/diffs/worker'
 // the DOM. Smaller files render completely, which is fast enough.
 export const LARGE_FILE_LINE_COUNT = 1000
 
-const OVERSCROLL_PX = 1000
+// The editor can only draw a caret in rendered rows, and Page Down moves it by
+// up to one window height.
+const overscrollPx = () => Math.max(1000, window.innerHeight)
 // How far a plain caret keeps its row rendered, so that scrolling and then
 // Shift+clicking still selects everything in between.
 const CARET_KEEP_DISTANCE_PX = 20_000
@@ -99,7 +101,7 @@ function createWindow(host: HTMLElement) {
     container.style.minHeight = '1px'
   }
   host.style.overflowAnchor = 'none'
-  const virtualizer = new Virtualizer({ overscrollSize: OVERSCROLL_PX })
+  const virtualizer = new Virtualizer({ overscrollSize: overscrollPx() })
   virtualizer.setup(host, container)
   return {
     container,
@@ -127,7 +129,7 @@ export function createLargeEditorDiff(
   const fileDiff = new VirtualizedFileDiff<undefined>({ ...options, unsafeCSS }, virtualizer, { lineHeight })
   fileDiff.render({ oldFile: baseline, newFile: file, fileDiff: parsed, fileContainer: container })
   const releaseSelection = keepSelectionRendered(host, container, virtualizer, fileDiff)
-  const releasePageKeys = handlePageKeys(host, editor, fileDiff)
+  const releasePageKeys = handlePageKeys(host, editor, container, fileDiff)
   return {
     fileDiff,
     dispose() {
@@ -147,11 +149,9 @@ export function createLargeEditorDiff(
 function handlePageKeys(
   host: HTMLElement,
   editor: Editor<undefined>,
+  container: HTMLElement,
   fileDiff: VirtualizedFileDiff<undefined>,
 ) {
-  // Consecutive page keys aim for the column where the first one started.
-  let goal: { line: number; character: number; column: number } | null = null
-
   function handleKeydown(event: KeyboardEvent) {
     if (
       (event.key !== 'PageUp' && event.key !== 'PageDown') ||
@@ -180,22 +180,28 @@ function handlePageKeys(
     }
     event.preventDefault()
     // The distance Chromium uses. Only macOS limits the overlap of two pages.
+    const mac = /mac/i.test(navigator.platform)
     const height = window.innerHeight
-    const distance = /mac/i.test(navigator.platform) ? Math.max(height * 0.875, height - 40) : height * 0.875
+    const distance = mac ? Math.max(height * 0.875, height - 40) : height * 0.875
     const line = findPageTarget(
       (index) => topOfLine(index) ?? Infinity,
       lastLine + 1,
       startLine,
       event.key === 'PageDown' ? distance : -distance,
     )
-    const column = goal?.line === caret.line && goal.character === caret.character
-      ? goal.column
-      : visualWidth((lines[caret.line] ?? '').slice(0, caret.character))
+    const column = visualWidth((lines[caret.line] ?? '').slice(0, caret.character))
     const character = characterAtColumn(lines[line]!, column)
-    goal = { line, character, column }
     editor.setSelections([event.shiftKey
       ? { start: anchor, end: { line, character }, direction: 'forward' }
       : { start: { line, character }, end: { line, character }, direction: 'none' }])
+    if (!event.shiftKey) {
+      // Chromium also moves the caret to the top of the view, on macOS to its center.
+      const caretElement = container.shadowRoot?.querySelector('[data-caret]')
+      if (caretElement) {
+        const top = caretElement.getBoundingClientRect().top - host.getBoundingClientRect().top
+        host.scrollTop += mac ? top - host.clientHeight / 2 : top
+      }
+    }
   }
 
   host.addEventListener('keydown', handleKeydown, { capture: true })
@@ -291,7 +297,7 @@ function keepSelectionRendered<LAnnotation>(
       return host.scrollHeight
     }
     const distance = Math.abs(host.scrollTop - selectionScrollTop)
-    const reachingBack = Math.max(OVERSCROLL_PX, distance + host.clientHeight)
+    const reachingBack = Math.max(overscrollPx(), distance + host.clientHeight)
     // Comments are children of the container. The editor focuses the container itself.
     if (document.activeElement !== container && container.contains(document.activeElement)) {
       return reachingBack
@@ -300,9 +306,9 @@ function keepSelectionRendered<LAnnotation>(
     const selection = root?.getSelection?.()
     const anchor = selection?.anchorNode
     if (!selection || !anchor || !root?.contains(anchor) || isEditable(anchor)) {
-      return OVERSCROLL_PX
+      return overscrollPx()
     }
-    return selection.isCollapsed && distance > CARET_KEEP_DISTANCE_PX ? OVERSCROLL_PX : reachingBack
+    return selection.isCollapsed && distance > CARET_KEEP_DISTANCE_PX ? overscrollPx() : reachingBack
   }
 
   function handlePointerDown(event: PointerEvent) {
