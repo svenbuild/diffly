@@ -64,8 +64,8 @@ const GIT_OPTIONAL_HEAD_OPTIONS = {
   allowNonZeroExit: true,
 }
 
-// Room for the index of a very large repository.
-const INDEX_LISTING_OPTIONS = {
+// Room for every entry of a very large repository or comparison.
+const ENTRY_LISTING_OPTIONS = {
   ...GIT_ENTRY_OPTIONS,
   maxStdoutBytes: 1024 * 1024 * 256,
 }
@@ -441,7 +441,7 @@ async function readGitBlob(repositoryRoot: string, oid: string) {
 }
 
 async function readIndexOids(repositoryRoot: string) {
-  const { stdout } = await runGit(repositoryRoot, ['ls-files', '--stage', '-z'], INDEX_LISTING_OPTIONS)
+  const { stdout } = await runGit(repositoryRoot, ['ls-files', '--stage', '-z'], ENTRY_LISTING_OPTIONS)
   const oids = new Map<string, string>()
   for (const record of stdout.split('\0')) {
     const match = /^\d{6} ([0-9a-f]{40}) 0\t([\s\S]+)$/i.exec(record)
@@ -1617,7 +1617,7 @@ async function readStatusSnapshot(repoPath: string) {
 }
 
 async function readRawNumstat(repoPath: string, args: string[]) {
-  const result = await runGit(repoPath, args, GIT_ENTRY_OPTIONS)
+  const result = await runGit(repoPath, args, ENTRY_LISTING_OPTIONS)
   return parseGitRawNumstatOutput(result.stdout)
 }
 
