@@ -86,6 +86,9 @@ export function createLargeFileDiff<LAnnotation>(
   workerPool: WorkerPoolManager,
 ) {
   const container = document.createElement('diffs-container')
+  // Until the first rows arrive, an empty container would make the virtualizer
+  // hold on to its bottom edge and end up at the end of the file.
+  container.style.minHeight = '1px'
   host.append(container)
   host.style.overflowAnchor = 'none'
   const virtualizer = new Virtualizer({ overscrollSize: OVERSCROLL_PX })
