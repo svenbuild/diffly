@@ -59,6 +59,7 @@
   } from './diff-header-renderers'
   import type { CompareSourceKind } from '../actions/compare-actions'
   import { resolveDiffWorkerPoolSize } from './diff-concurrency'
+  import { installFastLineDiff } from './fast-line-diff'
   import {
     reviewActionsForSource,
     reviewEntryInfoFromText,
@@ -104,6 +105,8 @@
   let leftFileCache: { key: string; file: FileContents } | null = null
   let rightFileCache: { key: string; file: FileContents } | null = null
   let reviewHydrationKey = ''
+
+  installFastLineDiff()
 
   const tokenHoverController = createTokenHoverController()
   const DIFF_RENDER_CACHE_SIZE = 100

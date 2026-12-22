@@ -56,6 +56,7 @@
   } from './diff-header-renderers'
   import type { CompareSourceKind } from '../actions/compare-actions'
   import { resolveDiffWorkerPoolSize } from './diff-concurrency'
+  import { installFastLineDiff } from './fast-line-diff'
   import {
     reviewActionsForSource,
     reviewEntryInfoFromEntry,
@@ -125,6 +126,8 @@
     rightBase: string
     relativePath: string
   } = (relativePath) => ({ leftBase: '', rightBase: '', relativePath })
+
+  installFastLineDiff()
 
   let host: HTMLDivElement | null = null
   let codeView: CodeView<DifflyCommentAnnotation> | null = null

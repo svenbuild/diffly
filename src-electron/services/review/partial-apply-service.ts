@@ -1,4 +1,5 @@
 import { createTwoFilesPatch } from 'diff'
+import { installFastLineDiff } from '../../../src/lib/compare/fast-line-diff'
 import { MAX_PATCH_SOURCE_LENGTH } from '../../../src/lib/compare/unified-patch'
 import type { TextDiffPayload } from '../../../src/lib/types'
 import type {
@@ -12,6 +13,8 @@ import { revisionsEqual } from '../documents/document-revision'
 import { runGit } from '../git/git-service'
 import { applySelectedHunks, applySelectedHunksBoth, buildSelectedPatch, parseSingleFilePatch, changedRanges } from './hunk-patch'
 import { OperationJournal } from './operation-journal'
+
+installFastLineDiff()
 
 const GIT_OPTIONS = {
   maxStdoutBytes: 8 * 1024 * 1024,
