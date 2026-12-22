@@ -166,13 +166,11 @@ export function createLargeEditorDiff(
   const releaseSelection = keepSelectionRendered(host, container, virtualizer, fileDiff)
   const { select, dispose: releaseEditorSelection } = createEditorSelection(host, editor, container)
   const releasePageKeys = handlePageKeys(host, editor, container, fileDiff, select)
-  const releaseShiftClick = handleShiftClick(host, editor, container, select)
   return {
     fileDiff,
     dispose() {
       releaseSelection()
       releasePageKeys()
-      releaseShiftClick()
       releaseEditorSelection()
       fileDiff.cleanUp()
       dispose()
@@ -183,19 +181,23 @@ export function createLargeEditorDiff(
 type SelectInEditor = (anchor: Position, focus: Position) => void
 
 /**
- * Selects in the document of the editor, whichever rows are rendered, and keeps
- * the renders of scrolling apart from the selection that the mouse makes.
+ * Selects in the document of the editor, whichever rows are rendered. The browser
+ * can only select from a rendered row, and renders while scrolling disturb it.
  */
 function createEditorSelection(host: HTMLElement, editor: Editor<undefined>, container: HTMLElement) {
-  let unknownToBrowser = false
+  // The start of the selection that the pressed mouse button makes.
+  let anchor: Position | null = null
+  let extending = false
   let pressed = false
+  let pointer = { x: 0, y: 0 }
   let releaseFrame = 0
+  let unknownToBrowser = false
 
-  function select(anchor: Position, focus: Position) {
-    const order = focus.line - anchor.line || focus.character - anchor.character
+  function select(start: Position, end: Position) {
+    const order = end.line - start.line || end.character - start.character
     editor.setSelections([order < 0
-      ? { start: focus, end: anchor, direction: 'backward' }
-      : { start: anchor, end: focus, direction: order > 0 ? 'forward' : 'none' }])
+      ? { start: end, end: start, direction: 'backward' }
+      : { start, end, direction: order > 0 ? 'forward' : 'none' }])
     unknownToBrowser = true
   }
 
@@ -208,42 +210,129 @@ function createEditorSelection(host: HTMLElement, editor: Editor<undefined>, con
     }
   }
 
+  const browserSelects = () => !anchor ||
+    (!extending && container.shadowRoot!.querySelector(editableRow(anchor.line)) !== null)
+
+  function selectToPointer() {
+    const end = editablePosition(host, container, pointer)
+    if (anchor && end) {
+      select(anchor, end)
+    }
+  }
+
   function handlePointerDown(event: PointerEvent) {
-    // A click where the browser still has its caret would change nothing for
-    // it, and the editor would keep the selection.
+    anchor = null
+    extending = false
+    const target = event.composedPath()[0]
+    if (event.pointerType !== 'mouse' || event.button !== 0 || !(target instanceof Node) || !isEditable(target)) {
+      return
+    }
+    cancelAnimationFrame(releaseFrame)
+    pressed = true
+    pointer = { x: event.clientX, y: event.clientY }
+    const position = editablePosition(host, container, pointer)
+    const selection = editor.getState().selections?.at(-1)
+    const plain = !event.ctrlKey && !event.metaKey && !event.altKey
+    extending = Boolean(event.shiftKey && plain && position && selection)
+    if (extending) {
+      anchor = selection!.direction === -1 ? selection!.end : selection!.start
+      event.stopPropagation()
+      if (!container.shadowRoot?.activeElement?.matches('[contenteditable="true"]')) {
+        editor.focus({ lineNumber: position!.line + 1, character: position!.character, preventScroll: true })
+      }
+      selectToPointer()
+      return
+    }
     if (unknownToBrowser && !event.shiftKey) {
+      // A click where the browser still has its caret would change nothing for
+      // it, and the editor would keep the selection.
       shadowSelection(container)?.removeAllRanges()
     }
     unknownToBrowser = false
-    const target = event.composedPath()[0]
-    if (event.shiftKey || !(target instanceof Node) || !isEditable(target)) {
-      return
-    }
-    // Ends two such frames that have already begun. This press focuses again.
+    anchor = plain && !event.shiftKey ? position : null
+    // Ends two ignored frames that have already begun. This press focuses again.
     editor.blur()
-    pressed = true
-    cancelAnimationFrame(releaseFrame)
   }
 
-  function handlePointerUp() {
-    // The browser reports the new selection a little later.
+  function handleMouseDown(event: MouseEvent) {
+    if (extending) {
+      event.preventDefault()
+    }
+  }
+
+  function handlePointerMove(event: PointerEvent) {
+    if (!pressed || !anchor || event.buttons === 0) {
+      return
+    }
+    pointer = { x: event.clientX, y: event.clientY }
+    if (!browserSelects()) {
+      selectToPointer()
+    }
+  }
+
+  function handleSelectionChange(event: Event) {
+    // Without the row of its start, the browser selects from some other row.
+    if (pressed && !browserSelects()) {
+      event.stopPropagation()
+    }
+  }
+
+  function handlePointerUp(event: PointerEvent) {
+    if (!pressed) {
+      return
+    }
+    if (extending) {
+      // The editor would take over the caret that the browser got with the focus.
+      event.stopPropagation()
+    }
+    // The browser reports the last change of its selection a little later.
     releaseFrame = requestAnimationFrame(() => {
-      releaseFrame = requestAnimationFrame(() => { pressed = false })
+      releaseFrame = requestAnimationFrame(() => {
+        pressed = false
+        extending = false
+        anchor = null
+      })
     })
   }
 
   host.addEventListener('pointerdown', handlePointerDown, { capture: true })
-  window.addEventListener('pointerup', handlePointerUp)
-  window.addEventListener('pointercancel', handlePointerUp)
+  host.addEventListener('mousedown', handleMouseDown, { capture: true })
+  window.addEventListener('pointermove', handlePointerMove)
+  window.addEventListener('selectionchange', handleSelectionChange, { capture: true })
+  window.addEventListener('pointerup', handlePointerUp, { capture: true })
+  window.addEventListener('pointercancel', handlePointerUp, { capture: true })
   return {
     select,
     dispose() {
       host.removeEventListener('pointerdown', handlePointerDown, { capture: true })
-      window.removeEventListener('pointerup', handlePointerUp)
-      window.removeEventListener('pointercancel', handlePointerUp)
+      host.removeEventListener('mousedown', handleMouseDown, { capture: true })
+      window.removeEventListener('pointermove', handlePointerMove)
+      window.removeEventListener('selectionchange', handleSelectionChange, { capture: true })
+      window.removeEventListener('pointerup', handlePointerUp, { capture: true })
+      window.removeEventListener('pointercancel', handlePointerUp, { capture: true })
       cancelAnimationFrame(releaseFrame)
       editor.focus = focusEditor
     },
+  }
+}
+
+const editableRow = (line: number) => `[contenteditable="true"] [data-line="${line + 1}"]:not([data-line-type="change-deletion"])`
+
+/** The position in the document of the editor under the mouse, or at the nearest edge of the view. */
+function editablePosition(host: HTMLElement, container: HTMLElement, pointer: { x: number; y: number }): Position | null {
+  const root = container.shadowRoot!
+  const box = host.getBoundingClientRect()
+  const x = pointer.x
+  const y = Math.min(Math.max(pointer.y, box.top + 1), box.top + host.clientHeight - 2)
+  const target = root.elementFromPoint(x, y)
+  const row = target && isEditable(target) ? target.closest<HTMLElement>('[data-line]') : null
+  if (!row || row.dataset.lineType === 'change-deletion') {
+    return null
+  }
+  const caret = document.caretPositionFromPoint(x, y, { shadowRoots: [root] })
+  return {
+    line: Number(row.dataset.line) - 1,
+    character: caret && row.contains(caret.offsetNode) ? textOffset(row, caret.offsetNode, caret.offset) : 0,
   }
 }
 
@@ -312,83 +401,6 @@ function handlePageKeys(
 
   host.addEventListener('keydown', handleKeydown, { capture: true })
   return () => host.removeEventListener('keydown', handleKeydown, { capture: true })
-}
-
-/**
- * Shift+click selects in the document of the editor, because the browser can
- * only extend a selection that starts in a rendered row.
- */
-function handleShiftClick(
-  host: HTMLElement,
-  editor: Editor<undefined>,
-  container: HTMLElement,
-  select: SelectInEditor,
-) {
-  let anchor: Position | null = null
-
-  function handlePointerDown(event: PointerEvent) {
-    anchor = null
-    if (!event.shiftKey || event.ctrlKey || event.metaKey || event.altKey || event.button !== 0) {
-      return
-    }
-    const selection = editor.getState().selections?.at(-1)
-    const target = editablePosition(container, event)
-    if (!selection || !target) {
-      return
-    }
-    anchor = selection.direction === -1 ? selection.end : selection.start
-    event.stopPropagation()
-    if (!container.shadowRoot?.activeElement?.matches('[contenteditable="true"]')) {
-      editor.focus({ lineNumber: target.line + 1, character: target.character, preventScroll: true })
-    }
-    select(anchor, target)
-  }
-
-  function handleMouseDown(event: MouseEvent) {
-    if (anchor) {
-      event.preventDefault()
-    }
-  }
-
-  function handlePointerMove(event: PointerEvent) {
-    const target = anchor && editablePosition(container, event)
-    if (anchor && target) {
-      select(anchor, target)
-    }
-  }
-
-  function handlePointerUp(event: PointerEvent) {
-    if (anchor) {
-      // The editor would take over the caret that the browser got with the focus.
-      event.stopPropagation()
-      anchor = null
-    }
-  }
-
-  host.addEventListener('pointerdown', handlePointerDown, { capture: true })
-  host.addEventListener('mousedown', handleMouseDown, { capture: true })
-  host.addEventListener('pointermove', handlePointerMove)
-  window.addEventListener('pointerup', handlePointerUp, { capture: true })
-  return () => {
-    host.removeEventListener('pointerdown', handlePointerDown, { capture: true })
-    host.removeEventListener('mousedown', handleMouseDown, { capture: true })
-    host.removeEventListener('pointermove', handlePointerMove)
-    window.removeEventListener('pointerup', handlePointerUp, { capture: true })
-  }
-}
-
-/** The position in the document of the editor under the mouse. */
-function editablePosition(container: HTMLElement, event: PointerEvent): Position | null {
-  const target = event.composedPath()[0]
-  const row = target instanceof Element && isEditable(target) ? target.closest<HTMLElement>('[data-line]') : null
-  if (!row || row.dataset.lineType === 'change-deletion') {
-    return null
-  }
-  const caret = document.caretPositionFromPoint(event.clientX, event.clientY, { shadowRoots: [container.shadowRoot!] })
-  return {
-    line: Number(row.dataset.line) - 1,
-    character: caret && row.contains(caret.offsetNode) ? textOffset(row, caret.offsetNode, caret.offset) : 0,
-  }
 }
 
 function textOffset(row: HTMLElement, node: Node, offset: number) {
@@ -479,11 +491,17 @@ function keepSelectionRendered<LAnnotation>(
   virtualizer: RowKeepingVirtualizer,
   fileDiff: VirtualizedFileDiff<LAnnotation>,
 ) {
+  // Where the view was when the selection started and when it ended.
   let selectionScrollTop = 0
+  let selectionEndScrollTop = 0
+  let pressed = false
   let selectedAll = false
   let droppedCaret: ReturnType<typeof describeCaret> = null
 
-  const selectionRows = () => ({ top: selectionScrollTop, bottom: selectionScrollTop + host.clientHeight })
+  const selectionRows = () => ({
+    top: Math.min(selectionScrollTop, selectionEndScrollTop),
+    bottom: Math.max(selectionScrollTop, selectionEndScrollTop) + host.clientHeight,
+  })
 
   function neededRows() {
     if (selectedAll) {
@@ -515,6 +533,8 @@ function keepSelectionRendered<LAnnotation>(
 
   function handlePointerDown(event: PointerEvent) {
     selectedAll = false
+    pressed = true
+    selectionEndScrollTop = host.scrollTop
     if (!event.shiftKey) {
       selectionScrollTop = host.scrollTop
     } else if (droppedCaret) {
@@ -525,6 +545,13 @@ function keepSelectionRendered<LAnnotation>(
       }
     }
     droppedCaret = null
+  }
+
+  function handlePointerUp() {
+    if (pressed) {
+      pressed = false
+      selectionEndScrollTop = host.scrollTop
+    }
   }
 
   function handleScroll() {
@@ -545,11 +572,13 @@ function keepSelectionRendered<LAnnotation>(
   }
 
   host.addEventListener('pointerdown', handlePointerDown)
+  window.addEventListener('pointerup', handlePointerUp, { capture: true })
   host.addEventListener('scroll', handleScroll, { passive: true })
   window.addEventListener('keydown', handleKeydown)
 
   return () => {
     host.removeEventListener('pointerdown', handlePointerDown)
+    window.removeEventListener('pointerup', handlePointerUp, { capture: true })
     host.removeEventListener('scroll', handleScroll)
     window.removeEventListener('keydown', handleKeydown)
   }

@@ -372,9 +372,11 @@ test('selects lines of a large file that are far apart', async () => {
   await row(view, 3500).click({ position: { x: 400, y: 8 }, modifiers: ['Shift'] })
   expect(await selectedLines()).toEqual([3460, lines[40], lines[3499]])
 
-  // A selection that starts near the top survives scrolling past the middle of the file.
-  await scrollTo(view, 3900)
-  expect(await selectedLines()).toEqual([3460, lines[40], lines[3499]])
+  // Both ends of the selection survive scrolling past the middle of the file and back.
+  for (const line of [3900, 41]) {
+    await scrollTo(view, line)
+    expect(await selectedLines()).toEqual([3460, lines[40], lines[3499]])
+  }
 
   const editor = '.workspace-editor-host'
   await page.getByRole('button', { name: 'Edit', exact: true }).click()
