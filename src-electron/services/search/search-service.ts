@@ -54,7 +54,21 @@ export class SearchService {
     const lineScopes = new Map<string, Promise<LineScopes>>()
     const files = []
     let totalMatches = 0
-    for (const descriptor of descriptors) {
+    const readText = this.sessions.createSearchReader(request.sessionId)
+    const mayMatch = createTextFilter(request.query)
+    // Opening a document reads its revision, which costs far more than its text.
+    const mayChange = await mapInOrder(descriptors, async (descriptor) => {
+      try {
+        const contents = await readText(descriptor.target)
+        return mayMatch(contents) &&
+          replaceDocument(contents, request.query, request.replacement, descriptor.side, null).count > 0
+      } catch {
+        // openDocument below reports the reason.
+        return true
+      }
+    })
+    for (const [index, descriptor] of descriptors.entries()) {
+      if (!mayChange[index]) continue
       const document = await this.sessions.openDocument(descriptor.target)
       if (document.readOnly && descriptor.target.kind !== 'scratch') continue
       const allowed = request.query.scope === 'all'
@@ -191,6 +205,19 @@ export class SearchService {
       }
     }
   }
+}
+
+async function mapInOrder<T, R>(items: T[], map: (item: T) => Promise<R>) {
+  const results: R[] = new Array(items.length)
+  let next = 0
+  await Promise.all(Array.from({ length: Math.min(READ_AHEAD_DOCUMENTS, items.length) }, async () => {
+    while (next < items.length) {
+      const index = next
+      next += 1
+      results[index] = await map(items[index]!)
+    }
+  }))
+  return results
 }
 
 function writableSearchDocuments(sessions: DiffSessionService, request: PreviewComparisonReplaceRequest) {
