@@ -543,9 +543,10 @@ function keepSelectionRendered<LAnnotation>(
   let selectedAll = false
   let droppedCaret: ReturnType<typeof describeCaret> = null
 
+  // One view more on each side: rows move a little when estimated heights get measured.
   const selectionRows = () => ({
-    top: Math.min(selectionScrollTop, selectionEndScrollTop),
-    bottom: Math.max(selectionScrollTop, selectionEndScrollTop) + host.clientHeight,
+    top: Math.max(0, Math.min(selectionScrollTop, selectionEndScrollTop) - host.clientHeight),
+    bottom: Math.min(host.scrollHeight, Math.max(selectionScrollTop, selectionEndScrollTop) + 2 * host.clientHeight),
   })
 
   function neededRows() {
