@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { stat } from 'node:fs/promises'
 import type {
   ApplyComparisonReplaceRequest,
   ComparisonSearchQuery,
@@ -15,6 +16,9 @@ import { SearchJobStore, type SearchJob } from './search-job-store'
 import { createSearchMatcher, createTextFilter, pathMatchesFilter, replaceSearchMatches } from './search-matcher'
 
 const READ_AHEAD_DOCUMENTS = 16
+const READ_AHEAD_BYTES = 64 * 1024 * 1024
+// Git does not tell the size of an object in advance.
+const UNKNOWN_DOCUMENT_BYTES = READ_AHEAD_BYTES / 4
 
 export class SearchService {
   private readonly sessions: DiffSessionService
@@ -57,7 +61,7 @@ export class SearchService {
     const readText = this.sessions.createSearchReader(request.sessionId)
     const mayMatch = createTextFilter(request.query)
     // Opening a document reads its revision, which costs far more than its text.
-    const mayChange = await mapInOrder(descriptors, async (descriptor) => {
+    const mayChange = this.loadInOrder(descriptors, async (descriptor) => {
       try {
         const contents = await readText(descriptor.target)
         return mayMatch(contents) &&
@@ -67,8 +71,8 @@ export class SearchService {
         return true
       }
     })
-    for (const [index, descriptor] of descriptors.entries()) {
-      if (!mayChange[index]) continue
+    for await (const [descriptor, needsDocument] of mayChange) {
+      if (!needsDocument) continue
       const document = await this.sessions.openDocument(descriptor.target)
       if (document.readOnly && descriptor.target.kind !== 'scratch') continue
       const allowed = request.query.scope === 'all'
@@ -152,15 +156,7 @@ export class SearchService {
         }
       }
 
-      // Reads run ahead in parallel, results stay in document order.
-      const loading: Array<ReturnType<typeof load>> = []
-      let nextLoad = 0
-      for (const descriptor of documents) {
-        while (loading.length < READ_AHEAD_DOCUMENTS && nextLoad < documents.length) {
-          loading.push(load(documents[nextLoad]!))
-          nextLoad += 1
-        }
-        const loaded = (await loading.shift())!
+      for await (const [descriptor, loaded] of this.loadInOrder(documents, load)) {
         if (job.cancelled) return
         if (loaded.error !== undefined) {
           job.error ??= loaded.error
@@ -173,6 +169,53 @@ export class SearchService {
       job.error ??= error instanceof Error ? error.message : String(error)
     } finally {
       job.done = true
+    }
+  }
+
+  /**
+   * Loads run ahead in parallel, results come in document order. The documents
+   * between load and result stay below READ_AHEAD_BYTES, except for a single
+   * larger one. `load` must not reject.
+   */
+  private async *loadInOrder<Result>(
+    documents: SearchDocumentDescriptor[],
+    load: (document: SearchDocumentDescriptor) => Promise<Result>,
+  ): AsyncGenerator<[SearchDocumentDescriptor, Result]> {
+    let heldBytes = 0
+    let resume: () => void = () => undefined
+    let admitted = Promise.resolve()
+    const start = (document: SearchDocumentDescriptor) => {
+      const bytes = this.documentBytes(document.target)
+      admitted = admitted.then(async () => {
+        const size = await bytes
+        while (heldBytes > 0 && heldBytes + size > READ_AHEAD_BYTES) {
+          await new Promise<void>((resolve) => { resume = resolve })
+        }
+        heldBytes += size
+      })
+      return { bytes, result: admitted.then(() => load(document)) }
+    }
+
+    const loading: Array<ReturnType<typeof start>> = []
+    let next = 0
+    for (const document of documents) {
+      while (loading.length < READ_AHEAD_DOCUMENTS && next < documents.length) {
+        loading.push(start(documents[next]!))
+        next += 1
+      }
+      const { bytes, result } = loading.shift()!
+      yield [document, await result]
+      heldBytes -= await bytes
+      resume()
+    }
+  }
+
+  private async documentBytes(target: SearchDocumentDescriptor['target']) {
+    try {
+      const path = this.sessions.resolveWatchPath(target)
+      return path ? (await stat(path)).size : UNKNOWN_DOCUMENT_BYTES
+    } catch {
+      return UNKNOWN_DOCUMENT_BYTES
     }
   }
 
@@ -205,19 +248,6 @@ export class SearchService {
       }
     }
   }
-}
-
-async function mapInOrder<T, R>(items: T[], map: (item: T) => Promise<R>) {
-  const results: R[] = new Array(items.length)
-  let next = 0
-  await Promise.all(Array.from({ length: Math.min(READ_AHEAD_DOCUMENTS, items.length) }, async () => {
-    while (next < items.length) {
-      const index = next
-      next += 1
-      results[index] = await map(items[index]!)
-    }
-  }))
-  return results
 }
 
 function writableSearchDocuments(sessions: DiffSessionService, request: PreviewComparisonReplaceRequest) {

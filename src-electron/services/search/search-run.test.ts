@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process'
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, open, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
@@ -91,6 +91,52 @@ describe('searching a local comparison', () => {
     await writeFile(join(root, 'left', name), left)
     await writeFile(join(root, 'right', name), right)
   }
+})
+
+describe('reading ahead', () => {
+  // The most documents that were loaded at the same time, and the paths of the matches.
+  async function searchFiles(sizesInMegabytes: Array<number | null>) {
+    const documents = await Promise.all(sizesInMegabytes.map(async (size, index) => {
+      const path = join(root, `${index}.txt`)
+      if (size !== null) {
+        const handle = await open(path, 'w')
+        await handle.truncate(size * 1024 * 1024)
+        await handle.close()
+      }
+      return { entryId: `${index}`, path, side: 'right', target: { kind: 'local', sessionId: 's', entryId: `${index}`, side: 'right' } }
+    }))
+    let active = 0
+    let mostActive = 0
+    const sessions = {
+      listSearchDocuments: () => documents,
+      resolveWatchPath: (target: { entryId: string }) => documents[Number(target.entryId)]!.path,
+      createSearchReader: () => async (target: { entryId: string }) => {
+        active += 1
+        mostActive = Math.max(mostActive, active)
+        // The first documents take the longest, so later ones overtake them.
+        await new Promise((resolve) => setTimeout(resolve, target.entryId === '0' ? 20 : 2))
+        active -= 1
+        return 'needle'
+      },
+    } as unknown as DiffSessionService
+    const matches = await run(new SearchService(sessions), 's', query('needle'))
+    expect(matches.map((match) => match.entryId)).toEqual(documents.map((document) => document.entryId))
+    return mostActive
+  }
+
+  it('reads many small files together', async () => {
+    expect(await searchFiles(new Array(40).fill(0))).toBe(16)
+  })
+
+  it('reads huge files one at a time, also after small ones', async () => {
+    expect(await searchFiles(new Array(8).fill(60))).toBe(1)
+    expect(await searchFiles([0, 0, 0, 60, 60, 60, 60])).toBeLessThanOrEqual(4)
+    expect(await searchFiles([65, 65])).toBe(1)
+  })
+
+  it('reads four files together when their size is unknown', async () => {
+    expect(await searchFiles(new Array(20).fill(null))).toBe(4)
+  })
 })
 
 describe('searching a git working tree', () => {
