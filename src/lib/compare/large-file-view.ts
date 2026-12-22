@@ -204,11 +204,15 @@ function handlePageKeys(
 
 /** The position in `line` closest to a visual column without passing it. */
 export function characterAtColumn(line: string, column: number) {
-  let character = 0
-  while (character < line.length && visualWidth(line.slice(0, character + 1)) <= column) {
-    character += 1
+  let width = 0
+  // Never between the two halves of an emoji.
+  for (const { segment, index } of new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(line)) {
+    width += segment === '\t' ? TAB_SIZE - (width % TAB_SIZE) : segment.length
+    if (width > column) {
+      return index
+    }
   }
-  return character
+  return line.length
 }
 
 /** The line furthest from `line` whose top is at most `distance` pixels away. */

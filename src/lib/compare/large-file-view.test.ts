@@ -51,6 +51,21 @@ describe('characterAtColumn', () => {
     expect(characterAtColumn('\t\tab', 4)).toBe(2)
     expect(characterAtColumn('ab', 4)).toBe(2)
     expect(characterAtColumn('', 4)).toBe(0)
+    expect(characterAtColumn('a\tb', 1)).toBe(1)
+    expect(characterAtColumn('a\tb', 2)).toBe(2)
+  })
+
+  it('never splits a character that has several code units', () => {
+    expect(characterAtColumn('\u{1F600}abc', 1)).toBe(0)
+    expect(characterAtColumn('\u{1F600}abc', 2)).toBe(2)
+    expect(characterAtColumn('ae\u0301b', 2)).toBe(1)
+  })
+
+  it('stays fast on a very long line', () => {
+    const line = 'x'.repeat(300_000)
+    const started = performance.now()
+    expect(characterAtColumn(line, 300_000)).toBe(300_000)
+    expect(performance.now() - started).toBeLessThan(2_000)
   })
 })
 
