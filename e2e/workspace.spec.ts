@@ -365,6 +365,8 @@ test('selects lines of a large file that are far apart', async () => {
   const start = { position: { x: 1, y: 8 } }
 
   const view = '.pierre-diff-host'
+  // The syntax colors arrive later and replace the rows, which moves the caret of the browser to line 1.
+  await expect(row(view, 41).locator('span[style]').first()).toBeVisible()
   await row(view, 41).click(start)
   await scrollTo(view, 3500)
   await row(view, 3500).click({ position: { x: 400, y: 8 }, modifiers: ['Shift'] })
@@ -376,9 +378,11 @@ test('selects lines of a large file that are far apart', async () => {
 
   const editor = '.workspace-editor-host'
   await page.getByRole('button', { name: 'Edit', exact: true }).click()
-  await expect(row(editor, 1)).toBeVisible()
+  // The editor sets its caret and takes the focus once it is ready.
+  await expect.poll(() => page.evaluate(() => document.activeElement?.tagName)).toBe('DIFFS-CONTAINER')
   await scrollTo(editor, 3500)
   await row(editor, 3500).click(start)
+  await expect(page.locator(`${editor} [data-caret]`)).toBeInViewport()
   await scrollTo(editor, 41)
   await row(editor, 41).click({ ...start, modifiers: ['Shift'] })
   await page.keyboard.press('Delete')

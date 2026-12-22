@@ -166,7 +166,7 @@ export function createLargeEditorDiff(
   const releaseSelection = keepSelectionRendered(host, container, virtualizer, fileDiff)
   const { select, dispose: releaseEditorSelection } = createEditorSelection(host, editor, container)
   const releasePageKeys = handlePageKeys(host, editor, container, fileDiff, select)
-  const releaseShiftClick = handleFarShiftClick(host, editor, container, select)
+  const releaseShiftClick = handleShiftClick(host, editor, container, select)
   return {
     fileDiff,
     dispose() {
@@ -182,9 +182,14 @@ export function createLargeEditorDiff(
 
 type SelectInEditor = (anchor: Position, focus: Position) => void
 
-/** Selects in the document of the editor, whichever rows are rendered. */
+/**
+ * Selects in the document of the editor, whichever rows are rendered, and keeps
+ * the renders of scrolling apart from the selection that the mouse makes.
+ */
 function createEditorSelection(host: HTMLElement, editor: Editor<undefined>, container: HTMLElement) {
   let unknownToBrowser = false
+  let pressed = false
+  let releaseFrame = 0
 
   function select(anchor: Position, focus: Position) {
     const order = focus.line - anchor.line || focus.character - anchor.character
@@ -194,6 +199,15 @@ function createEditorSelection(host: HTMLElement, editor: Editor<undefined>, con
     unknownToBrowser = true
   }
 
+  // After every render the editor puts the caret of the browser back to its own
+  // and ignores the browser for two frames. Both would undo a click or a drag.
+  const focusEditor = editor.focus
+  editor.focus = (options) => {
+    if (!pressed || options?.lineNumber !== undefined) {
+      focusEditor.call(editor, options)
+    }
+  }
+
   function handlePointerDown(event: PointerEvent) {
     // A click where the browser still has its caret would change nothing for
     // it, and the editor would keep the selection.
@@ -201,12 +215,35 @@ function createEditorSelection(host: HTMLElement, editor: Editor<undefined>, con
       shadowSelection(container)?.removeAllRanges()
     }
     unknownToBrowser = false
+    const target = event.composedPath()[0]
+    if (event.shiftKey || !(target instanceof Node) || !isEditable(target)) {
+      return
+    }
+    // Ends two such frames that have already begun. This press focuses again.
+    editor.blur()
+    pressed = true
+    cancelAnimationFrame(releaseFrame)
+  }
+
+  function handlePointerUp() {
+    // The browser reports the new selection a little later.
+    releaseFrame = requestAnimationFrame(() => {
+      releaseFrame = requestAnimationFrame(() => { pressed = false })
+    })
   }
 
   host.addEventListener('pointerdown', handlePointerDown, { capture: true })
+  window.addEventListener('pointerup', handlePointerUp)
+  window.addEventListener('pointercancel', handlePointerUp)
   return {
     select,
-    dispose: () => host.removeEventListener('pointerdown', handlePointerDown, { capture: true }),
+    dispose() {
+      host.removeEventListener('pointerdown', handlePointerDown, { capture: true })
+      window.removeEventListener('pointerup', handlePointerUp)
+      window.removeEventListener('pointercancel', handlePointerUp)
+      cancelAnimationFrame(releaseFrame)
+      editor.focus = focusEditor
+    },
   }
 }
 
@@ -278,10 +315,10 @@ function handlePageKeys(
 }
 
 /**
- * The browser can only extend a selection from a rendered row. When it starts
- * further away, Shift+click selects in the document of the editor instead.
+ * Shift+click selects in the document of the editor, because the browser can
+ * only extend a selection that starts in a rendered row.
  */
-function handleFarShiftClick(
+function handleShiftClick(
   host: HTMLElement,
   editor: Editor<undefined>,
   container: HTMLElement,
@@ -299,16 +336,12 @@ function handleFarShiftClick(
     if (!selection || !target) {
       return
     }
-    const start = selection.direction === -1 ? selection.end : selection.start
-    if (container.shadowRoot?.querySelector(editableRow(start.line))) {
-      return
-    }
-    anchor = start
+    anchor = selection.direction === -1 ? selection.end : selection.start
     event.stopPropagation()
     if (!container.shadowRoot?.activeElement?.matches('[contenteditable="true"]')) {
       editor.focus({ lineNumber: target.line + 1, character: target.character, preventScroll: true })
     }
-    select(start, target)
+    select(anchor, target)
   }
 
   function handleMouseDown(event: MouseEvent) {
@@ -343,8 +376,6 @@ function handleFarShiftClick(
     window.removeEventListener('pointerup', handlePointerUp, { capture: true })
   }
 }
-
-const editableRow = (line: number) => `[contenteditable="true"] [data-line="${line + 1}"]:not([data-line-type="change-deletion"])`
 
 /** The position in the document of the editor under the mouse. */
 function editablePosition(container: HTMLElement, event: PointerEvent): Position | null {
