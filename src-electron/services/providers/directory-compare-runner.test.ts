@@ -213,7 +213,7 @@ describe('runDirectoryCompare', () => {
     expect(workers.every((worker) => worker.terminated)).toBe(true)
   })
 
-  it('starts only two workers for a few small compares', async () => {
+  it('does not start a full set of workers for a few small compares', async () => {
     const workers: FakeWorker[] = []
     const pool = poolOf(() => {
       workers.push(new FakeWorker({ delayMs: 1 }))
@@ -225,7 +225,34 @@ describe('runDirectoryCompare', () => {
     }, pool)))
 
     expect(reported).toBe(100)
-    expect(workers).toHaveLength(2)
+    expect(workers.length).toBeLessThanOrEqual(6)
+  })
+
+  it('does not wait for the huge files of a cancelled or another open compare', async () => {
+    const never = new Promise<void>(() => undefined)
+    const workers: FakeWorker[] = []
+    const pool = poolOf(() => {
+      workers.push(new FakeWorker({ delayMs: 0, until: workers.length < 2 ? never : undefined }))
+      return workers.at(-1)!
+    })
+    let cancelled = false
+    const compare = (isCancelled: () => boolean) => {
+      const entries: number[] = []
+      return runDirectoryCompare({
+        tasks: tasks.slice(0, 20), options: OPTIONS, isCancelled, onEntry: (index) => entries.push(index),
+      }, pool).then(() => entries.length)
+    }
+
+    const stuck = compare(() => cancelled)
+    // The first two workers never answer. The second compare gets one of its own.
+    expect(await compare(() => false)).toBe(20)
+    expect(workers).toHaveLength(3)
+
+    cancelled = true
+    const afterCancel = compare(() => false)
+    expect(await stuck).toBe(0)
+    expect(await afterCancel).toBe(20)
+    expect(workers.every((worker) => worker.terminated)).toBe(true)
   })
 
   it('compares without workers when none can start', async () => {

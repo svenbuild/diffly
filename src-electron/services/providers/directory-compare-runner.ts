@@ -15,6 +15,8 @@ const MAX_WORKERS = 8
 const TASKS_PER_WORKER = 64
 const MAX_BATCH_SIZE = 32
 const IN_PROCESS_SLICE_MS = 8
+// A worker is silent while it reads a huge file, so a cancel is looked up.
+const CANCEL_CHECK_MS = 50
 // The most that the changed files of one batch can add to the contents store.
 const BATCH_CONTENT_BYTES = MAX_BATCH_SIZE * 2 * HEAD_BYTES
 // How long results wait for one slow file before them, see createOrderedStart.
@@ -36,19 +38,22 @@ export class CompareWorkerPool {
   private readonly waiting: Array<(worker: Worker | null) => void> = []
   private workerCount = 0
   private openTasks = 0
+  private openCompares = 0
 
   constructor(createWorker: CompareWorkerFactory) {
     this.createWorker = createWorker
   }
 
   open(taskCount: number) {
+    this.openCompares += 1
     this.openTasks += taskCount
   }
 
   /** The last compare ends all workers, so that they do not keep memory. */
   close(taskCount: number) {
+    this.openCompares -= 1
     this.openTasks -= taskCount
-    if (this.openTasks === 0) {
+    if (this.openCompares === 0) {
       this.idle.splice(0).forEach((worker) => this.discard(worker))
     }
   }
@@ -59,7 +64,7 @@ export class CompareWorkerPool {
     if (idle) {
       return idle
     }
-    if (this.workerCount < workersFor(this.openTasks)) {
+    if (this.workerCount < this.limit()) {
       this.workerCount += 1
     } else {
       const worker = await new Promise<Worker | null>((resolve) => { this.waiting.push(resolve) })
@@ -93,6 +98,12 @@ export class CompareWorkerPool {
   discard(worker: Worker) {
     void worker.terminate()
     this.releaseSlot()
+  }
+
+  /** One more than the open compares, so that huge files of one do not hold up another. */
+  private limit() {
+    const spare = Math.min(MAX_WORKERS, Math.max(2, availableParallelism()), this.openCompares + 1)
+    return Math.max(workersFor(this.openTasks), spare)
   }
 
   private forgetIdle(worker: Worker) {
@@ -271,7 +282,13 @@ function compareBatch(
   onResponse: (response: CompareWorkerResponse) => void,
 ) {
   return new Promise<boolean>((resolve) => {
+    const cancelCheck = setInterval(() => {
+      if (isCancelled()) {
+        finish(false)
+      }
+    }, CANCEL_CHECK_MS)
     const finish = (reusable: boolean) => {
+      clearInterval(cancelCheck)
       worker.off('message', handleMessage)
       worker.off('error', handleError)
       worker.off('exit', handleExit)
