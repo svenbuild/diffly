@@ -123,6 +123,53 @@ describe('searching a git working tree', () => {
   })
 })
 
+describe('searching and replacing', () => {
+  const git_ = (...args: string[]) => git('git', args, { cwd: root, windowsHide: true })
+
+  it('finds matches on both sides of a commit', async () => {
+    await git_('init', '-q')
+    await git_('config', 'user.name', 'Test')
+    await git_('config', 'user.email', 'test@example.com')
+    await git_('config', 'core.autocrlf', 'false')
+    await writeFile(join(root, 'file.txt'), 'token old\n')
+    await git_('add', '.')
+    await git_('commit', '-q', '-m', 'first')
+    await writeFile(join(root, 'file.txt'), 'token new\n')
+    await git_('commit', '-q', '-am', 'second')
+    const sessions = new DiffSessionService({ localProvider: new LocalProvider(), gitProvider: new GitProvider() })
+    const { sessionId } = await sessions.create({
+      kind: 'git', repoPath: root, repositoryRoot: root, selection: { kind: 'commit', commitRef: 'HEAD' },
+    }, OPTIONS)
+
+    const matches = await run(new SearchService(sessions), sessionId, query('token'))
+
+    expect(matches.map((match) => match.preview).sort()).toEqual(['token new', 'token old'])
+    sessions.dispose(sessionId)
+  })
+
+  it('previews exactly the files that a replace would change', async () => {
+    await mkdir(join(root, 'left'))
+    await mkdir(join(root, 'right'))
+    for (const [name, left, right] of [['a.txt', 'cat\n', 'dog\n'], ['b.txt', 'none\n', 'Cat cat\n'], ['c.txt', 'x\n', 'y\n']]) {
+      await writeFile(join(root, 'left', name!), left!)
+      await writeFile(join(root, 'right', name!), right!)
+    }
+    const sessions = new DiffSessionService({ localProvider: new LocalProvider() })
+    const { sessionId } = await sessions.create({
+      kind: 'local', compareMode: 'directory', leftPath: join(root, 'left'), rightPath: join(root, 'right'),
+    }, OPTIONS)
+    const search = new SearchService(sessions)
+    const preview = async (options: Partial<ComparisonSearchQuery>) =>
+      (await search.previewReplace({ sessionId, query: query('cat', options), replacement: 'owl' }))
+        .files.map((file) => [file.path, file.matchCount, file.after])
+
+    expect(await preview({})).toEqual([['a.txt', 1, 'owl\n'], ['b.txt', 2, 'owl owl\n']])
+    expect(await preview({ caseSensitive: true })).toEqual([['a.txt', 1, 'owl\n'], ['b.txt', 1, 'Cat owl\n']])
+    expect(await preview({ text: '^c.t$', regex: true })).toEqual([['a.txt', 1, 'owl\n']])
+    expect(await preview({ text: 'missing' })).toEqual([])
+  })
+})
+
 function query(text: string, options: Partial<ComparisonSearchQuery> = {}): ComparisonSearchQuery {
   return { text, caseSensitive: false, wholeWord: false, regex: false, scope: 'all', pathFilter: '', ...options }
 }

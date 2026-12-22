@@ -75,7 +75,9 @@ const GIT_DIFF_ENTRY_ARGS = [
   '--numstat',
   // Full blob oids in the raw headers enable content lookups through the
   // persistent cat-file --batch process instead of per-file git show spawns.
+  // --full-index alone only affects patches, not the raw headers.
   '--full-index',
+  '--no-abbrev',
   '-z',
   '--find-renames',
   '--no-ext-diff',
