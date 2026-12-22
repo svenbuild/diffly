@@ -17,7 +17,7 @@ import {
 
 const KIND_SAMPLE_BYTES = 8192
 export const HEAD_BYTES = 64 * 1024
-const CHUNK_BYTES = 1024 * 1024
+const CHUNK_BYTES = 256 * 1024
 
 export interface CachedDirectoryEntry {
   left: FileIdentity | null

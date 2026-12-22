@@ -165,7 +165,8 @@ function handlePageKeys(
     const caret = backward ? selection.start : selection.end
     const anchor = backward ? selection.end : selection.start
     const lines = editor.getText().split('\n')
-    const distance = Math.max(host.clientHeight * 0.875, host.clientHeight - 40)
+    // Chromium moves the caret by 7/8 of the window height.
+    const distance = window.innerHeight * 0.875
     const line = findPageTarget(
       (index) => fileDiff.getLinePosition(index + 1)?.top ?? 0,
       lines.length,

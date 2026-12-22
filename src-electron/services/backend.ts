@@ -631,7 +631,10 @@ export async function fetchGithubPullRequestMetadata(url: unknown) {
 
 // Worker threads start from the unpacked copy of the packaged app (asarUnpack).
 function createCompareWorker() {
-  return new Worker(compareWorkerPath.replace(/app\.asar(?=[\\/])/, 'app.asar.unpacked'))
+  return new Worker(compareWorkerPath.replace(/app\.asar(?=[\\/])/, 'app.asar.unpacked'), {
+    // Several run at once, and each only holds short-lived results.
+    resourceLimits: { maxYoungGenerationSizeMb: 2, maxOldGenerationSizeMb: 128 },
+  })
 }
 
 async function loadCompareServices() {

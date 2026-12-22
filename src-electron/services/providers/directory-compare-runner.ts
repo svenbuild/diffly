@@ -10,7 +10,8 @@ import {
 } from './directory-entry-compare'
 import type { CompareWorkerRequest, CompareWorkerResponse } from './directory-compare-worker'
 
-const MAX_WORKERS = 16
+// More threads are a little faster, but every one keeps about 10 MB of the process.
+const MAX_WORKERS = 8
 const TASKS_PER_WORKER = 64
 const MAX_BATCH_SIZE = 32
 const IN_PROCESS_SLICE_MS = 8
