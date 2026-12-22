@@ -385,6 +385,11 @@ test('selects lines of a large file that are far apart', async () => {
   await page.getByRole('button', { name: 'Save', exact: true }).click()
   await expect.poll(() => readFile(join(right, 'app.ts'), 'utf8'))
     .toBe(`${[...lines.slice(0, 40), ...lines.slice(3499)].join('\n')}\n`)
+
+  // The lines come back with their text, also where the shorter file ended.
+  await page.getByRole('button', { name: 'Undo', exact: true }).click()
+  await scrollTo(editor, 542)
+  await expect(row(editor, 542)).toHaveText(lines[541]!)
 })
 
 test('keeps comparison tools optional and supports reset plus native editor shortcuts', async () => {

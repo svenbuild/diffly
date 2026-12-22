@@ -131,6 +131,24 @@ function createWindow(host: HTMLElement) {
   }
 }
 
+/**
+ * The library keeps an extra empty row behind the last line of the diff. When
+ * many lines are inserted at once, it reuses that row for the line that now has
+ * its number. Rendering all rows hides that, a windowed diff shows an empty line.
+ */
+class EditedFileDiff extends VirtualizedFileDiff<undefined> {
+  override updateRenderCache(...change: Parameters<VirtualizedFileDiff<undefined>['updateRenderCache']>) {
+    const { renderCache } = this.hunksRenderer as unknown as {
+      renderCache?: { diff: FileDiffMetadata; result?: { code: { additionLines: unknown[] } } }
+    }
+    const rows = renderCache?.result?.code.additionLines
+    if (renderCache && rows && rows.length > renderCache.diff.additionLines.length) {
+      rows.length = renderCache.diff.additionLines.length
+    }
+    super.updateRenderCache(...change)
+  }
+}
+
 /** Renders the editable diff of a large file. */
 export function createLargeEditorDiff(
   host: HTMLElement,
@@ -143,7 +161,7 @@ export function createLargeEditorDiff(
   const { container, virtualizer, dispose } = createWindow(host)
   const parsed = parseDiffFromFile(baseline, file)
   const unsafeCSS = (options.unsafeCSS ?? '') + buildLargeFileCss(parsed, true)
-  const fileDiff = new VirtualizedFileDiff<undefined>({ ...options, unsafeCSS }, virtualizer, { lineHeight })
+  const fileDiff = new EditedFileDiff({ ...options, unsafeCSS }, virtualizer, { lineHeight })
   fileDiff.render({ oldFile: baseline, newFile: file, fileDiff: parsed, fileContainer: container })
   const releaseSelection = keepSelectionRendered(host, container, virtualizer, fileDiff)
   const { select, dispose: releaseEditorSelection } = createEditorSelection(host, editor, container)
@@ -287,7 +305,9 @@ function handleFarShiftClick(
     }
     anchor = start
     event.stopPropagation()
-    editor.focus({ lineNumber: target.line + 1, character: target.character, preventScroll: true })
+    if (!container.shadowRoot?.activeElement?.matches('[contenteditable="true"]')) {
+      editor.focus({ lineNumber: target.line + 1, character: target.character, preventScroll: true })
+    }
     select(start, target)
   }
 
@@ -304,19 +324,23 @@ function handleFarShiftClick(
     }
   }
 
-  function handlePointerUp() {
-    anchor = null
+  function handlePointerUp(event: PointerEvent) {
+    if (anchor) {
+      // The editor would take over the caret that the browser got with the focus.
+      event.stopPropagation()
+      anchor = null
+    }
   }
 
   host.addEventListener('pointerdown', handlePointerDown, { capture: true })
   host.addEventListener('mousedown', handleMouseDown, { capture: true })
   host.addEventListener('pointermove', handlePointerMove)
-  window.addEventListener('pointerup', handlePointerUp)
+  window.addEventListener('pointerup', handlePointerUp, { capture: true })
   return () => {
     host.removeEventListener('pointerdown', handlePointerDown, { capture: true })
     host.removeEventListener('mousedown', handleMouseDown, { capture: true })
     host.removeEventListener('pointermove', handlePointerMove)
-    window.removeEventListener('pointerup', handlePointerUp)
+    window.removeEventListener('pointerup', handlePointerUp, { capture: true })
   }
 }
 
