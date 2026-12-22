@@ -365,6 +365,7 @@
   let WorkspaceEditorComponent: typeof import('./lib/workspace/WorkspaceEditor.svelte').default | null = null
   let MergeConflictViewerComponent: typeof import('./lib/conflicts/MergeConflictViewer.svelte').default | null = null
   let compareComponentsPromise: Promise<void> | null = null
+  let editorComponentsPromise: Promise<void> | null = null
   let SettingsRouteComponent: typeof import('./lib/screens/SettingsRoute.svelte').default | null = null
   let settingsRoutePromise: Promise<void> | null = null
   let settingsRouteRequestId = 0
@@ -497,14 +498,10 @@
       compareComponentsPromise = Promise.all([
         import('./lib/compare/PierreDirectoryTree.svelte'),
         import('./lib/compare/CompareViewer.svelte'),
-        import('./lib/workspace/WorkspaceEditor.svelte'),
-        import('./lib/conflicts/MergeConflictViewer.svelte'),
       ])
-        .then(([directoryTreeModule, compareViewerModule, workspaceEditorModule, conflictViewerModule]) => {
+        .then(([directoryTreeModule, compareViewerModule]) => {
           PierreDirectoryTreeComponent = directoryTreeModule.default
           CompareViewerComponent = compareViewerModule.default
-          WorkspaceEditorComponent = workspaceEditorModule.default
-          MergeConflictViewerComponent = conflictViewerModule.default
         })
         .catch((error) => {
           compareComponentsPromise = null
@@ -513,6 +510,23 @@
     }
 
     return compareComponentsPromise
+  }
+
+  // Needed only after a compare is on screen, so the compare never waits for them.
+  function loadEditorComponents() {
+    editorComponentsPromise ??= Promise.all([
+      import('./lib/workspace/WorkspaceEditor.svelte'),
+      import('./lib/conflicts/MergeConflictViewer.svelte'),
+    ])
+      .then(([workspaceEditorModule, conflictViewerModule]) => {
+        WorkspaceEditorComponent = workspaceEditorModule.default
+        MergeConflictViewerComponent = conflictViewerModule.default
+      })
+      .catch((error) => {
+        editorComponentsPromise = null
+        throw error
+      })
+    return editorComponentsPromise
   }
 
   function loadSettingsRoute() {
@@ -543,7 +557,7 @@
 
     const preload = () => {
       compareComponentsPreloadCancel = null
-      void loadCompareComponents().catch(() => undefined)
+      void loadCompareComponents().then(loadEditorComponents).catch(() => undefined)
     }
 
     if ('requestIdleCallback' in window && 'cancelIdleCallback' in window) {
@@ -3152,7 +3166,7 @@
   }
 
   $: if (screen === 'compare') {
-    void loadCompareComponents().catch((error) => {
+    void loadCompareComponents().then(loadEditorComponents).catch((error) => {
       errorMessage = error instanceof Error ? error.message : 'Unable to load compare view.'
     })
   }
