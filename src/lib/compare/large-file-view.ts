@@ -188,8 +188,11 @@ function createEditorSelection(host: HTMLElement, editor: Editor<undefined>, con
   // The start of the selection that the pressed mouse button makes.
   let anchor: Position | null = null
   let extending = false
+  let startRowLost = false
   let pressed = false
   let pointer = { x: 0, y: 0 }
+  let released = true
+  let scrollFrame = 0
   let releaseFrame = 0
   let unknownToBrowser = false
 
@@ -210,8 +213,20 @@ function createEditorSelection(host: HTMLElement, editor: Editor<undefined>, con
     }
   }
 
-  const browserSelects = () => !anchor ||
-    (!extending && container.shadowRoot!.querySelector(editableRow(anchor.line)) !== null)
+  /** Once its start row is gone, the browser goes on from some other row, also when that row returns. */
+  function browserSelects() {
+    if (!anchor || extending || startRowLost) {
+      return !anchor
+    }
+    startRowLost = !container.shadowRoot!.querySelector(editableRow(anchor.line))
+    if (startRowLost) {
+      // A double click starts the selection at the word.
+      const selection = editor.getState().selections?.at(-1)
+      const start = selection?.direction === -1 ? selection.end : selection?.start
+      anchor = start?.line === anchor.line ? start : anchor
+    }
+    return !startRowLost
+  }
 
   function selectToPointer() {
     const end = editablePosition(host, container, pointer)
@@ -223,12 +238,14 @@ function createEditorSelection(host: HTMLElement, editor: Editor<undefined>, con
   function handlePointerDown(event: PointerEvent) {
     anchor = null
     extending = false
+    startRowLost = false
     const target = event.composedPath()[0]
     if (event.pointerType !== 'mouse' || event.button !== 0 || !(target instanceof Node) || !isEditable(target)) {
       return
     }
     cancelAnimationFrame(releaseFrame)
     pressed = true
+    released = false
     pointer = { x: event.clientX, y: event.clientY }
     const position = editablePosition(host, container, pointer)
     const selection = editor.getState().selections?.at(-1)
@@ -261,7 +278,7 @@ function createEditorSelection(host: HTMLElement, editor: Editor<undefined>, con
   }
 
   function handlePointerMove(event: PointerEvent) {
-    if (!pressed || !anchor || event.buttons === 0) {
+    if (!pressed || released || !anchor) {
       return
     }
     pointer = { x: event.clientX, y: event.clientY }
@@ -270,16 +287,35 @@ function createEditorSelection(host: HTMLElement, editor: Editor<undefined>, con
     }
   }
 
+  function handleScroll() {
+    if (!pressed || !anchor) {
+      return
+    }
+    // The rows for the new position are there after the next frame.
+    cancelAnimationFrame(scrollFrame)
+    scrollFrame = requestAnimationFrame(() => {
+      scrollFrame = requestAnimationFrame(() => {
+        if (pressed && !released && !browserSelects()) {
+          selectToPointer()
+        }
+      })
+    })
+  }
+
   function handleSelectionChange(event: Event) {
-    // Without the row of its start, the browser selects from some other row.
     if (pressed && !browserSelects()) {
       event.stopPropagation()
     }
   }
 
   function handlePointerUp(event: PointerEvent) {
-    if (!pressed) {
+    if (!pressed || released) {
       return
+    }
+    released = true
+    if (event.type === 'pointerup' && !browserSelects()) {
+      pointer = { x: event.clientX, y: event.clientY }
+      selectToPointer()
     }
     if (extending) {
       // The editor would take over the caret that the browser got with the focus.
@@ -298,6 +334,7 @@ function createEditorSelection(host: HTMLElement, editor: Editor<undefined>, con
   host.addEventListener('pointerdown', handlePointerDown, { capture: true })
   host.addEventListener('mousedown', handleMouseDown, { capture: true })
   window.addEventListener('pointermove', handlePointerMove)
+  host.addEventListener('scroll', handleScroll, { passive: true })
   window.addEventListener('selectionchange', handleSelectionChange, { capture: true })
   window.addEventListener('pointerup', handlePointerUp, { capture: true })
   window.addEventListener('pointercancel', handlePointerUp, { capture: true })
@@ -307,9 +344,11 @@ function createEditorSelection(host: HTMLElement, editor: Editor<undefined>, con
       host.removeEventListener('pointerdown', handlePointerDown, { capture: true })
       host.removeEventListener('mousedown', handleMouseDown, { capture: true })
       window.removeEventListener('pointermove', handlePointerMove)
+      host.removeEventListener('scroll', handleScroll)
       window.removeEventListener('selectionchange', handleSelectionChange, { capture: true })
       window.removeEventListener('pointerup', handlePointerUp, { capture: true })
       window.removeEventListener('pointercancel', handlePointerUp, { capture: true })
+      cancelAnimationFrame(scrollFrame)
       cancelAnimationFrame(releaseFrame)
       editor.focus = focusEditor
     },
@@ -321,8 +360,14 @@ const editableRow = (line: number) => `[contenteditable="true"] [data-line="${li
 /** The position in the document of the editor under the mouse, or at the nearest edge of the view. */
 function editablePosition(host: HTMLElement, container: HTMLElement, pointer: { x: number; y: number }): Position | null {
   const root = container.shadowRoot!
+  const content = root.querySelector('[contenteditable="true"]')
+  const column = content?.closest('[data-code]')?.getBoundingClientRect()
+  if (!content || !column) {
+    return null
+  }
   const box = host.getBoundingClientRect()
-  const x = pointer.x
+  const text = content.getBoundingClientRect()
+  const x = Math.min(Math.max(pointer.x, column.left + 1, text.left + 1), column.right - 2, text.right - 2)
   const y = Math.min(Math.max(pointer.y, box.top + 1), box.top + host.clientHeight - 2)
   const target = root.elementFromPoint(x, y)
   const row = target && isEditable(target) ? target.closest<HTMLElement>('[data-line]') : null
@@ -532,6 +577,10 @@ function keepSelectionRendered<LAnnotation>(
   }
 
   function handlePointerDown(event: PointerEvent) {
+    // A press on the scrollbar hits the host itself and leaves the selection alone.
+    if (event.pointerType !== 'mouse' || event.button !== 0 || event.composedPath()[0] === host) {
+      return
+    }
     selectedAll = false
     pressed = true
     selectionEndScrollTop = host.scrollTop
