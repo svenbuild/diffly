@@ -226,7 +226,9 @@ async function measureFolderCompare(page, url) {
       doneMs: done - start,
       shownMs: shown - start,
       ...await bench.blocked(),
-      result: { entries: state().directoryEntries, selected: state().selectedRelativePath },
+      // Not part of the result: the base build shows whichever file is ready first.
+      firstFile: state().selectedRelativePath,
+      result: { entries: state().directoryEntries },
     }
   })
   return { ...timing, ...await pageSize(page) }
