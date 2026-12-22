@@ -1,5 +1,5 @@
 // Compares two builds of the app, alternating between them.
-// Usage: node scripts/bench/run.mjs --before <appDir> --after <appDir> [--runs 10] [--data <dir>] [--out <file>] <scenario...>
+// Usage: node scripts/bench/run.mjs --before <appDir> --after <appDir> [--runs 10] [--data <dir>] [--out <file>] [--skip-warmup] <scenario...>
 // An appDir holds `package.json` and the `out` folder of `npm run build`.
 import { spawn } from 'node:child_process'
 import { appendFile } from 'node:fs/promises'
@@ -15,6 +15,7 @@ const { values, positionals } = parseArgs({
     runs: { type: 'string', default: '10' },
     data: { type: 'string', default: join(tmpdir(), 'diffly-bench') },
     out: { type: 'string' },
+    'skip-warmup': { type: 'boolean', default: false },
   },
 })
 if (!values.before || positionals.length === 0) {
@@ -28,7 +29,9 @@ for (const scenario of positionals) {
   const samples = { before: [], after: [] }
   await run(scenario, values.after, ['--prepare'])
   // One run that does not count per build: nobody pays alone for new input files.
-  for (const side of ['before', 'after']) await run(scenario, values[side])
+  if (!values['skip-warmup']) {
+    for (const side of ['before', 'after']) await run(scenario, values[side])
+  }
   for (let index = 0; index < Number(values.runs); index += 1) {
     // Swap the order every time, so that neither side always runs on a warm cache.
     for (const side of index % 2 === 0 ? ['before', 'after'] : ['after', 'before']) {
