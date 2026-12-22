@@ -62,6 +62,9 @@
       "out/**",
       "package.json"
     ],
+    "asarUnpack": [
+      "out/main/chunks/**"
+    ],
     "extraResources": [
       {
         "from": "build/icons/icon.ico",

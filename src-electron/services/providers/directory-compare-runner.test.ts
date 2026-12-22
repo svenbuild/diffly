@@ -1,10 +1,10 @@
 import { EventEmitter } from 'node:events'
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, open, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { Worker } from 'node:worker_threads'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { CompareWorkerRequest } from './directory-compare-worker'
+import { runCompareBatch, type CompareWorkerRequest } from './directory-compare-worker'
 import { runDirectoryCompare } from './directory-compare-runner'
 import {
   compareDirectoryEntry,
@@ -36,15 +36,16 @@ describe('runDirectoryCompare', () => {
 
   afterEach(() => rm(root, { recursive: true, force: true }))
 
-  it('reports every entry in order, whichever worker finishes first', async () => {
+  it('reports every entry once and the first batch first, whichever worker finishes first', async () => {
     const workers: FakeWorker[] = []
     const reported = await run(() => {
-      const worker = new FakeWorker({ delayMs: (workers.length * 7) % 5 })
+      const worker = new FakeWorker({ delayMs: workers.length === 0 ? 20 : (workers.length * 7) % 5 })
       workers.push(worker)
       return worker
     })
 
-    expect(reported).toEqual(expected.map((entry, index) => [index, entry]))
+    expect(reported[0]![0]).toBe(0)
+    expect(sortByIndex(reported)).toEqual(expected.map((entry, index) => [index, entry]))
     expect(workers.length).toBeGreaterThan(1)
     expect(workers.every((worker) => worker.terminated)).toBe(true)
   })
@@ -54,8 +55,61 @@ describe('runDirectoryCompare', () => {
     let created = 0
     const reported = await run(() => new FakeWorker({ delayMs: 0, crash: (created += 1) === 1 }))
 
-    expect(reported).toEqual(expected.map((entry, index) => [index, entry]))
+    expect(sortByIndex(reported)).toEqual(expected.map((entry, index) => [index, entry]))
     vi.restoreAllMocks()
+  })
+
+  it('uses a worker even for a single pair of files', async () => {
+    tasks = tasks.slice(0, 1)
+    const workers: FakeWorker[] = []
+    const reported = await run(() => {
+      workers.push(new FakeWorker({ delayMs: 0 }))
+      return workers[0]!
+    })
+
+    expect(reported).toEqual([[0, expected[0]]])
+    expect(workers).toHaveLength(1)
+  })
+
+  it('shows the other results while one worker is stuck in the first batch', async () => {
+    let created = 0
+    let finishFirst: () => void = () => undefined
+    const reported = new Set<number>()
+    const compare = runDirectoryCompare({
+      tasks, options: OPTIONS, isCancelled: () => false, onEntry: (index) => { reported.add(index) },
+    }, () => {
+      created += 1
+      return new FakeWorker(created === 1
+        ? { delayMs: 0, until: new Promise<void>((resolve) => { finishFirst = resolve }) }
+        : { delayMs: 0 }) as unknown as Worker
+    })
+
+    await vi.waitFor(() => expect(reported.size).toBe(TASK_COUNT - 32), { timeout: 5_000 })
+    finishFirst()
+    await compare
+    expect(reported.size).toBe(TASK_COUNT)
+  })
+
+  it('lets other work run while it compares a large file without a worker', async () => {
+    const size = 48 * 1024 * 1024
+    for (const name of ['large-left.bin', 'large-right.bin']) {
+      const handle = await open(join(root, name), 'w')
+      await handle.truncate(size)
+      await handle.close()
+    }
+    tasks = [{
+      relativePath: 'large.bin',
+      leftPath: join(root, 'large-left.bin'),
+      rightPath: join(root, 'large-right.bin'),
+      cached: undefined,
+    }]
+    let ticks = 0
+    const timer = setInterval(() => { ticks += 1 }, 1)
+    const reported = await run(null)
+    clearInterval(timer)
+
+    expect(reported[0]![1].result?.status).toBe('unchanged')
+    expect(ticks).toBeGreaterThan(1)
   })
 
   it('fails the compare with the message of an unreadable file', async () => {
@@ -66,6 +120,8 @@ describe('runDirectoryCompare', () => {
   })
 
   it.each([true, false])('hands over the bytes of changed files while there is room (workers: %s)', async (inWorkers) => {
+    // Files only count as settled a while after their last write.
+    vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + 5_000 })
     const kept: ComparedContents[] = []
     let room = true
     const createWorker = inWorkers ? () => new FakeWorker({ delayMs: 0 }) as unknown as Worker : null
@@ -85,6 +141,7 @@ describe('runDirectoryCompare', () => {
     room = false
     await compare()
     expect(kept).toEqual([])
+    vi.useRealTimers()
   })
 
   it('stops reporting once the compare is cancelled', async () => {
@@ -112,28 +169,33 @@ describe('runDirectoryCompare', () => {
   }
 })
 
+function sortByIndex(reported: Array<[number, CachedDirectoryEntry]>) {
+  return [...reported].sort(([left], [right]) => left - right)
+}
+
+interface FakeBehavior {
+  delayMs: number
+  crash?: boolean
+  until?: Promise<void>
+}
+
 class FakeWorker extends EventEmitter {
   terminated = false
-  private readonly behavior: { delayMs: number; crash?: boolean }
+  private readonly behavior: FakeBehavior
 
-  constructor(behavior: { delayMs: number; crash?: boolean }) {
+  constructor(behavior: FakeBehavior) {
     super()
     this.behavior = behavior
   }
 
-  postMessage({ tasks, options, keepContents }: CompareWorkerRequest) {
-    setTimeout(() => {
+  postMessage(request: CompareWorkerRequest) {
+    setTimeout(async () => {
+      await this.behavior.until
       if (this.behavior.crash) {
         this.emit('error', new Error('crashed'))
         return
       }
-      try {
-        const contents: ComparedContents[] = []
-        const keep = keepContents ? (item: ComparedContents) => contents.push(item) : null
-        this.emit('message', { entries: tasks.map((task) => compareDirectoryEntry(task, options, keep)), contents })
-      } catch (error) {
-        this.emit('message', { error: (error as Error).message })
-      }
+      runCompareBatch(request, (response) => this.emit('message', response))
     }, this.behavior.delayMs)
   }
 

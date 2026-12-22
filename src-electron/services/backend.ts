@@ -1,6 +1,7 @@
 import { app, BrowserWindow, clipboard, dialog, ipcMain, shell } from 'electron'
 import { existsSync, statSync } from 'node:fs'
 import { isAbsolute, join, normalize } from 'node:path'
+import { Worker } from 'node:worker_threads'
 import type {
   ApplyGitWorkingTreeActionPayload,
   CompareOptions,
@@ -36,7 +37,7 @@ import type {
   SaveDocumentAsRequest,
   ExternalDocumentChange,
 } from '../../src/lib/types'
-import createCompareWorker from './providers/directory-compare-worker?nodeWorker'
+import compareWorkerPath from './providers/directory-compare-worker?modulePath'
 
 interface CompareServices {
   diffSessionService: import('./diff/diff-session-service').DiffSessionService
@@ -628,6 +629,11 @@ export async function fetchGithubPullRequestMetadata(url: unknown) {
   }
 }
 
+// Worker threads start from the unpacked copy of the packaged app (asarUnpack).
+function createCompareWorker() {
+  return new Worker(compareWorkerPath.replace(/app\.asar(?=[\\/])/, 'app.asar.unpacked'))
+}
+
 async function loadCompareServices() {
   if (!compareServicesPromise) {
     compareServicesPromise = Promise.all([
@@ -661,7 +667,7 @@ async function loadCompareServices() {
       { GitProvider },
       { LocalProvider },
     ]) => {
-      const localProvider = new LocalProvider(() => createCompareWorker({}))
+      const localProvider = new LocalProvider(createCompareWorker)
       const gitProvider = new GitProvider()
       const githubProvider = new GithubProvider()
       const diffSessionService = new DiffSessionService({

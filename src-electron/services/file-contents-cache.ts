@@ -3,6 +3,11 @@ import { readFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
 
 const MAX_CACHED_BYTES = 64 * 1024 * 1024
+// Also limits the number of small and empty files.
+const ENTRY_OVERHEAD_BYTES = 512
+// Several writes within one tick of the file system clock leave the same times.
+// Files that changed this recently are therefore not cached.
+const SETTLE_MS = 2_000
 
 /**
  * Bytes of files that were read recently. A folder compare reads every changed
@@ -32,7 +37,7 @@ export class FileContentsCache {
   set(key: string, identity: string, bytes: Uint8Array) {
     this.delete(key)
     this.entries.set(key, { identity, bytes })
-    this.size += bytes.byteLength
+    this.size += bytes.byteLength + ENTRY_OVERHEAD_BYTES
     for (const oldestKey of this.entries.keys()) {
       if (this.size <= this.maxBytes) {
         return
@@ -54,7 +59,7 @@ export class FileContentsCache {
   private delete(key: string) {
     const entry = this.entries.get(key)
     if (entry) {
-      this.size -= entry.bytes.byteLength
+      this.size -= entry.bytes.byteLength + ENTRY_OVERHEAD_BYTES
       this.entries.delete(key)
     }
   }
@@ -62,9 +67,14 @@ export class FileContentsCache {
 
 export const fileContentsCache = new FileContentsCache()
 
-/** Changes with every write, also when the size and the modified time stay the same. */
+/** Changes with every write to a settled file, even if size and modified time stay the same. */
 export function fileContentsIdentity(info: BigIntStats) {
   return [info.ino, info.size, info.mtimeNs, info.ctimeNs].join(':')
+}
+
+export function isSettled(info: BigIntStats) {
+  const changedAt = Number(info.mtimeMs > info.ctimeMs ? info.mtimeMs : info.ctimeMs)
+  return Date.now() - changedAt > SETTLE_MS
 }
 
 export function fileContentsKey(path: string) {
@@ -80,6 +90,8 @@ export async function readFileContents(path: string, info: BigIntStats): Promise
     return cached
   }
   const bytes = await readFile(path)
-  fileContentsCache.set(key, identity, bytes)
+  if (isSettled(info)) {
+    fileContentsCache.set(key, identity, bytes)
+  }
   return bytes
 }

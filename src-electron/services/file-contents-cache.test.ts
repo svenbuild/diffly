@@ -1,11 +1,12 @@
 import { mkdtemp, open, rm, stat, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   FileContentsCache,
   fileContentsCache,
   fileContentsIdentity,
+  fileContentsKey,
   readFileContents,
 } from './file-contents-cache'
 
@@ -23,18 +24,18 @@ describe('FileContentsCache', () => {
   })
 
   it('drops the least recently used entries above its limit', () => {
-    const cache = new FileContentsCache(10)
+    const cache = new FileContentsCache(3 * 512 + 10)
     cache.set('a', '1', bytes('aaaa'))
     cache.set('b', '1', bytes('bbbb'))
-    expect(cache.hasRoomFor(2)).toBe(true)
-    expect(cache.hasRoomFor(3)).toBe(false)
+    expect(cache.hasRoomFor(514)).toBe(true)
+    expect(cache.hasRoomFor(515)).toBe(false)
     cache.get('a', '1')
     cache.set('c', '1', bytes('cccc'))
     expect(cache.get('a', '1')).not.toBeNull()
     expect(cache.get('b', '1')).toBeNull()
-    cache.set('big', '1', bytes('0123456789ab'))
+    cache.set('big', '1', Buffer.alloc(2000))
     expect(cache.get('big', '1')).toBeNull()
-    expect(cache.hasRoomFor(10)).toBe(true)
+    expect(cache.hasRoomFor(3 * 512 + 10)).toBe(true)
   })
 })
 
@@ -49,13 +50,24 @@ describe('readFileContents', () => {
   })
 
   afterEach(async () => {
+    vi.useRealTimers()
     fileContentsCache.clear()
     await rm(root, { recursive: true, force: true })
   })
 
   const read = async () => Buffer.from(await readFileContents(path, await stat(path, { bigint: true }))).toString()
 
+  it('keeps a file only once its last write is a while ago', async () => {
+    const info = await stat(path, { bigint: true })
+    await readFileContents(path, info)
+    expect(fileContentsCache.get(fileContentsKey(path), fileContentsIdentity(info))).toBeNull()
+    vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + 5_000 })
+    await readFileContents(path, info)
+    expect(fileContentsCache.get(fileContentsKey(path), fileContentsIdentity(info))).not.toBeNull()
+  })
+
   it('returns the current contents after every kind of write', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + 5_000 })
     expect(await read()).toBe('one')
     await writeFile(path, 'three')
     expect(await read()).toBe('three')

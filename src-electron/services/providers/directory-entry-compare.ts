@@ -1,6 +1,6 @@
 import { closeSync, fstatSync, openSync, readFileSync, readSync, statSync, type BigIntStats } from 'node:fs'
 import type { CompareOptions, DirectoryEntryResult } from '../../../src/lib/types'
-import { fileContentsIdentity } from '../file-contents-cache'
+import { fileContentsIdentity, isSettled } from '../file-contents-cache'
 import {
   MAX_TEXT_BYTES,
   detectFileKind,
@@ -12,6 +12,8 @@ import {
 
 // Blocking file access on purpose: this runs in compare worker threads, where
 // it avoids the shared four-thread libuv pool and one promise per file call.
+// The generator pauses between the chunks of a large file, so that a caller on
+// the main thread can let other work run.
 
 const KIND_SAMPLE_BYTES = 8192
 export const HEAD_BYTES = 64 * 1024
@@ -56,10 +58,24 @@ export function compareDirectoryEntry(
   options: CompareOptions,
   keepContents: KeepContents = null,
 ): CachedDirectoryEntry {
+  const steps = compareDirectoryEntrySteps(task, options, keepContents)
+  while (true) {
+    const step = steps.next()
+    if (step.done) {
+      return step.value
+    }
+  }
+}
+
+export function* compareDirectoryEntrySteps(
+  task: DirectoryEntryTask,
+  options: CompareOptions,
+  keepContents: KeepContents = null,
+): Generator<void, CachedDirectoryEntry> {
   const { relativePath, leftPath, rightPath, cached } = task
 
   if (leftPath && rightPath && !cached) {
-    return compareFilePair(relativePath, leftPath, rightPath, options, keepContents)
+    return yield* compareFilePair(relativePath, leftPath, rightPath, options, keepContents)
   }
 
   const left = leftPath ? statIdentity(leftPath) : null
@@ -68,7 +84,7 @@ export function compareDirectoryEntry(
     return cached
   }
   if (leftPath && rightPath) {
-    return compareFilePair(relativePath, leftPath, rightPath, options, keepContents)
+    return yield* compareFilePair(relativePath, leftPath, rightPath, options, keepContents)
   }
 
   return {
@@ -85,25 +101,25 @@ export function compareDirectoryEntry(
   }
 }
 
-function compareFilePair(
+function* compareFilePair(
   relativePath: string,
   leftPath: string,
   rightPath: string,
   options: CompareOptions,
   keepContents: KeepContents,
-): CachedDirectoryEntry {
+): Generator<void, CachedDirectoryEntry> {
   const left = openForCompare(leftPath, headBuffers[0])
   try {
     const right = openForCompare(rightPath, headBuffers[1])
     try {
-      const equal = contentsEqual(left, right) ||
+      const equal = (yield* contentsEqual(left, right)) ||
         normalizedTextEqual(left, right, options)
       const status = equal
         ? 'unchanged'
         : left.kind === 'text' && right.kind === 'text' ? 'modified' : 'unsupported'
       if (keepContents && status === 'modified') {
         for (const file of [left, right]) {
-          if (isReadWhole(file)) {
+          if (isReadWhole(file) && isSettled(file.info)) {
             // The head buffer is reused, so the bytes need a copy.
             keepContents({ path: file.path, identity: fileContentsIdentity(file.info), bytes: new Uint8Array(file.head) })
           }
@@ -132,7 +148,7 @@ function compareFilePair(
   }
 }
 
-function contentsEqual(left: OpenFile, right: OpenFile) {
+function* contentsEqual(left: OpenFile, right: OpenFile): Generator<void, boolean> {
   if (left.identity.size !== right.identity.size || !left.head.equals(right.head)) {
     return false
   }
@@ -156,6 +172,7 @@ function contentsEqual(left: OpenFile, right: OpenFile) {
       return false
     }
     offset += leftRead
+    yield
   }
 }
 

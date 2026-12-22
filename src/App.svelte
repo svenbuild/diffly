@@ -1438,7 +1438,8 @@
         if (allDone) {
           if (attachesSession) {
             try {
-              await attachLocalDirectorySession(revision, selectedRelativePath || previousSelectedPath)
+              const keptPath = pendingDirectoryDefaultSelection?.previousSelectedPath
+              await attachLocalDirectorySession(revision, keptPath || selectedRelativePath || previousSelectedPath)
             } catch (error) {
               if (revision === compareRevision) {
                 flushDirectoryEntriesFromPairs()

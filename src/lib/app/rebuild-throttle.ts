@@ -19,7 +19,7 @@ export function createRebuildThrottle(rebuild: () => void) {
     const startedAt = performance.now()
     requested = false
     running = true
-    rebuild()
+    // Queued before the rebuild, so that a failing one does not stop later ones.
     window.requestAnimationFrame(() => {
       window.setTimeout(() => {
         const pauseMs = (performance.now() - startedAt) * PAUSE_FACTOR
@@ -30,6 +30,7 @@ export function createRebuildThrottle(rebuild: () => void) {
         }, pauseMs)
       }, 0)
     })
+    rebuild()
   }
 
   return {
