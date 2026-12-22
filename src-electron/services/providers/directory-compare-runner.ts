@@ -12,10 +12,10 @@ import type { CompareWorkerRequest, CompareWorkerResponse } from './directory-co
 
 const MAX_WORKERS = 16
 const TASKS_PER_WORKER = 64
-const BATCH_SIZE = 32
+const MAX_BATCH_SIZE = 32
 const IN_PROCESS_SLICE_MS = 8
 // The most that the changed files of one batch can add to the contents store.
-const BATCH_CONTENT_BYTES = BATCH_SIZE * 2 * HEAD_BYTES
+const BATCH_CONTENT_BYTES = MAX_BATCH_SIZE * 2 * HEAD_BYTES
 // Results of later files wait this long for the first batch, because the first
 // result decides which file is shown first.
 const FIRST_BATCH_WAIT_MS = 200
@@ -54,17 +54,31 @@ export async function runDirectoryCompare(run: CompareRun, createWorker: Compare
 }
 
 async function compareInWorkers(run: CompareRun, createWorker: CompareWorkerFactory) {
-  const workerCount = Math.min(MAX_WORKERS, availableParallelism(), Math.ceil(run.tasks.length / TASKS_PER_WORKER))
+  const { tasks } = run
+  const workerCount = Math.min(
+    MAX_WORKERS,
+    // A second worker compares the small files while the first reads a huge one.
+    Math.max(Math.min(2, tasks.length), Math.min(availableParallelism(), Math.ceil(tasks.length / TASKS_PER_WORKER))),
+  )
+  const batchSize = Math.min(MAX_BATCH_SIZE, Math.ceil(tasks.length / (workerCount * 4)))
+  let firstError: string | null = null
   let nextStart = 0
-  const takeBatch = () => {
+  const takeBatch = (): Batch | null => {
+    if (nextStart >= tasks.length || firstError !== null || run.isCancelled()) {
+      return null
+    }
     const start = nextStart
-    nextStart += BATCH_SIZE
-    return start
+    nextStart += batchSize
+    return { start, tasks: tasks.slice(start, nextStart) }
   }
 
-  let heldResponses: BatchResponse[] | null = []
-  const report = ({ start, entries }: BatchResponse) => {
-    entries.forEach((entry, offset) => run.onEntry(start + offset, entry))
+  let heldResponses: CompareWorkerResponse[] | null = []
+  const report = ({ start, entries }: CompareWorkerResponse) => {
+    entries.forEach((entry, offset) => {
+      if (entry) {
+        run.onEntry(start + offset, entry)
+      }
+    })
   }
   const releaseHeldResponses = () => {
     const held = heldResponses ?? []
@@ -79,6 +93,7 @@ async function compareInWorkers(run: CompareRun, createWorker: CompareWorkerFact
       workers.push(createWorker())
     }
     await Promise.all(workers.map((worker) => compareInWorker(run, worker, takeBatch, (response) => {
+      firstError ??= response.error
       if (!heldResponses) {
         report(response)
         return
@@ -97,27 +112,34 @@ async function compareInWorkers(run: CompareRun, createWorker: CompareWorkerFact
       void worker.terminate()
     }
   }
+  // Batches that were already running are complete, so their results show up
+  // next to the error.
+  if (firstError !== null && !run.isCancelled()) {
+    throw new Error(firstError)
+  }
 }
 
-type BatchResponse = Exclude<CompareWorkerResponse, { error: string }>
+interface Batch {
+  start: number
+  tasks: DirectoryEntryTask[]
+}
 
-/** Resolves when no work is left, the compare was cancelled, or the worker crashed. */
+/** Resolves when no batch is left, the compare was cancelled, or the worker crashed. */
 function compareInWorker(
-  { tasks, options, isCancelled, contentsStore }: CompareRun,
+  { options, isCancelled, contentsStore }: CompareRun,
   worker: Worker,
-  takeBatch: () => number,
-  onResponse: (response: BatchResponse) => void,
+  takeBatch: () => Batch | null,
+  onResponse: (response: CompareWorkerResponse) => void,
 ) {
-  return new Promise<void>((resolve, reject) => {
+  return new Promise<void>((resolve) => {
     const next = () => {
-      const start = takeBatch()
-      if (start >= tasks.length || isCancelled()) {
+      const batch = takeBatch()
+      if (!batch) {
         resolve()
         return
       }
       const request: CompareWorkerRequest = {
-        start,
-        tasks: tasks.slice(start, start + BATCH_SIZE),
+        ...batch,
         options,
         keepContents: contentsStore?.hasRoomFor(BATCH_CONTENT_BYTES) ?? false,
       }
@@ -126,14 +148,12 @@ function compareInWorker(
     worker.on('message', (response: CompareWorkerResponse) => {
       if (isCancelled()) {
         resolve()
-      } else if ('error' in response) {
-        reject(new Error(response.error))
-      } else {
-        response.contents.forEach((item) => contentsStore?.keep(item))
-        onResponse(response)
-        if (response.batchDone) {
-          next()
-        }
+        return
+      }
+      response.contents.forEach((item) => contentsStore?.keep(item))
+      onResponse(response)
+      if (response.batchDone) {
+        next()
       }
     })
     worker.once('error', (error) => {

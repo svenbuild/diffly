@@ -4,10 +4,11 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { Worker } from 'node:worker_threads'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { runCompareBatch, type CompareWorkerRequest } from './directory-compare-worker'
+import { runCompareBatch, type CompareWorkerRequest, type CompareWorkerResponse } from './directory-compare-worker'
 import { runDirectoryCompare } from './directory-compare-runner'
 import {
   compareDirectoryEntry,
+  compareDirectoryEntrySteps,
   type CachedDirectoryEntry,
   type ComparedContents,
   type DirectoryEntryTask,
@@ -59,6 +60,18 @@ describe('runDirectoryCompare', () => {
     vi.restoreAllMocks()
   })
 
+  it('keeps the other results when one file cannot be read', async () => {
+    tasks = tasks.slice(0, 40)
+    tasks[7] = { ...tasks[7]!, leftPath: join(root, 'missing.txt') }
+    const reported: number[] = []
+    await expect(runDirectoryCompare({
+      tasks, options: OPTIONS, isCancelled: () => false, onEntry: (index) => reported.push(index),
+    }, () => new FakeWorker({ delayMs: 1 }) as unknown as Worker)).rejects.toThrow(/ENOENT.*missing\.txt/)
+
+    expect(reported).not.toContain(7)
+    expect(reported).toEqual(expect.arrayContaining([5, 6, 8, 9]))
+  })
+
   it('uses a worker even for a single pair of files', async () => {
     tasks = tasks.slice(0, 1)
     const workers: FakeWorker[] = []
@@ -84,32 +97,42 @@ describe('runDirectoryCompare', () => {
         : { delayMs: 0 }) as unknown as Worker
     })
 
-    await vi.waitFor(() => expect(reported.size).toBe(TASK_COUNT - 32), { timeout: 5_000 })
+    await vi.waitFor(() => expect(reported.size).toBeGreaterThan(TASK_COUNT - 64), { timeout: 5_000 })
+    expect(reported.has(0)).toBe(false)
     finishFirst()
     await compare
     expect(reported.size).toBe(TASK_COUNT)
   })
 
-  it('lets other work run while it compares a large file without a worker', async () => {
-    const size = 48 * 1024 * 1024
+  it('pauses between the chunks of a large file and reports the files before it', async () => {
+    const size = 3 * 1024 * 1024
     for (const name of ['large-left.bin', 'large-right.bin']) {
       const handle = await open(join(root, name), 'w')
       await handle.truncate(size)
       await handle.close()
     }
-    tasks = [{
+    const large: DirectoryEntryTask = {
       relativePath: 'large.bin',
       leftPath: join(root, 'large-left.bin'),
       rightPath: join(root, 'large-right.bin'),
       cached: undefined,
-    }]
-    let ticks = 0
-    const timer = setInterval(() => { ticks += 1 }, 1)
-    const reported = await run(null)
-    clearInterval(timer)
+    }
+    expect([...compareDirectoryEntrySteps(large, OPTIONS)].length).toBeGreaterThanOrEqual(3)
 
-    expect(reported[0]![1].result?.status).toBe('unchanged')
-    expect(ticks).toBeGreaterThan(1)
+    // Every look at the clock is 30 ms later, so each pause is due for a report.
+    let now = 0
+    vi.spyOn(performance, 'now').mockImplementation(() => { now += 30; return now })
+    const responses: CompareWorkerResponse[] = []
+    runCompareBatch(
+      { start: 5, tasks: [tasks[1]!, large], options: OPTIONS, keepContents: false },
+      (response) => responses.push(response),
+    )
+    vi.restoreAllMocks()
+
+    expect(responses[0]).toMatchObject({ start: 5, entries: [{ result: { relativePath: 'file-1' } }], batchDone: false })
+    expect(responses.at(-1)?.batchDone).toBe(true)
+    expect(responses.flatMap((response) => response.entries.map((entry) => entry?.result?.status)))
+      .toEqual(['unchanged', 'unchanged'])
   })
 
   it('fails the compare with the message of an unreadable file', async () => {

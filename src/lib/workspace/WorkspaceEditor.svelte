@@ -3,7 +3,7 @@
   import { File, FileDiff, getFiletypeFromFileName, type FileContents } from '@pierre/diffs'
   import type { Editor } from '@pierre/diffs/edit'
   import { openDiffEntry } from '../api'
-  import { createLargeEditorView, isLargeFile } from '../compare/large-file-view'
+  import { createLargeEditorDiff, isLargeFile } from '../compare/large-file-view'
   import type { AppearanceSettings } from '../theme'
   import { buildPierreDiffUnsafeCss, resolvePierreDiffTheme } from '../theme/pierre'
   import { workspaceDocumentController } from './document-controller'
@@ -128,12 +128,12 @@
       ...options, diffStyle: viewMode === 'unified' ? 'unified' as const : 'split' as const, expandUnchanged: true,
     }
     let fileView: File | FileDiff
-    if (isLargeFile(file.contents, surface === 'diff' ? baseline.contents : '')) {
-      const largeView = createLargeEditorView(
-        host, file, surface === 'diff' ? baseline : null, diffOptions, appearanceSettings.codeFontSize + 5,
+    if (surface === 'diff' && isLargeFile(file.contents, baseline.contents)) {
+      const largeDiff = createLargeEditorDiff(
+        host, baseline, file, diffOptions, appearanceSettings.codeFontSize + 5,
       )
-      fileView = largeView.view
-      disposeFileView = largeView.dispose
+      fileView = largeDiff.fileDiff
+      disposeFileView = largeDiff.dispose
     } else if (surface === 'diff') {
       const view = new FileDiff(diffOptions)
       view.render({ oldFile: baseline, newFile: file, containerWrapper: host })
@@ -161,9 +161,28 @@
       handledFocusRevision = state.focusRevision
       ready = true
       historyRevision += 1
+      focusFirstVisibleLine()
+    }
+    // A large file renders the rows at the restored scroll position a frame later.
+    const focusFirstVisibleLine = (framesLeft = 10) => {
+      readyFrame = null
+      if (request !== generation || !editor || !host.isConnected) return
+      if (framesLeft > 0 && !hasVisibleLine()) {
+        readyFrame = requestAnimationFrame(() => focusFirstVisibleLine(framesLeft - 1))
+        return
+      }
       editor.focus({ lineNumber: 'first-visible' })
     }
     readyFrame = requestAnimationFrame(restore)
+  }
+
+  function hasVisibleLine() {
+    const { top, bottom } = host.getBoundingClientRect()
+    const lines = host.querySelector('diffs-container')?.shadowRoot?.querySelectorAll('[data-line]') ?? []
+    return Array.from(lines).some((line) => {
+      const box = line.getBoundingClientRect()
+      return box.bottom > top && box.top < bottom
+    })
   }
 
   async function save() {

@@ -1,13 +1,10 @@
 import {
-  DEFAULT_VIRTUAL_FILE_METRICS,
-  VirtualizedFile,
   VirtualizedFileDiff,
   Virtualizer,
   parseDiffFromFile,
   type FileContents,
   type FileDiffMetadata,
   type FileDiffOptions,
-  type FileOptions,
 } from '@pierre/diffs'
 import type { WorkerPoolManager } from '@pierre/diffs/worker'
 
@@ -110,31 +107,25 @@ function createWindow(host: HTMLElement) {
   }
 }
 
-/** Renders a large file for the editor, on its own or next to `baseline`. */
-export function createLargeEditorView(
+/** Renders the editable diff of a large file. */
+export function createLargeEditorDiff(
   host: HTMLElement,
+  baseline: FileContents,
   file: FileContents,
-  baseline: FileContents | null,
-  options: FileOptions<undefined> & FileDiffOptions<undefined>,
+  options: FileDiffOptions<undefined>,
   lineHeight: number,
 ) {
   const { container, virtualizer, dispose } = createWindow(host)
-  let view: VirtualizedFile | VirtualizedFileDiff
-  if (baseline) {
-    const fileDiff = parseDiffFromFile(baseline, file)
-    const unsafeCSS = (options.unsafeCSS ?? '') + buildLargeFileCss(fileDiff, true)
-    view = new VirtualizedFileDiff({ ...options, unsafeCSS }, virtualizer, { lineHeight })
-    view.render({ oldFile: baseline, newFile: file, fileDiff, fileContainer: container })
-  } else {
-    const lines = file.contents.split('\n')
-    const unsafeCSS = (options.unsafeCSS ?? '') + minColumnWidthCss('', longestLine(lines, 0, lines.length))
-    view = new VirtualizedFile({ ...options, unsafeCSS }, virtualizer, { ...DEFAULT_VIRTUAL_FILE_METRICS, lineHeight })
-    view.render({ file, fileContainer: container })
-  }
+  const parsed = parseDiffFromFile(baseline, file)
+  const unsafeCSS = (options.unsafeCSS ?? '') + buildLargeFileCss(parsed, true)
+  const fileDiff = new VirtualizedFileDiff<undefined>({ ...options, unsafeCSS }, virtualizer, { lineHeight })
+  fileDiff.render({ oldFile: baseline, newFile: file, fileDiff: parsed, fileContainer: container })
+  const releaseSelection = keepSelectionRendered(host, container, virtualizer, fileDiff)
   return {
-    view,
+    fileDiff,
     dispose() {
-      view.cleanUp()
+      releaseSelection()
+      fileDiff.cleanUp()
       dispose()
     },
   }
@@ -149,31 +140,64 @@ export function createLargeFileDiff<LAnnotation>(
 ) {
   const { container, virtualizer, dispose } = createWindow(host)
   const fileDiff = new VirtualizedFileDiff<LAnnotation>(options, virtualizer, { lineHeight }, workerPool)
+  const releaseSelection = keepSelectionRendered(host, container, virtualizer, fileDiff)
+
+  function forgetMeasuredHeights() {
+    // The library's public way to recompute the total height in place.
+    fileDiff.invalidateEditSessionLayout()
+  }
+
+  return {
+    container,
+    fileDiff,
+    setLineHeight(nextLineHeight: number) {
+      if (nextLineHeight === lineHeight) {
+        return
+      }
+      lineHeight = nextLineHeight
+      fileDiff.setMetrics({ lineHeight })
+      forgetMeasuredHeights()
+    },
+    /** For a change that shows or hides rows inside the diff. */
+    forgetMeasuredHeights,
+    dispose() {
+      releaseSelection()
+      fileDiff.cleanUp()
+      dispose()
+    },
+  }
+}
+
+/**
+ * A browser selection and the focus of a comment only survive while their rows
+ * stay in the DOM, so the rendered range stretches back to them.
+ */
+function keepSelectionRendered<LAnnotation>(
+  host: HTMLElement,
+  container: HTMLElement,
+  virtualizer: Virtualizer,
+  fileDiff: VirtualizedFileDiff<LAnnotation>,
+) {
   let selectionScrollTop = 0
   let selectedAll = false
 
-  // A browser selection and the focus of a comment only survive while their
-  // rows stay in the DOM, so the rendered range stretches back to them.
-  function overscrollForSelection() {
+  function overscroll() {
     if (selectedAll) {
       return host.scrollHeight
     }
     const distance = Math.abs(host.scrollTop - selectionScrollTop)
     const reachingBack = Math.max(OVERSCROLL_PX, distance + host.clientHeight)
-    if (container.contains(document.activeElement)) {
+    // Comments are children of the container. The editor focuses the container itself.
+    if (document.activeElement !== container && container.contains(document.activeElement)) {
       return reachingBack
     }
     const root = container.shadowRoot as (ShadowRoot & { getSelection?: () => Selection | null }) | null
     const selection = root?.getSelection?.()
-    if (!selection || selection.rangeCount === 0 || !root?.contains(selection.anchorNode)) {
+    const anchor = selection?.anchorNode
+    if (!selection || !anchor || !root?.contains(anchor) || isEditable(anchor)) {
       return OVERSCROLL_PX
     }
     return selection.isCollapsed && distance > CARET_KEEP_DISTANCE_PX ? OVERSCROLL_PX : reachingBack
-  }
-
-  function forgetMeasuredHeights() {
-    // The library's public way to recompute the total height in place.
-    fileDiff.invalidateEditSessionLayout()
   }
 
   function handlePointerDown(event: PointerEvent) {
@@ -185,7 +209,7 @@ export function createLargeFileDiff<LAnnotation>(
 
   function handleScroll() {
     // The virtualizer reads this in the render that the same scroll event queues.
-    virtualizer.config.overscrollSize = overscrollForSelection()
+    virtualizer.config.overscrollSize = overscroll()
   }
 
   function handleKeydown(event: KeyboardEvent) {
@@ -203,25 +227,15 @@ export function createLargeFileDiff<LAnnotation>(
   host.addEventListener('scroll', handleScroll, { passive: true })
   window.addEventListener('keydown', handleKeydown)
 
-  return {
-    container,
-    fileDiff,
-    setLineHeight(nextLineHeight: number) {
-      if (nextLineHeight === lineHeight) {
-        return
-      }
-      lineHeight = nextLineHeight
-      fileDiff.setMetrics({ lineHeight })
-      forgetMeasuredHeights()
-    },
-    /** For a change that shows or hides rows inside the diff. */
-    forgetMeasuredHeights,
-    dispose() {
-      host.removeEventListener('pointerdown', handlePointerDown)
-      host.removeEventListener('scroll', handleScroll)
-      window.removeEventListener('keydown', handleKeydown)
-      fileDiff.cleanUp()
-      dispose()
-    },
+  return () => {
+    host.removeEventListener('pointerdown', handlePointerDown)
+    host.removeEventListener('scroll', handleScroll)
+    window.removeEventListener('keydown', handleKeydown)
   }
+}
+
+// The editor draws its own caret and selection from its document.
+function isEditable(node: Node) {
+  const element = node instanceof Element ? node : node.parentElement
+  return Boolean(element?.closest('[contenteditable="true"]'))
 }
