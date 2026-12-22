@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import {
   LARGE_FILE_LINE_COUNT,
   buildLargeFileCss,
+  findPageTarget,
   isLargeFile,
   longestShownLines,
 } from './large-file-view'
@@ -15,6 +16,26 @@ describe('isLargeFile', () => {
     expect(isLargeFile(lines(LARGE_FILE_LINE_COUNT + 1), '')).toBe(true)
     expect(isLargeFile('', lines(LARGE_FILE_LINE_COUNT + 1))).toBe(true)
     expect(isLargeFile('x'.repeat(100_000), '')).toBe(false)
+  })
+})
+
+describe('findPageTarget', () => {
+  // Rows of 16 px, with two filler rows above line 10.
+  const topOfLine = (line: number) => (line + (line >= 10 ? 2 : 0)) * 16
+
+  it('moves as many lines as fit into the distance', () => {
+    expect(findPageTarget(topOfLine, 100, 20, 160)).toBe(30)
+    expect(findPageTarget(topOfLine, 100, 20, 175)).toBe(30)
+    expect(findPageTarget(topOfLine, 100, 20, 176)).toBe(31)
+    expect(findPageTarget(topOfLine, 100, 30, -160)).toBe(20)
+    expect(findPageTarget(topOfLine, 100, 5, 160)).toBe(13)
+    expect(findPageTarget(topOfLine, 100, 13, -160)).toBe(5)
+  })
+
+  it('stops at both ends of the file', () => {
+    expect(findPageTarget(topOfLine, 100, 95, 800)).toBe(99)
+    expect(findPageTarget(topOfLine, 100, 3, -800)).toBe(0)
+    expect(findPageTarget(topOfLine, 1, 0, 800)).toBe(0)
   })
 })
 

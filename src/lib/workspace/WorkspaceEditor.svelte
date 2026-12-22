@@ -130,7 +130,7 @@
     let fileView: File | FileDiff
     if (surface === 'diff' && isLargeFile(file.contents, baseline.contents)) {
       const largeDiff = createLargeEditorDiff(
-        host, baseline, file, diffOptions, appearanceSettings.codeFontSize + 5,
+        host, baseline, file, diffOptions, appearanceSettings.codeFontSize + 5, editor,
       )
       fileView = largeDiff.fileDiff
       disposeFileView = largeDiff.dispose
