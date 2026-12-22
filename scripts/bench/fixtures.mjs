@@ -39,6 +39,15 @@ export function codeLine(random) {
   }
 }
 
+/**
+ * Spread like real source trees: median about 3 KB, mean about 7 KB, and a
+ * quarter of the files above 8 KB.
+ */
+function sourceFileLineCount(random) {
+  const normal = Math.sqrt(-2 * Math.log(1 - random())) * Math.cos(2 * Math.PI * random())
+  return Math.max(5, Math.min(5_000, Math.round(120 * Math.exp(1.2 * normal))))
+}
+
 export function codeLines(random, count) {
   return Array.from({ length: count }, () => codeLine(random))
 }
@@ -63,7 +72,7 @@ export function editLines(random, lines, ratio) {
  * have edited content and `oneSided` exist on a single side.
  */
 export async function writeFolderFixture(root, { files, changed, oneSided, seed = 1 }) {
-  const marker = join(root, `.complete-${files}-${changed}-${oneSided}-${seed}`)
+  const marker = join(root, `.complete-v2-${files}-${changed}-${oneSided}-${seed}`)
   const fixture = { left: join(root, 'left'), right: join(root, 'right') }
   if (existsSync(marker)) return fixture
   await rm(root, { recursive: true, force: true })
@@ -75,7 +84,7 @@ export async function writeFolderFixture(root, { files, changed, oneSided, seed 
   let nextOneSided = 1
   const outputs = []
   for (const [index, path] of paths.entries()) {
-    const lines = codeLines(random, 20 + Math.floor(random() * 160))
+    const lines = codeLines(random, sourceFileLineCount(random))
     const original = `${lines.join('\n')}\n`
     let left = original
     let right = original

@@ -37,15 +37,19 @@ describe('runDirectoryCompare', () => {
 
   afterEach(() => rm(root, { recursive: true, force: true }))
 
-  it('reports every entry once and the first batch first, whichever worker finishes first', async () => {
+  it('reports every entry once and the first changed file before any other', async () => {
+    // Changed files start at index 90, in a batch that comes back late.
+    tasks = tasks.map((task, index) => ({ ...task, rightPath: join(root, index >= 90 && index % 3 === 0 ? 'b.txt' : 'a.txt') }))
+    expected = tasks.map((task) => compareDirectoryEntry(task, { ...OPTIONS, includeUnchanged: false }))
+    const options = { ...OPTIONS, includeUnchanged: false }
     const workers: FakeWorker[] = []
     const reported = await run(() => {
       const worker = new FakeWorker({ delayMs: workers.length === 0 ? 20 : (workers.length * 7) % 5 })
       workers.push(worker)
       return worker
-    })
+    }, options)
 
-    expect(reported[0]![0]).toBe(0)
+    expect(reported.find(([, entry]) => entry.result)![0]).toBe(90)
     expect(sortByIndex(reported)).toEqual(expected.map((entry, index) => [index, entry]))
     expect(workers.length).toBeGreaterThan(1)
     expect(workers.every((worker) => worker.terminated)).toBe(true)
@@ -180,11 +184,11 @@ describe('runDirectoryCompare', () => {
     expect(reported.length).toBeLessThan(TASK_COUNT)
   })
 
-  async function run(createWorker: (() => FakeWorker) | null) {
+  async function run(createWorker: (() => FakeWorker) | null, options = OPTIONS) {
     const reported: Array<[number, CachedDirectoryEntry]> = []
     await runDirectoryCompare({
       tasks,
-      options: OPTIONS,
+      options,
       onEntry: (index, entry) => reported.push([index, entry]),
       isCancelled: () => false,
     }, createWorker as (() => Worker) | null)

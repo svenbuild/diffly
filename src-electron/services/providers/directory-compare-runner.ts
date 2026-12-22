@@ -16,9 +16,8 @@ const MAX_BATCH_SIZE = 32
 const IN_PROCESS_SLICE_MS = 8
 // The most that the changed files of one batch can add to the contents store.
 const BATCH_CONTENT_BYTES = MAX_BATCH_SIZE * 2 * HEAD_BYTES
-// Results of later files wait this long for the first batch, because the first
-// result decides which file is shown first.
-const FIRST_BATCH_WAIT_MS = 200
+// How long results wait for one slow file before them, see createOrderedStart.
+const ORDERED_START_STALL_MS = 200
 
 export type CompareWorkerFactory = () => Worker
 
@@ -72,21 +71,7 @@ async function compareInWorkers(run: CompareRun, createWorker: CompareWorkerFact
     return { start, tasks: tasks.slice(start, nextStart) }
   }
 
-  let heldResponses: CompareWorkerResponse[] | null = []
-  const report = ({ start, entries }: CompareWorkerResponse) => {
-    entries.forEach((entry, offset) => {
-      if (entry) {
-        run.onEntry(start + offset, entry)
-      }
-    })
-  }
-  const releaseHeldResponses = () => {
-    const held = heldResponses ?? []
-    heldResponses = null
-    held.sort((left, right) => left.start - right.start).forEach(report)
-  }
-  const waitTimer = setTimeout(releaseHeldResponses, FIRST_BATCH_WAIT_MS)
-
+  const output = createOrderedStart(run.onEntry)
   const workers: Worker[] = []
   try {
     for (let index = 0; index < workerCount; index += 1) {
@@ -94,20 +79,10 @@ async function compareInWorkers(run: CompareRun, createWorker: CompareWorkerFact
     }
     await Promise.all(workers.map((worker) => compareInWorker(run, worker, takeBatch, (response) => {
       firstError ??= response.error
-      if (!heldResponses) {
-        report(response)
-        return
-      }
-      heldResponses.push(response)
-      if (response.start === 0) {
-        releaseHeldResponses()
-      }
+      response.entries.forEach((entry, offset) => output.add(response.start + offset, entry))
     })))
   } finally {
-    clearTimeout(waitTimer)
-    if (!run.isCancelled()) {
-      releaseHeldResponses()
-    }
+    output.finish(run.isCancelled())
     for (const worker of workers) {
       void worker.terminate()
     }
@@ -116,6 +91,62 @@ async function compareInWorkers(run: CompareRun, createWorker: CompareWorkerFact
   // next to the error.
   if (firstError !== null && !run.isCancelled()) {
     throw new Error(firstError)
+  }
+}
+
+/**
+ * Passes entries on in task order until the first file with a result is out,
+ * because that one is shown first. After that, or when a single slow file holds
+ * up the others, entries go out as they come.
+ */
+function createOrderedStart(onEntry: CompareRun['onEntry']) {
+  let waiting: Map<number, CachedDirectoryEntry | null> | null = new Map()
+  let nextIndex = 0
+  let stallTimer: NodeJS.Timeout | undefined
+
+  function pass(index: number, entry: CachedDirectoryEntry | null) {
+    if (entry) {
+      onEntry(index, entry)
+    }
+  }
+
+  function release() {
+    clearTimeout(stallTimer)
+    const entries = Array.from(waiting ?? []).sort(([left], [right]) => left - right)
+    waiting = null
+    entries.forEach(([index, entry]) => pass(index, entry))
+  }
+
+  return {
+    add(index: number, entry: CachedDirectoryEntry | null) {
+      if (!waiting) {
+        pass(index, entry)
+        return
+      }
+      waiting.set(index, entry)
+      stallTimer ??= setTimeout(release, ORDERED_START_STALL_MS)
+      if (index !== nextIndex) {
+        return
+      }
+      for (let next = waiting.get(nextIndex); next !== undefined; next = waiting.get(nextIndex)) {
+        waiting.delete(nextIndex)
+        nextIndex += 1
+        pass(nextIndex - 1, next)
+        if (next?.result) {
+          release()
+          return
+        }
+      }
+      clearTimeout(stallTimer)
+      stallTimer = waiting.size > 0 ? setTimeout(release, ORDERED_START_STALL_MS) : undefined
+    },
+    /** Hands out what is still waiting, or drops it. */
+    finish(discard: boolean) {
+      if (discard) {
+        waiting = null
+      }
+      release()
+    },
   }
 }
 
