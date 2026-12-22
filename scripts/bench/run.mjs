@@ -3,7 +3,7 @@
 // An appDir holds `package.json` and the `out` folder of `npm run build`.
 import { spawn } from 'node:child_process'
 import { appendFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { availableParallelism, tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 
@@ -23,14 +23,19 @@ if (!values.before || positionals.length === 0) {
 }
 
 const script = join(import.meta.dirname, 'scenario.mjs')
+console.log(`Node ${process.version}, ${availableParallelism()} logical cores, browser ${process.env.DIFFLY_BENCH_BROWSER}`)
 for (const scenario of positionals) {
   const samples = { before: [], after: [] }
   await run(scenario, values.after, ['--prepare'])
+  // One run that does not count per build: nobody pays alone for new input files.
+  for (const side of ['before', 'after']) await run(scenario, values[side])
   for (let index = 0; index < Number(values.runs); index += 1) {
     // Swap the order every time, so that neither side always runs on a warm cache.
     for (const side of index % 2 === 0 ? ['before', 'after'] : ['after', 'before']) {
       const metrics = JSON.parse(await run(scenario, values[side]))
       samples[side].push(metrics)
+      const [expected, actual] = [samples.before[0] ?? metrics, metrics].map(({ result }) => JSON.stringify(result))
+      if (actual !== expected) throw new Error(`${scenario}: different results, ${expected} and ${actual}`)
       if (values.out) await appendFile(values.out, `${JSON.stringify({ scenario, side, ...metrics })}\n`)
     }
   }

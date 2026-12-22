@@ -11,17 +11,35 @@ const LARGE_FOLDER = { files: 10_000, changed: 3_000, oneSided: 200 }
 const FOLDER = { files: 3_000, changed: 1_000, oneSided: 60 }
 
 const scenarios = {
-  // Compare two versions of a large source file (about 1 MB).
+  // Two versions of an ordinary source file.
+  'typical-file': {
+    prepare: (data) => writeLargeFileFixture(join(data, 'files'), { lineCount: 2_000, ratio: 0.03 }),
+    session: fileSession,
+    measure: measureFileCompare,
+  },
+  // Two versions of a file close to the 1 MB limit for text.
   'large-file': {
     prepare: (data) => writeLargeFileFixture(join(data, 'files'), { lineCount: 35_000, ratio: 0.03 }),
     session: fileSession,
     measure: measureFileCompare,
   },
-  // The same, but with a third of all lines rewritten.
+  // Edits spread over 30 % of all lines, the worst case for a line diff.
   'heavy-file': {
     prepare: (data) => writeLargeFileFixture(join(data, 'files'), { lineCount: 10_000, ratio: 0.3 }),
     session: fileSession,
     measure: measureFileCompare,
+  },
+  // Open the editor on a file of 5,000 lines and type in it.
+  'edit-file': {
+    prepare: (data) => writeLargeFileFixture(join(data, 'files'), { lineCount: 5_000, ratio: 0.03 }),
+    session: fileSession,
+    measure: measureEditor,
+  },
+  // Compare two folders with 20 files each.
+  'small-folder': {
+    prepare: (data) => prepareFolders(data, { files: 20, changed: 8, oneSided: 2 }),
+    env: folderEnv,
+    measure: measureFolderCompare,
   },
   // Compare two folders with 10,000 files each, 3,200 of them different.
   folder: {
@@ -84,9 +102,16 @@ try {
   const errors = []
   page.on('pageerror', (error) => errors.push(error.message))
   await page.addInitScript(installPageTimers)
+  const cpuBefore = process.cpuUsage()
   const metrics = await scenario.measure(page, app.url)
   if (errors.length > 0) throw new Error(errors.join('\n'))
-  log(JSON.stringify(metrics))
+  // This process is the main process of the app plus the small test driver.
+  const cpu = process.cpuUsage(cpuBefore)
+  log(JSON.stringify({
+    ...metrics,
+    mainCpuMs: (cpu.user + cpu.system) / 1000,
+    mainPeakMemoryBytes: process.resourceUsage().maxRSS * 1024,
+  }))
 } finally {
   await close()
   await app.close()
@@ -103,6 +128,15 @@ function installPageTimers() {
       bench.longestMs = Math.max(bench.longestMs, entry.duration)
     }
   }).observe({ entryTypes: ['longtask'] })
+  bench.reset = () => {
+    bench.blockedMs = 0
+    bench.longestMs = 0
+  }
+  // Long tasks are reported a little after they end.
+  bench.blocked = async () => {
+    await new Promise((resolve) => setTimeout(resolve, 200))
+    return { blockedMs: bench.blockedMs, longestMs: bench.longestMs }
+  }
   bench.frame = () => new Promise((resolve) => requestAnimationFrame(() => setTimeout(resolve, 0)))
   bench.until = async (condition) => {
     while (!condition()) await new Promise((resolve) => setTimeout(resolve, 4))
@@ -113,6 +147,24 @@ function installPageTimers() {
 }
 
 async function measureFileCompare(page, url) {
+  const timing = await openFileCompare(page, url)
+  const size = await pageSize(page)
+  const scroll = await page.evaluate(async () => {
+    const host = document.querySelector('.pierre-diff-host')
+    let longest = 0
+    let last = performance.now()
+    for (let step = 0; step < 60; step += 1) {
+      host.scrollTop += 600
+      await window.__bench.frame()
+      longest = Math.max(longest, performance.now() - last)
+      last = performance.now()
+    }
+    return { scrollLongestFrameMs: longest }
+  })
+  return { ...timing, ...size, ...scroll }
+}
+
+async function openFileCompare(page, url) {
   await page.goto(url)
   const button = page.locator('.setup-launcher button').filter({ hasText: /^\s*Compare\s*$/ })
   await button.waitFor()
@@ -120,18 +172,41 @@ async function measureFileCompare(page, url) {
   await page.waitForTimeout(1500)
   const timing = await button.evaluate(async (element) => {
     const bench = window.__bench
-    bench.blockedMs = 0
-    bench.longestMs = 0
+    bench.reset()
     const start = performance.now()
     element.click()
     await bench.until(() => bench.diffRows() > 0)
     await bench.frame()
     await bench.frame()
     const shownMs = performance.now() - start
-    await new Promise((resolve) => setTimeout(resolve, 200))
-    return { shownMs, blockedMs: bench.blockedMs, rows: bench.diffRows() }
+    const header = document.querySelector('.pierre-diff-host diffs-container').shadowRoot.querySelector('[data-diffs-header]')
+    return { shownMs, ...await bench.blocked(), result: { header: header.textContent } }
   })
-  return { ...timing, ...await pageSize(page) }
+  return timing
+}
+
+async function measureEditor(page, url) {
+  await openFileCompare(page, url)
+  await page.evaluate(() => window.__bench.reset())
+  const start = performance.now()
+  await page.getByRole('button', { name: 'Edit', exact: true }).click()
+  await page.waitForFunction(() => {
+    const host = document.querySelector('.workspace-editor-host')
+    const root = host?.querySelector('diffs-container')?.shadowRoot
+    return host?.getAttribute('aria-busy') === 'false' && root?.querySelector('[contenteditable="true"]') &&
+      document.activeElement?.tagName === 'DIFFS-CONTAINER'
+  }, null, { polling: 20 })
+  const readyMs = performance.now() - start
+  const blocked = await page.evaluate(() => window.__bench.blocked())
+  const size = await pageSize(page)
+  const keys = []
+  for (const key of 'measure') {
+    const pressed = performance.now()
+    await page.keyboard.press(key)
+    await page.evaluate(() => window.__bench.frame())
+    keys.push(performance.now() - pressed)
+  }
+  return { readyMs, ...blocked, keyMs: keys.sort((left, right) => left - right)[keys.length >> 1], ...size }
 }
 
 async function measureFolderCompare(page, url) {
@@ -140,18 +215,18 @@ async function measureFolderCompare(page, url) {
     const bench = window.__bench
     const state = () => window.__difflyE2E?.getState()
     const start = await bench.until(() => state()?.screen === 'compare')
-    bench.blockedMs = 0
-    bench.longestMs = 0
-    const done = await bench.until(() => state().directoryEntries > 0 && !state().loading)
+    bench.reset()
+    const first = await bench.until(() => state().directoryEntries > 0)
+    const done = await bench.until(() => !state().loading)
     await bench.until(() => bench.diffRows() > 0)
     await bench.frame()
     const shown = performance.now()
     return {
+      firstEntriesMs: first - start,
       doneMs: done - start,
       shownMs: shown - start,
-      blockedMs: bench.blockedMs,
-      entries: state().directoryEntries,
-      selected: state().selectedRelativePath,
+      ...await bench.blocked(),
+      result: { entries: state().directoryEntries, selected: state().selectedRelativePath },
     }
   })
   return { ...timing, ...await pageSize(page) }
@@ -161,8 +236,8 @@ async function measureSearches(page, url) {
   await openFolderCompare(page, url)
   await page.keyboard.press('Control+Shift+F')
   await page.locator('.workspace-search-panel input').first().waitFor()
-  const metrics = {}
-  for (const [name, text] of [['firstMs', 'nothing like this'], ['refinedMs', 'vector'], ['manyMs', 'const']]) {
+  const metrics = { result: {} }
+  for (const [name, text] of [['noMatchMs', 'nothing like this'], ['someMatchesMs', 'vector'], ['manyMatchesMs', 'const']]) {
     const result = await page.evaluate(async (query) => {
       const bench = window.__bench
       const input = document.querySelector('.workspace-search-panel input')
@@ -175,8 +250,9 @@ async function measureSearches(page, url) {
       return { ms: done - start, results: Number.parseInt(summary(), 10) }
     }, text)
     metrics[name] = result.ms
-    metrics[`${name}Results`] = result.results
+    metrics.result[text] = result.results
   }
+  metrics.polls = await page.evaluate(() => window.__ipcStats.calls['diffly:search:poll'])
   return metrics
 }
 
@@ -186,12 +262,16 @@ async function measureStatistics(page, url) {
     const bench = window.__bench
     const calculating = () => document.querySelector('.diff-stats-progress') !== null
     const total = (name) => Number(document.querySelector(`.sidebar-metric-list .metric-${name}`).textContent.replaceAll(',', ''))
-    bench.blockedMs = 0
+    bench.reset()
     const start = performance.now()
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'F2', bubbles: true }))
     await bench.until(calculating)
     const done = await bench.until(() => !calculating())
-    return { readyMs: done - start, blockedMs: bench.blockedMs, additions: total('additions'), deletions: total('deletions') }
+    return {
+      readyMs: done - start,
+      ...await bench.blocked(),
+      result: { additions: total('additions'), deletions: total('deletions') },
+    }
   })
   return { ...timing, ...await pageSize(page) }
 }
@@ -214,7 +294,7 @@ async function measureStartup(page, url) {
   const scripts = await page.evaluate(() => performance.getEntriesByType('resource')
     .filter((entry) => entry.name.endsWith('.js'))
     .reduce((total, entry) => total + entry.decodedBodySize, 0))
-  return { readyMs: await ready.jsonValue(), scriptBytes: scripts, ...await pageSize(page) }
+  return { readyMs: await ready.jsonValue(), startScriptBytes: scripts, ...await pageSize(page) }
 }
 
 async function pageSize(page) {
