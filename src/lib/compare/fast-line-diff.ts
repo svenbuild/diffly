@@ -19,6 +19,8 @@ type DiffLineTokens = (
 ) => LineChange[] | undefined
 
 const NO_PATH = -2
+// One bit each, so 512 MB. The original has no such limit.
+const MAX_STEPS = 2 ** 32
 
 // Options that change which lines are equal or how changes are grouped keep
 // using the original implementation.
@@ -55,6 +57,9 @@ export function diffLineTokens(
   const oldIds = toIds(oldLines, ids)
   const newIds = toIds(newLines, ids)
   const steps = findSteps(oldIds, newIds, Date.now() + timeoutMs)
+  if (steps === 'tooManySteps') {
+    return originalDiff.call(lineDiff, oldLines, newLines, {})
+  }
   return steps && buildChanges(steps, oldIds, newIds, oldLines, newLines)
 }
 
@@ -73,7 +78,11 @@ function toIds(lines: string[], ids: Map<string, number>) {
 }
 
 /** Returns the insertions (1) and deletions (0) of the chosen path in order. */
-function findSteps(oldIds: Int32Array, newIds: Int32Array, abortAfter: number): Uint8Array | undefined {
+function findSteps(
+  oldIds: Int32Array,
+  newIds: Int32Array,
+  abortAfter: number,
+): Uint8Array | 'tooManySteps' | undefined {
   const oldLength = oldIds.length
   const newLength = newIds.length
   const origin = oldLength + newLength + 1
@@ -105,7 +114,10 @@ function findSteps(oldIds: Int32Array, newIds: Int32Array, abortAfter: number): 
     let lastDiagonal = Math.min(maxDiagonal, editLength)
     rowOffsets.push(choiceCount)
     rowStarts.push(firstDiagonal)
-    const neededBytes = ((choiceCount + editLength + 1) >> 3) + 1
+    if (choiceCount + editLength >= MAX_STEPS) {
+      return 'tooManySteps'
+    }
+    const neededBytes = ((choiceCount + editLength) >>> 3) + 1
     if (neededBytes > choices.length) {
       const grown = new Uint8Array(Math.max(neededBytes, choices.length * 2))
       grown.set(choices)
@@ -128,7 +140,7 @@ function findSteps(oldIds: Int32Array, newIds: Int32Array, abortAfter: number): 
       }
 
       if (!canRemove || (canAdd && removeFrom < addFrom)) {
-        choices[choiceCount >> 3]! |= 1 << (choiceCount & 7)
+        choices[choiceCount >>> 3]! |= 1 << (choiceCount & 7)
         oldIndex = addFrom + 1
       } else {
         oldIndex = removeFrom + 2
@@ -168,7 +180,7 @@ function walkBack(
   let diagonal = lastDiagonal
   for (let row = editLength; row > 0; row -= 1) {
     const position = rowOffsets[row]! + (diagonal - rowStarts[row]!) / 2
-    const added = (choices[position >> 3]! >> (position & 7)) & 1
+    const added = (choices[position >>> 3]! >> (position & 7)) & 1
     steps[row - 1] = added
     diagonal += added ? 1 : -1
   }
