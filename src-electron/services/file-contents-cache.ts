@@ -1,0 +1,85 @@
+import type { BigIntStats } from 'node:fs'
+import { readFile } from 'node:fs/promises'
+import { resolve } from 'node:path'
+
+const MAX_CACHED_BYTES = 64 * 1024 * 1024
+
+/**
+ * Bytes of files that were read recently. A folder compare reads every changed
+ * file; keeping those bytes lets searches, statistics and diffs skip opening
+ * the files again. Callers must pass the current identity of the file: an entry
+ * with another identity is never returned. The least recently used go first.
+ */
+export class FileContentsCache {
+  private readonly entries = new Map<string, { identity: string; bytes: Uint8Array }>()
+  private readonly maxBytes: number
+  private size = 0
+
+  constructor(maxBytes = MAX_CACHED_BYTES) {
+    this.maxBytes = maxBytes
+  }
+
+  get(key: string, identity: string) {
+    const entry = this.entries.get(key)
+    if (entry?.identity !== identity) {
+      return null
+    }
+    this.entries.delete(key)
+    this.entries.set(key, entry)
+    return entry.bytes
+  }
+
+  set(key: string, identity: string, bytes: Uint8Array) {
+    this.delete(key)
+    this.entries.set(key, { identity, bytes })
+    this.size += bytes.byteLength
+    for (const oldestKey of this.entries.keys()) {
+      if (this.size <= this.maxBytes) {
+        return
+      }
+      this.delete(oldestKey)
+    }
+  }
+
+  /** Whether `byteLength` more bytes fit without dropping anything. */
+  hasRoomFor(byteLength: number) {
+    return this.size + byteLength <= this.maxBytes
+  }
+
+  clear() {
+    this.entries.clear()
+    this.size = 0
+  }
+
+  private delete(key: string) {
+    const entry = this.entries.get(key)
+    if (entry) {
+      this.size -= entry.bytes.byteLength
+      this.entries.delete(key)
+    }
+  }
+}
+
+export const fileContentsCache = new FileContentsCache()
+
+/** Changes with every write, also when the size and the modified time stay the same. */
+export function fileContentsIdentity(info: BigIntStats) {
+  return [info.ino, info.size, info.mtimeNs, info.ctimeNs].join(':')
+}
+
+export function fileContentsKey(path: string) {
+  return `file:${resolve(path)}`
+}
+
+/** Reads a whole file; `info` must be fresh stats of the same path. */
+export async function readFileContents(path: string, info: BigIntStats): Promise<Uint8Array> {
+  const key = fileContentsKey(path)
+  const identity = fileContentsIdentity(info)
+  const cached = fileContentsCache.get(key, identity)
+  if (cached) {
+    return cached
+  }
+  const bytes = await readFile(path)
+  fileContentsCache.set(key, identity, bytes)
+  return bytes
+}

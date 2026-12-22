@@ -1,7 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import {
   readdir,
-  readFile,
   stat,
 } from 'node:fs/promises'
 import { basename, join } from 'node:path'
@@ -25,29 +24,25 @@ import type {
   ProviderSessionData,
 } from '../diff/provider'
 import {
-  MAX_TEXT_BYTES,
   buildFileDiff,
-  bytesEqual,
-  detectFileKind,
-  fileIdentity,
-  filesEqual,
-  identityEquals,
-  normalizeCompareText,
   openCompareItem as openLocalCompareItem,
-  sampleFile,
-  type FileIdentity,
 } from '../file-diff'
+import { runDirectoryCompare, type CompareWorkerFactory } from './directory-compare-runner'
+import type { CachedDirectoryEntry } from './directory-entry-compare'
 import { localEntryCapabilities } from '../diff/capabilities'
 import { readLocalDocument } from '../documents/document-reader'
 import { writeLocalDocument } from '../documents/document-writer'
+import { fileContentsCache, fileContentsKey } from '../file-contents-cache'
 
-const DIRECTORY_COMPARE_CONCURRENCY = 16
 const DIRECTORY_WALK_CONCURRENCY = 16
 const DIRECTORY_CACHE_LIMIT = 8
-const DIRECTORY_POLL_UPDATE_LIMIT = 512
+const DIRECTORY_POLL_UPDATE_LIMIT = 10_000
 const DIRECTORY_JOB_RETENTION_MS = 60_000
+const FINISHED_COMPARE_REUSE_MS = 5_000
 
 interface DirectoryJob {
+  cacheKey: string
+  entries: DirectoryEntryResult[] | null
   totalCount: number | null
   completedCount: number
   updates: Array<{ index: number; entry: DirectoryEntryResult | null }>
@@ -55,12 +50,6 @@ interface DirectoryJob {
   error: string | null
   cancelled: boolean
   completedAt: number | null
-}
-
-interface CachedDirectoryEntry {
-  left: FileIdentity | null
-  right: FileIdentity | null
-  result: DirectoryEntryResult | null
 }
 
 interface DirectoryCacheSession {
@@ -71,9 +60,16 @@ interface DirectoryCacheSession {
 export class LocalProvider implements DiffSessionProvider {
   private readonly directoryCache = new Map<string, DirectoryCacheSession>()
   private readonly directoryJobs = new Map<string, DirectoryJob>()
+  private readonly createCompareWorker: CompareWorkerFactory | null
+  private finishedCompare: { cacheKey: string; entries: DirectoryEntryResult[]; finishedAt: number } | null = null
+
+  /** Without a worker factory, folders are compared on the calling thread. */
+  constructor(createCompareWorker: CompareWorkerFactory | null = null) {
+    this.createCompareWorker = createCompareWorker
+  }
 
   create(source: DiffSource, options: CompareOptions): Promise<ProviderSessionData> {
-    return this.buildLocalProviderSessionData(source, options)
+    return this.buildLocalProviderSessionData(source, options, true)
   }
 
   openEntry(
@@ -108,7 +104,7 @@ export class LocalProvider implements DiffSessionProvider {
   }
 
   refresh(session: DiffSessionRecordLike): Promise<ProviderSessionData> {
-    return this.create(session.source, session.options)
+    return this.buildLocalProviderSessionData(session.source, session.options, false)
   }
 
   openDocument(
@@ -124,6 +120,10 @@ export class LocalProvider implements DiffSessionProvider {
       ...document,
       readOnly: target.kind === 'scratch',
     }))
+  }
+
+  dispose() {
+    fileContentsCache.clear()
   }
 
   async saveDocument(
@@ -184,6 +184,8 @@ export class LocalProvider implements DiffSessionProvider {
     this.pruneDirectoryJobs()
     const jobId = randomUUID()
     const job: DirectoryJob = {
+      cacheKey: directoryCacheKey(leftPath, rightPath, options),
+      entries: null,
       totalCount: null,
       completedCount: 0,
       updates: [],
@@ -215,6 +217,9 @@ export class LocalProvider implements DiffSessionProvider {
     const done = job.done && job.updates.length === 0
     if (done) {
       this.directoryJobs.delete(jobId)
+      if (job.entries) {
+        this.finishedCompare = { cacheKey: job.cacheKey, entries: job.entries, finishedAt: Date.now() }
+      }
     }
 
     return {
@@ -251,11 +256,23 @@ export class LocalProvider implements DiffSessionProvider {
 
   clearDirectoryCompareCache() {
     this.directoryCache.clear()
+    this.finishedCompare = null
+  }
+
+  // The renderer opens a session right after its compare job has finished.
+  // That session gets the entries of the job instead of a second full scan.
+  private takeFinishedCompare(cacheKey: string) {
+    const finished = this.finishedCompare
+    this.finishedCompare = null
+    return finished?.cacheKey === cacheKey && Date.now() - finished.finishedAt <= FINISHED_COMPARE_REUSE_MS
+      ? finished.entries
+      : null
   }
 
   private async buildLocalProviderSessionData(
     source: DiffSource,
     options: CompareOptions,
+    reuseFinishedCompare: boolean,
   ): Promise<ProviderSessionData> {
     if (source.kind !== 'local') {
       throw new Error('Expected a local diff source.')
@@ -288,7 +305,10 @@ export class LocalProvider implements DiffSessionProvider {
         rightLabel: basename(source.rightPath),
       })
     } else {
-      const directoryEntries = await this.compareDirectories(
+      const finished = reuseFinishedCompare
+        ? this.takeFinishedCompare(directoryCacheKey(source.leftPath, source.rightPath, options))
+        : null
+      const directoryEntries = finished ?? await this.compareDirectories(
         source.leftPath,
         source.rightPath,
         options,
@@ -385,6 +405,7 @@ export class LocalProvider implements DiffSessionProvider {
           job.updates.push({ index, entry })
         })
       }
+      job.entries = entries
     } catch (error) {
       if (!job.cancelled) {
         job.error = errorMessage(error)
@@ -421,50 +442,31 @@ export class LocalProvider implements DiffSessionProvider {
     }
 
     const allPaths = Array.from(new Set([...leftFiles.keys(), ...rightFiles.keys()])).sort()
-    const cacheKey = JSON.stringify({ leftPath, rightPath, ...options })
+    const cacheKey = directoryCacheKey(leftPath, rightPath, options)
     const previousEntries = this.getCachedDirectoryEntries(cacheKey)
     const nextEntries = new Map<string, CachedDirectoryEntry>()
     const resultSlots: Array<DirectoryEntryResult | null> = new Array(allPaths.length).fill(null)
-    let nextIndex = 0
     onTotal?.(allPaths.length)
 
-    const runWorker = async () => {
-      while (true) {
-        if (isCancelled?.()) {
-          return
-        }
-
-        const index = nextIndex
-        nextIndex += 1
-
-        if (index >= allPaths.length) {
-          return
-        }
-
-        const relativePath = allPaths[index]
-        const entry = await compareDirectoryEntry(
-          relativePath,
-          leftFiles.get(relativePath) ?? null,
-          rightFiles.get(relativePath) ?? null,
-          options,
-          previousEntries.get(relativePath),
-          nextEntries,
-          isCancelled,
-        )
-
-        if (isCancelled?.()) {
-          return
-        }
-
-        resultSlots[index] = entry
-        if (!isCancelled?.()) {
-          onUpdate?.(index, entry)
-        }
-      }
-    }
-
-    const workerCount = Math.min(DIRECTORY_COMPARE_CONCURRENCY, allPaths.length)
-    await Promise.all(Array.from({ length: workerCount }, () => runWorker()))
+    await runDirectoryCompare({
+      tasks: allPaths.map((relativePath) => ({
+        relativePath,
+        leftPath: leftFiles.get(relativePath) ?? null,
+        rightPath: rightFiles.get(relativePath) ?? null,
+        cached: previousEntries.get(relativePath),
+      })),
+      options,
+      onEntry(index, entry) {
+        nextEntries.set(allPaths[index]!, entry)
+        resultSlots[index] = entry.result
+        onUpdate?.(index, entry.result)
+      },
+      contentsStore: {
+        hasRoomFor: (byteLength) => fileContentsCache.hasRoomFor(byteLength),
+        keep: ({ path, identity, bytes }) => fileContentsCache.set(fileContentsKey(path), identity, bytes),
+      },
+      isCancelled: isCancelled ?? (() => false),
+    }, this.createCompareWorker)
 
     if (isCancelled?.()) {
       return []
@@ -474,6 +476,10 @@ export class LocalProvider implements DiffSessionProvider {
     this.setCachedDirectoryEntries(cacheKey, nextEntries)
     return results
   }
+}
+
+function directoryCacheKey(leftPath: string, rightPath: string, options: CompareOptions) {
+  return JSON.stringify({ leftPath, rightPath, ...options })
 }
 
 async function getFileSize(pathValue: string): Promise<number | null> {
@@ -555,149 +561,6 @@ async function collectDirectoryFiles(root: string, isCancelled?: () => boolean) 
 
     pump()
   })
-}
-
-async function compareDirectoryEntry(
-  relativePath: string,
-  leftPath: string | null,
-  rightPath: string | null,
-  options: CompareOptions,
-  cached: CachedDirectoryEntry | undefined,
-  nextEntries: Map<string, CachedDirectoryEntry>,
-  isCancelled?: () => boolean,
-): Promise<DirectoryEntryResult | null> {
-  if (isCancelled?.()) {
-    return null
-  }
-
-  const leftIdentity = leftPath ? await fileIdentity(leftPath) : null
-  const rightIdentity = rightPath ? await fileIdentity(rightPath) : null
-
-  if (isCancelled?.()) {
-    return null
-  }
-
-  if (
-    cached &&
-    identityEquals(cached.left, leftIdentity) &&
-    identityEquals(cached.right, rightIdentity)
-  ) {
-    nextEntries.set(relativePath, cached)
-    return cached.result
-  }
-
-  const result = await computeDirectoryEntry(
-    relativePath,
-    leftPath,
-    rightPath,
-    leftIdentity,
-    rightIdentity,
-    options,
-  )
-  nextEntries.set(relativePath, {
-    left: leftIdentity,
-    right: rightIdentity,
-    result,
-  })
-  return result
-}
-
-async function computeDirectoryEntry(
-  relativePath: string,
-  leftPath: string | null,
-  rightPath: string | null,
-  leftIdentity: FileIdentity | null,
-  rightIdentity: FileIdentity | null,
-  options: CompareOptions,
-): Promise<DirectoryEntryResult | null> {
-  if (leftPath && !rightPath) {
-    return {
-      relativePath,
-      status: 'leftOnly',
-      leftPath,
-      rightPath: null,
-      leftSize: leftIdentity?.size ?? null,
-      rightSize: null,
-    }
-  }
-
-  if (!leftPath && rightPath) {
-    return {
-      relativePath,
-      status: 'rightOnly',
-      leftPath: null,
-      rightPath,
-      leftSize: null,
-      rightSize: rightIdentity?.size ?? null,
-    }
-  }
-
-  if (!leftPath || !rightPath) {
-    return null
-  }
-
-  if (!leftIdentity || !rightIdentity) {
-    return null
-  }
-
-  // Reuses the identities/sizes the comparator already loaded — emitting
-  // unchanged entries must not trigger extra file reads.
-  const unchangedEntry = (): DirectoryEntryResult | null =>
-    options.includeUnchanged
-      ? {
-          relativePath,
-          status: 'unchanged',
-          leftPath,
-          rightPath,
-          leftSize: leftIdentity.size,
-          rightSize: rightIdentity.size,
-        }
-      : null
-
-  const [leftSample, rightSample] = await Promise.all([
-    sampleFile(leftPath),
-    sampleFile(rightPath),
-  ])
-  const leftKind = detectFileKind(leftPath, leftIdentity.size, leftSample)
-  const rightKind = detectFileKind(rightPath, rightIdentity.size, rightSample)
-
-  if (leftIdentity.size === rightIdentity.size) {
-    const samplesEqual = bytesEqual(leftSample, rightSample)
-    if (samplesEqual && leftIdentity.size <= leftSample.byteLength) {
-      return unchangedEntry()
-    }
-    if (samplesEqual && await filesEqual(leftPath, rightPath, leftSample.byteLength)) {
-      return unchangedEntry()
-    }
-  }
-
-  if (leftKind === 'text' && rightKind === 'text' && (options.ignoreWhitespace || options.ignoreCase)) {
-    if (
-      leftIdentity.size <= MAX_TEXT_BYTES &&
-      rightIdentity.size <= MAX_TEXT_BYTES
-    ) {
-      const [leftText, rightText] = await Promise.all([
-        readFile(leftPath, 'utf8'),
-        readFile(rightPath, 'utf8'),
-      ])
-      if (normalizeCompareText(leftText, options) === normalizeCompareText(rightText, options)) {
-        return unchangedEntry()
-      }
-    }
-  }
-
-  const status = leftKind === 'text' && rightKind === 'text'
-    ? 'modified'
-    : 'unsupported'
-
-  return {
-    relativePath,
-    status,
-    leftPath,
-    rightPath,
-    leftSize: leftIdentity.size,
-    rightSize: rightIdentity.size,
-  }
 }
 
 function mapDirectoryEntryToDiffEntry(entry: DirectoryEntryResult): DiffEntry {

@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import type { BigIntStats } from 'node:fs'
 import {
   open,
   readFile,
@@ -11,6 +12,7 @@ import type {
   TextDiffPayload,
   UnsupportedDiffPayload,
 } from '../../src/lib/types'
+import { readFileContents } from './file-contents-cache'
 import {
   runGitBytes,
 } from './git/git-service'
@@ -22,7 +24,6 @@ import {
 export const MAX_TEXT_BYTES = 1024 * 1024
 
 const BINARY_SAMPLE_BYTES = 8192
-const FILES_EQUAL_CHUNK_BYTES = 1024 * 1024
 const FILE_DIFF_CACHE_LIMIT = 32
 const FILE_DIFF_CACHE_MAX_BYTES = 48 * 1024 * 1024
 const CRLF_BYTES = Buffer.from('\r\n')
@@ -118,11 +119,6 @@ let fileDiffCacheBytes = 0
 export function clearFileDiffCache() {
   fileDiffCache.clear()
   fileDiffCacheBytes = 0
-}
-
-export async function fileIdentity(pathValue: string): Promise<FileIdentity> {
-  const info = await stat(pathValue)
-  return { size: info.size, modifiedMs: Math.trunc(info.mtimeMs) }
 }
 
 export function identityEquals(left: FileIdentity | null, right: FileIdentity | null) {
@@ -225,10 +221,6 @@ export async function buildFileDiffFromSnapshots(
   return result
 }
 
-export async function sampleFile(pathValue: string) {
-  return readPartial(pathValue, BINARY_SAMPLE_BYTES)
-}
-
 export function detectFileKind(
   pathValue: string,
   size: number,
@@ -259,57 +251,6 @@ export function normalizeCompareText(text: string, options: CompareOptions) {
     value = value.toLowerCase()
   }
   return value
-}
-
-export function bytesEqual(left: Uint8Array, right: Uint8Array) {
-  if (left.byteLength !== right.byteLength) {
-    return false
-  }
-
-  const leftBuffer = Buffer.from(left.buffer, left.byteOffset, left.byteLength)
-  const rightBuffer = Buffer.from(right.buffer, right.byteOffset, right.byteLength)
-  return leftBuffer.compare(rightBuffer) === 0
-}
-
-export async function filesEqual(leftPath: string, rightPath: string, startOffset = 0) {
-  const [leftHandle, rightHandle] = await Promise.all([
-    open(leftPath, 'r'),
-    open(rightPath, 'r'),
-  ])
-
-  const leftBuffer = Buffer.alloc(FILES_EQUAL_CHUNK_BYTES)
-  const rightBuffer = Buffer.alloc(FILES_EQUAL_CHUNK_BYTES)
-  let offset = startOffset
-
-  try {
-    while (true) {
-      const [leftRead, rightRead] = await Promise.all([
-        leftHandle.read(leftBuffer, 0, FILES_EQUAL_CHUNK_BYTES, offset),
-        rightHandle.read(rightBuffer, 0, FILES_EQUAL_CHUNK_BYTES, offset),
-      ])
-
-      if (leftRead.bytesRead !== rightRead.bytesRead) {
-        return false
-      }
-
-      if (leftRead.bytesRead === 0) {
-        return true
-      }
-
-      if (
-        leftBuffer.compare(rightBuffer, 0, leftRead.bytesRead, 0, leftRead.bytesRead) !== 0
-      ) {
-        return false
-      }
-
-      offset += leftRead.bytesRead
-    }
-  } finally {
-    await Promise.all([
-      leftHandle.close().catch(() => undefined),
-      rightHandle.close().catch(() => undefined),
-    ])
-  }
 }
 
 function getCachedFileDiff(cacheKey: string) {
@@ -408,60 +349,29 @@ async function loadFileSnapshotFromPath(
   label: string,
 ): Promise<DiffSnapshot> {
   const resolvedPath = resolve(pathValue)
-  let info
+  let info: BigIntStats
 
   try {
-    info = await stat(pathValue)
+    info = await stat(pathValue, { bigint: true })
   } catch {
     return buildMissingSnapshot(label, resolvedPath, buildLocalSnapshotCacheKey(resolvedPath, 'missing'))
   }
 
-  const identity = `${info.size}:${Math.trunc(info.mtimeMs)}`
+  const size = Number(info.size)
+  const identity = `${size}:${info.mtimeMs}`
   const cacheKey = buildLocalSnapshotCacheKey(resolvedPath, identity)
 
   try {
-    const sample = await readPartial(pathValue, Math.min(info.size, BINARY_SAMPLE_BYTES))
-    const kind = detectFileKind(pathValue, info.size, sample)
-    if (kind === 'tooLarge') {
-      return buildNonTextSnapshot(kind, label, resolvedPath, cacheKey, info.size, null)
-    }
-
-    if (kind !== 'text') {
-      return buildNonTextSnapshot(kind, label, resolvedPath, cacheKey, info.size, null)
-    }
-
-    try {
-      const bytes = await readFile(pathValue)
-      return buildTextSnapshot(label, resolvedPath, cacheKey, bytes)
-    } catch (error) {
-      return {
-        kind: 'readError',
-        exists: true,
-        label,
-        logicalPath: resolvedPath,
-        cacheKey,
-        bytes: null,
-        text: null,
-        size: info.size,
-        lineEnding: null,
-        hasTrailingNewline: null,
-        error: errorMessage(error),
-      }
-    }
+    // A file that can be text is read whole: opening it twice costs more.
+    const bytes = size <= MAX_TEXT_BYTES
+      ? await readFileContents(pathValue, info)
+      : await readPartial(pathValue, BINARY_SAMPLE_BYTES)
+    const kind = detectFileKind(pathValue, size, bytes.subarray(0, BINARY_SAMPLE_BYTES))
+    return kind === 'text'
+      ? buildTextSnapshot(label, resolvedPath, cacheKey, bytes)
+      : buildNonTextSnapshot(kind, label, resolvedPath, cacheKey, size, null)
   } catch (error) {
-    return {
-      kind: 'readError',
-      exists: true,
-      label,
-      logicalPath: resolvedPath,
-      cacheKey,
-      bytes: null,
-      text: null,
-      size: info.size,
-      lineEnding: null,
-      hasTrailingNewline: null,
-      error: errorMessage(error),
-    }
+    return buildNonTextSnapshot('readError', label, resolvedPath, cacheKey, size, errorMessage(error))
   }
 }
 

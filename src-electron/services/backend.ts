@@ -36,6 +36,7 @@ import type {
   SaveDocumentAsRequest,
   ExternalDocumentChange,
 } from '../../src/lib/types'
+import createCompareWorker from './providers/directory-compare-worker?nodeWorker'
 
 interface CompareServices {
   diffSessionService: import('./diff/diff-session-service').DiffSessionService
@@ -660,7 +661,7 @@ async function loadCompareServices() {
       { GitProvider },
       { LocalProvider },
     ]) => {
-      const localProvider = new LocalProvider()
+      const localProvider = new LocalProvider(() => createCompareWorker({}))
       const gitProvider = new GitProvider()
       const githubProvider = new GithubProvider()
       const diffSessionService = new DiffSessionService({
