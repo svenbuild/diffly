@@ -13,6 +13,8 @@ import type { WorkerPoolManager } from '@pierre/diffs/worker'
 export const LARGE_FILE_LINE_COUNT = 1000
 
 const OVERSCROLL_PX = 1000
+// The browser moves the caret by a page only onto rows that already exist.
+const EDITOR_OVERSCROLL_PX = 3000
 // How far a plain caret keeps its row rendered, so that scrolling and then
 // Shift+clicking still selects everything in between.
 const CARET_KEEP_DISTANCE_PX = 20_000
@@ -85,7 +87,7 @@ function minColumnWidthCss(column: string, characters: number) {
 }
 
 /** Makes `host`, the scroll container, render only what is near its viewport. */
-function createWindow(host: HTMLElement) {
+function createWindow(host: HTMLElement, overscrollPx: number) {
   const container = document.createElement('diffs-container')
   host.append(container)
   if (container.offsetHeight === 0) {
@@ -94,7 +96,7 @@ function createWindow(host: HTMLElement) {
     container.style.minHeight = '1px'
   }
   host.style.overflowAnchor = 'none'
-  const virtualizer = new Virtualizer({ overscrollSize: OVERSCROLL_PX })
+  const virtualizer = new Virtualizer({ overscrollSize: overscrollPx })
   virtualizer.setup(host, container)
   return {
     container,
@@ -115,19 +117,56 @@ export function createLargeEditorDiff(
   options: FileDiffOptions<undefined>,
   lineHeight: number,
 ) {
-  const { container, virtualizer, dispose } = createWindow(host)
+  const { container, virtualizer, dispose } = createWindow(host, EDITOR_OVERSCROLL_PX)
   const parsed = parseDiffFromFile(baseline, file)
   const unsafeCSS = (options.unsafeCSS ?? '') + buildLargeFileCss(parsed, true)
   const fileDiff = new VirtualizedFileDiff<undefined>({ ...options, unsafeCSS }, virtualizer, { lineHeight })
   fileDiff.render({ oldFile: baseline, newFile: file, fileDiff: parsed, fileContainer: container })
   const releaseSelection = keepSelectionRendered(host, container, virtualizer, fileDiff)
+  const releasePageKeys = syncCaretAfterPageKeys(host)
   return {
     fileDiff,
     dispose() {
       releaseSelection()
+      releasePageKeys()
       fileDiff.cleanUp()
       dispose()
     },
+  }
+}
+
+/**
+ * Page Up and Page Down move the caret in the browser, which also scrolls. The
+ * editor learns about the new caret from `selectionchange`, but that comes after
+ * the render that the scroll causes, and the render puts the old caret back.
+ * This tells the editor before that render.
+ */
+function syncCaretAfterPageKeys(host: HTMLElement) {
+  let pageKeyPressed = false
+
+  function handleKeydown(event: KeyboardEvent) {
+    pageKeyPressed = event.key === 'PageUp' || event.key === 'PageDown'
+  }
+
+  function handleScroll() {
+    if (pageKeyPressed) {
+      document.dispatchEvent(new Event('selectionchange'))
+    }
+  }
+
+  function handlePointerInput() {
+    pageKeyPressed = false
+  }
+
+  host.addEventListener('keydown', handleKeydown, { capture: true })
+  host.addEventListener('scroll', handleScroll, { passive: true })
+  host.addEventListener('pointerdown', handlePointerInput, { capture: true })
+  host.addEventListener('wheel', handlePointerInput, { capture: true, passive: true })
+  return () => {
+    host.removeEventListener('keydown', handleKeydown, { capture: true })
+    host.removeEventListener('scroll', handleScroll)
+    host.removeEventListener('pointerdown', handlePointerInput, { capture: true })
+    host.removeEventListener('wheel', handlePointerInput, { capture: true })
   }
 }
 
@@ -138,7 +177,7 @@ export function createLargeFileDiff<LAnnotation>(
   lineHeight: number,
   workerPool: WorkerPoolManager,
 ) {
-  const { container, virtualizer, dispose } = createWindow(host)
+  const { container, virtualizer, dispose } = createWindow(host, OVERSCROLL_PX)
   const fileDiff = new VirtualizedFileDiff<LAnnotation>(options, virtualizer, { lineHeight }, workerPool)
   const releaseSelection = keepSelectionRendered(host, container, virtualizer, fileDiff)
 
@@ -178,6 +217,7 @@ function keepSelectionRendered<LAnnotation>(
   virtualizer: Virtualizer,
   fileDiff: VirtualizedFileDiff<LAnnotation>,
 ) {
+  const defaultOverscroll = virtualizer.config.overscrollSize
   let selectionScrollTop = 0
   let selectedAll = false
 
@@ -186,7 +226,7 @@ function keepSelectionRendered<LAnnotation>(
       return host.scrollHeight
     }
     const distance = Math.abs(host.scrollTop - selectionScrollTop)
-    const reachingBack = Math.max(OVERSCROLL_PX, distance + host.clientHeight)
+    const reachingBack = Math.max(defaultOverscroll, distance + host.clientHeight)
     // Comments are children of the container. The editor focuses the container itself.
     if (document.activeElement !== container && container.contains(document.activeElement)) {
       return reachingBack
@@ -195,9 +235,9 @@ function keepSelectionRendered<LAnnotation>(
     const selection = root?.getSelection?.()
     const anchor = selection?.anchorNode
     if (!selection || !anchor || !root?.contains(anchor) || isEditable(anchor)) {
-      return OVERSCROLL_PX
+      return defaultOverscroll
     }
-    return selection.isCollapsed && distance > CARET_KEEP_DISTANCE_PX ? OVERSCROLL_PX : reachingBack
+    return selection.isCollapsed && distance > CARET_KEEP_DISTANCE_PX ? defaultOverscroll : reachingBack
   }
 
   function handlePointerDown(event: PointerEvent) {
