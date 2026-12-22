@@ -55,13 +55,17 @@ function longestLine(lines: string[], start: number, count: number) {
   let longest = 0
   for (let index = start; index < start + count; index += 1) {
     const line = (lines[index] ?? '').replace(/\r?\n$|\r$/, '')
-    let width = 0
-    for (let position = 0; position < line.length; position += 1) {
-      width += line[position] === '\t' ? TAB_SIZE - (width % TAB_SIZE) : 1
-    }
-    longest = Math.max(longest, width)
+    longest = Math.max(longest, visualWidth(line))
   }
   return longest
+}
+
+function visualWidth(text: string) {
+  let width = 0
+  for (let position = 0; position < text.length; position += 1) {
+    width += text[position] === '\t' ? TAB_SIZE - (width % TAB_SIZE) : 1
+  }
+  return width
 }
 
 /**
@@ -156,25 +160,38 @@ function handlePageKeys(
     ) {
       return
     }
-    const selection = editor.getState().selections?.at(-1)
-    if (!selection) {
+    const selections = editor.getState().selections
+    // The browser leaves several cursors where they are.
+    if (selections?.length !== 1) {
       return
     }
-    event.preventDefault()
+    const selection = selections[0]!
     const backward = selection.direction === -1
     const caret = backward ? selection.start : selection.end
     const anchor = backward ? selection.end : selection.start
-    const lines = editor.getText().split('\n')
-    // Chromium moves the caret by 7/8 of the window height.
-    const distance = window.innerHeight * 0.875
+    // The editor also counts a lone carriage return as a line break.
+    const lines = editor.getText().split(/\r\n|\r|\n/)
+    const topOfLine = (index: number) => fileDiff.getLinePosition(index + 1)?.top
+    // The empty line after a final line break has no row of its own.
+    const lastLine = topOfLine(lines.length - 1) === undefined ? lines.length - 2 : lines.length - 1
+    const startLine = Math.min(caret.line, lastLine)
+    if (startLine < 0 || topOfLine(startLine) === undefined) {
+      return
+    }
+    event.preventDefault()
+    // The distance Chromium uses. Only macOS limits the overlap of two pages.
+    const height = window.innerHeight
+    const distance = /mac/i.test(navigator.platform) ? Math.max(height * 0.875, height - 40) : height * 0.875
     const line = findPageTarget(
-      (index) => fileDiff.getLinePosition(index + 1)?.top ?? 0,
-      lines.length,
-      caret.line,
+      (index) => topOfLine(index) ?? Infinity,
+      lastLine + 1,
+      startLine,
       event.key === 'PageDown' ? distance : -distance,
     )
-    const column = goal?.line === caret.line && goal.character === caret.character ? goal.column : caret.character
-    const character = Math.min(column, lines[line]!.replace(/\r$/, '').length)
+    const column = goal?.line === caret.line && goal.character === caret.character
+      ? goal.column
+      : visualWidth((lines[caret.line] ?? '').slice(0, caret.character))
+    const character = characterAtColumn(lines[line]!, column)
     goal = { line, character, column }
     editor.setSelections([event.shiftKey
       ? { start: anchor, end: { line, character }, direction: 'forward' }
@@ -183,6 +200,15 @@ function handlePageKeys(
 
   host.addEventListener('keydown', handleKeydown, { capture: true })
   return () => host.removeEventListener('keydown', handleKeydown, { capture: true })
+}
+
+/** The position in `line` closest to a visual column without passing it. */
+export function characterAtColumn(line: string, column: number) {
+  let character = 0
+  while (character < line.length && visualWidth(line.slice(0, character + 1)) <= column) {
+    character += 1
+  }
+  return character
 }
 
 /** The line furthest from `line` whose top is at most `distance` pixels away. */
@@ -195,7 +221,7 @@ export function findPageTarget(
   const start = topOfLine(line)
   let near = line
   let far = distance > 0 ? lineCount - 1 : 0
-  while (near !== far) {
+  while (distance > 0 ? near < far : near > far) {
     const middle = distance > 0 ? Math.ceil((near + far) / 2) : Math.floor((near + far) / 2)
     if (Math.abs(topOfLine(middle) - start) <= Math.abs(distance)) {
       near = middle

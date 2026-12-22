@@ -39,6 +39,22 @@ describe('FileContentsCache', () => {
   })
 })
 
+describe('idle time', () => {
+  afterEach(() => { vi.useRealTimers() })
+
+  it('drops everything two minutes after the last use', () => {
+    vi.useFakeTimers()
+    const cache = new FileContentsCache()
+    cache.set('a', '1', bytes('aaaa'))
+    vi.advanceTimersByTime(100_000)
+    expect(cache.get('a', '1')).not.toBeNull()
+    vi.advanceTimersByTime(100_000)
+    expect(cache.get('a', '1')).not.toBeNull()
+    vi.advanceTimersByTime(121_000)
+    expect(cache.get('a', '1')).toBeNull()
+  })
+})
+
 describe('readFileContents', () => {
   let root: string
   let path: string

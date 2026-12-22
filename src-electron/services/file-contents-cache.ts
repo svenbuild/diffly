@@ -5,6 +5,9 @@ import { resolve } from 'node:path'
 const MAX_CACHED_BYTES = 64 * 1024 * 1024
 // Also limits the number of small and empty files.
 const ENTRY_OVERHEAD_BYTES = 512
+// Not every compare ends in a session that clears the cache, for example one
+// that was cancelled. Unused bytes therefore leave on their own.
+const IDLE_MS = 2 * 60_000
 // Several writes within one tick of the file system clock leave the same times.
 // Files that changed this recently are therefore not cached.
 const SETTLE_MS = 2_000
@@ -19,6 +22,8 @@ export class FileContentsCache {
   private readonly entries = new Map<string, { identity: string; bytes: Uint8Array }>()
   private readonly maxBytes: number
   private size = 0
+  private usedAt = 0
+  private idleTimer: NodeJS.Timeout | null = null
 
   constructor(maxBytes = MAX_CACHED_BYTES) {
     this.maxBytes = maxBytes
@@ -31,12 +36,15 @@ export class FileContentsCache {
     }
     this.entries.delete(key)
     this.entries.set(key, entry)
+    this.usedAt = Date.now()
     return entry.bytes
   }
 
   set(key: string, identity: string, bytes: Uint8Array) {
     this.delete(key)
     this.entries.set(key, { identity, bytes })
+    this.usedAt = Date.now()
+    this.watchIdle(IDLE_MS)
     this.size += bytes.byteLength + ENTRY_OVERHEAD_BYTES
     for (const oldestKey of this.entries.keys()) {
       if (this.size <= this.maxBytes) {
@@ -54,6 +62,19 @@ export class FileContentsCache {
   clear() {
     this.entries.clear()
     this.size = 0
+    if (this.idleTimer) clearTimeout(this.idleTimer)
+    this.idleTimer = null
+  }
+
+  private watchIdle(delayMs: number) {
+    if (this.idleTimer) return
+    this.idleTimer = setTimeout(() => {
+      this.idleTimer = null
+      const remainingMs = this.usedAt + IDLE_MS - Date.now()
+      if (remainingMs > 0) this.watchIdle(remainingMs)
+      else this.clear()
+    }, delayMs)
+    this.idleTimer.unref()
   }
 
   private delete(key: string) {

@@ -164,9 +164,12 @@
       focusFirstVisibleLine()
     }
     // A large file renders the rows at the restored scroll position a frame later.
+    const focusRevision = state.focusRevision
     const focusFirstVisibleLine = (framesLeft = 10) => {
       readyFrame = null
       if (request !== generation || !editor || !host.isConnected) return
+      // A search hit that was opened meanwhile has already set the focus.
+      if (framesLeft < 10 && state.focusRevision !== focusRevision) return
       if (framesLeft > 0 && !hasVisibleLine()) {
         readyFrame = requestAnimationFrame(() => focusFirstVisibleLine(framesLeft - 1))
         return

@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import {
   LARGE_FILE_LINE_COUNT,
   buildLargeFileCss,
+  characterAtColumn,
   findPageTarget,
   isLargeFile,
   longestShownLines,
@@ -36,6 +37,20 @@ describe('findPageTarget', () => {
     expect(findPageTarget(topOfLine, 100, 95, 800)).toBe(99)
     expect(findPageTarget(topOfLine, 100, 3, -800)).toBe(0)
     expect(findPageTarget(topOfLine, 1, 0, 800)).toBe(0)
+  })
+
+  it('always ends, even for a line outside the file', () => {
+    expect(findPageTarget(topOfLine, 100, 105, 800)).toBe(105)
+    expect(findPageTarget(topOfLine, 100, -2, -800)).toBe(-2)
+  })
+})
+
+describe('characterAtColumn', () => {
+  it('keeps the visual column across tabs and short lines', () => {
+    expect(characterAtColumn('abcdef', 4)).toBe(4)
+    expect(characterAtColumn('\t\tab', 4)).toBe(2)
+    expect(characterAtColumn('ab', 4)).toBe(2)
+    expect(characterAtColumn('', 4)).toBe(0)
   })
 })
 

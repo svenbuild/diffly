@@ -103,6 +103,7 @@ async function compareInWorkers(run: CompareRun, createWorker: CompareWorkerFact
 function createOrderedStart(onEntry: CompareRun['onEntry']) {
   let waiting: Map<number, CachedDirectoryEntry | null> | null = new Map()
   let nextIndex = 0
+  let finished = false
   let stallTimer: NodeJS.Timeout | undefined
 
   function pass(index: number, entry: CachedDirectoryEntry | null) {
@@ -120,6 +121,10 @@ function createOrderedStart(onEntry: CompareRun['onEntry']) {
 
   return {
     add(index: number, entry: CachedDirectoryEntry | null) {
+      // A crashed worker can still deliver messages. Its files are compared again.
+      if (finished) {
+        return
+      }
       if (!waiting) {
         pass(index, entry)
         return
@@ -147,6 +152,7 @@ function createOrderedStart(onEntry: CompareRun['onEntry']) {
         waiting = null
       }
       release()
+      finished = true
     },
   }
 }
