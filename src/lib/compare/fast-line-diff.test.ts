@@ -100,4 +100,11 @@ describe('installFastLineDiff', () => {
     ])
     expect(diffLines('a\n', 'b\n', { maxEditLength: 1 })).toBeUndefined()
   })
+
+  it('gives up after the timeout like the original', () => {
+    const text = (prefix: string) => Array.from({ length: 20_000 }, (_, index) => `${prefix}${index}\n`).join('')
+    expect(diffLines(text('a'), text('b'), { timeout: 20 })).toBeUndefined()
+    expect(createTwoFilesPatch('a', 'b', text('a'), text('b'), undefined, undefined, { timeout: 20 })).toBeUndefined()
+    expect(diffLines('a\n', 'b\n', { timeout: 1000 })).toHaveLength(2)
+  })
 })

@@ -14,14 +14,14 @@ interface LineChange {
 type DiffLineTokens = (
   oldLines: string[],
   newLines: string[],
-  options: object,
+  options: { timeout?: number },
   callback?: unknown,
 ) => LineChange[] | undefined
 
 const NO_PATH = -2
 
-// Options that change which lines are equal, how changes are grouped, or that
-// can end the walk early keep using the original implementation.
+// Options that change which lines are equal or how changes are grouped keep
+// using the original implementation.
 const UNSUPPORTED_OPTIONS = [
   'callback',
   'comparator',
@@ -30,7 +30,6 @@ const UNSUPPORTED_OPTIONS = [
   'ignoreWhitespace',
   'maxEditLength',
   'oneChangePerToken',
-  'timeout',
 ] as const
 
 const target = lineDiff as unknown as { diffWithOptionsObj: DiffLineTokens }
@@ -42,15 +41,21 @@ export function installFastLineDiff() {
     if (callback || UNSUPPORTED_OPTIONS.some((name) => (options as Record<string, unknown>)[name])) {
       return originalDiff.call(this, oldLines, newLines, options, callback)
     }
-    return diffLineTokens(oldLines, newLines)
+    return diffLineTokens(oldLines, newLines, options.timeout)
   }
 }
 
-export function diffLineTokens(oldLines: string[], newLines: string[]): LineChange[] {
+/** Returns undefined when the walk takes longer than `timeoutMs`. */
+export function diffLineTokens(
+  oldLines: string[],
+  newLines: string[],
+  timeoutMs = Infinity,
+): LineChange[] | undefined {
   const ids = new Map<string, number>()
   const oldIds = toIds(oldLines, ids)
   const newIds = toIds(newLines, ids)
-  return buildChanges(findSteps(oldIds, newIds), oldIds, newIds, oldLines, newLines)
+  const steps = findSteps(oldIds, newIds, Date.now() + timeoutMs)
+  return steps && buildChanges(steps, oldIds, newIds, oldLines, newLines)
 }
 
 function toIds(lines: string[], ids: Map<string, number>) {
@@ -68,7 +73,7 @@ function toIds(lines: string[], ids: Map<string, number>) {
 }
 
 /** Returns the insertions (1) and deletions (0) of the chosen path in order. */
-function findSteps(oldIds: Int32Array, newIds: Int32Array): Uint8Array {
+function findSteps(oldIds: Int32Array, newIds: Int32Array, abortAfter: number): Uint8Array | undefined {
   const oldLength = oldIds.length
   const newLength = newIds.length
   const origin = oldLength + newLength + 1
@@ -93,6 +98,9 @@ function findSteps(oldIds: Int32Array, newIds: Int32Array): Uint8Array {
   let maxDiagonal = oldLength + newLength
 
   for (let editLength = 1; editLength <= oldLength + newLength; editLength += 1) {
+    if (Date.now() > abortAfter) {
+      return undefined
+    }
     const firstDiagonal = Math.max(minDiagonal, -editLength)
     let lastDiagonal = Math.min(maxDiagonal, editLength)
     rowOffsets.push(choiceCount)
