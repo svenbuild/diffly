@@ -31,8 +31,9 @@ export function relocateReviewAnchor(
   const lines = splitLines(contents)
   const candidates: number[] = []
   for (let index = 0; index < lines.length; index += 1) {
-    if (lineHash(lines[index] ?? '') !== anchor.lineHash) continue
-    if (contextMatches(lines, index, anchor)) candidates.push(index)
+    // Comparing the context is much cheaper than hashing every line.
+    if (!contextMatches(lines, index, anchor)) continue
+    if (lineHash(lines[index] ?? '') === anchor.lineHash) candidates.push(index)
   }
   if (candidates.length !== 1) return { anchor, state: 'outdated' }
   return {
@@ -51,17 +52,13 @@ export function lineHash(line: string) {
 }
 
 function contextMatches(lines: string[], index: number, anchor: ReviewAnchor) {
-  const before = lines.slice(Math.max(0, index - anchor.contextBefore.length), index)
-  const after = lines.slice(index + 1, index + 1 + anchor.contextAfter.length)
-  return arraysEqual(before, anchor.contextBefore) && arraysEqual(after, anchor.contextAfter)
+  const { contextBefore, contextAfter } = anchor
+  return contextBefore.every((line, offset) => lines[index - contextBefore.length + offset] === line) &&
+    contextAfter.every((line, offset) => lines[index + 1 + offset] === line)
 }
 
 function splitLines(contents: string) {
   const lines = contents.split(/\r\n|\r|\n/)
   if (/\r\n$|\r$|\n$/.test(contents)) lines.pop()
   return lines
-}
-
-function arraysEqual(left: string[], right: string[]) {
-  return left.length === right.length && left.every((value, index) => value === right[index])
 }

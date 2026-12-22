@@ -33,6 +33,7 @@
     createCompareSidebarResizeController,
   } from './lib/app/compare-sidebar-resize'
   import { createDiffCacheController } from './lib/app/diff-cache'
+  import { createRebuildThrottle } from './lib/app/rebuild-throttle'
   import {
     countGitEntriesByScope,
     mapSessionDiffEntries,
@@ -313,7 +314,7 @@
   let directoryComparePairIndexOrderDirty: boolean[] = []
   let directoryComparePairJobs: Array<{ jobId: string; pairIndex: number; done: boolean }> = []
   let directoryComparePairTimers: Array<number | null> = []
-  let directoryEntriesFlushFrame: number | null = null
+  const directoryEntriesRebuild = createRebuildThrottle(flushDirectoryEntriesFromPairs)
   let pendingDirectoryDefaultSelection: {
     previousSelectedPath: string
     revision: number
@@ -361,7 +362,10 @@
   })
   let PierreDirectoryTreeComponent: typeof import('./lib/compare/PierreDirectoryTree.svelte').default | null = null
   let CompareViewerComponent: typeof import('./lib/compare/CompareViewer.svelte').default | null = null
+  let WorkspaceEditorComponent: typeof import('./lib/workspace/WorkspaceEditor.svelte').default | null = null
+  let MergeConflictViewerComponent: typeof import('./lib/conflicts/MergeConflictViewer.svelte').default | null = null
   let compareComponentsPromise: Promise<void> | null = null
+  let editorComponentsPromise: Promise<void> | null = null
   let SettingsRouteComponent: typeof import('./lib/screens/SettingsRoute.svelte').default | null = null
   let settingsRoutePromise: Promise<void> | null = null
   let settingsRouteRequestId = 0
@@ -508,6 +512,23 @@
     return compareComponentsPromise
   }
 
+  // Needed only after a compare is on screen, so the compare never waits for them.
+  function loadEditorComponents() {
+    editorComponentsPromise ??= Promise.all([
+      import('./lib/workspace/WorkspaceEditor.svelte'),
+      import('./lib/conflicts/MergeConflictViewer.svelte'),
+    ])
+      .then(([workspaceEditorModule, conflictViewerModule]) => {
+        WorkspaceEditorComponent = workspaceEditorModule.default
+        MergeConflictViewerComponent = conflictViewerModule.default
+      })
+      .catch((error) => {
+        editorComponentsPromise = null
+        throw error
+      })
+    return editorComponentsPromise
+  }
+
   function loadSettingsRoute() {
     if (SettingsRouteComponent) {
       return Promise.resolve()
@@ -536,7 +557,7 @@
 
     const preload = () => {
       compareComponentsPreloadCancel = null
-      void loadCompareComponents().catch(() => undefined)
+      void loadCompareComponents().then(loadEditorComponents).catch(() => undefined)
     }
 
     if ('requestIdleCallback' in window && 'cancelIdleCallback' in window) {
@@ -1060,13 +1081,6 @@
     }
   }
 
-  function clearDirectoryEntriesFlushFrame() {
-    if (directoryEntriesFlushFrame !== null) {
-      window.cancelAnimationFrame(directoryEntriesFlushFrame)
-      directoryEntriesFlushFrame = null
-    }
-  }
-
   function stopDirectoryComparePolling(clearEntries = false, cancelBackendJobs = true) {
     const jobIds = cancelBackendJobs
       ? directoryComparePairJobs
@@ -1075,7 +1089,7 @@
       : []
 
     clearDirectoryComparePollTimer()
-    clearDirectoryEntriesFlushFrame()
+    directoryEntriesRebuild.cancel()
     pendingDirectoryDefaultSelection = null
     activeDirectoryCompareJobId = ''
     directoryComparePairJobs = []
@@ -1251,18 +1265,7 @@
       slots[update.index] = update.entry
     }
 
-    scheduleDirectoryEntriesRebuild()
-  }
-
-  function scheduleDirectoryEntriesRebuild() {
-    if (directoryEntriesFlushFrame !== null) {
-      return
-    }
-
-    directoryEntriesFlushFrame = window.requestAnimationFrame(() => {
-      directoryEntriesFlushFrame = null
-      flushDirectoryEntriesFromPairs()
-    })
+    directoryEntriesRebuild.schedule()
   }
 
   function requestDirectoryDefaultSelection(
@@ -1282,11 +1285,10 @@
       revision,
       restoreScroll,
     }
-    scheduleDirectoryEntriesRebuild()
+    directoryEntriesRebuild.schedule()
   }
 
   function flushDirectoryEntriesFromPairs() {
-    clearDirectoryEntriesFlushFrame()
     rebuildDirectoryEntriesFromPairs()
     applyPendingDirectoryDefaultSelection()
   }
@@ -1434,8 +1436,13 @@
       }
 
       if (response.done) {
-        flushDirectoryEntriesFromPairs()
+        directoryEntriesRebuild.cancel()
         stillTracking.done = true
+        // A single compare ends in a session that publishes the same entries.
+        const attachesSession = !response.error && directoryComparePairJobs.length === 1
+        if (!attachesSession) {
+          flushDirectoryEntriesFromPairs()
+        }
 
         if (response.error) {
           errorMessage = response.error
@@ -1443,8 +1450,16 @@
 
         const allDone = directoryComparePairJobs.every((entry) => entry.done)
         if (allDone) {
-          if (!response.error && directoryComparePairJobs.length === 1) {
-            await attachLocalDirectorySession(revision, selectedRelativePath || previousSelectedPath)
+          if (attachesSession) {
+            try {
+              const keptPath = pendingDirectoryDefaultSelection?.previousSelectedPath
+              await attachLocalDirectorySession(revision, keptPath || selectedRelativePath || previousSelectedPath)
+            } catch (error) {
+              if (revision === compareRevision) {
+                flushDirectoryEntriesFromPairs()
+              }
+              throw error
+            }
           }
           stopDirectoryComparePolling(false, false)
           loading = false
@@ -3151,7 +3166,7 @@
   }
 
   $: if (screen === 'compare') {
-    void loadCompareComponents().catch((error) => {
+    void loadCompareComponents().then(loadEditorComponents).catch((error) => {
       errorMessage = error instanceof Error ? error.message : 'Unable to load compare view.'
     })
   }
@@ -3309,6 +3324,8 @@
     {compareSidebarResizeActive}
     {PierreDirectoryTreeComponent}
     {CompareViewerComponent}
+    {WorkspaceEditorComponent}
+    {MergeConflictViewerComponent}
     {directoryEntries}
     {directoryEntriesRevision}
     {treeSettings}

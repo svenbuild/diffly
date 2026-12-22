@@ -1,7 +1,7 @@
 import type { SearchBatch, SearchMatch } from '../../../src/lib/search-types'
 
-const POLL_BATCH_SIZE = 200
-const MAX_BUFFERED_RESULTS = 5_000
+const POLL_BATCH_SIZE = 2_000
+const MAX_BUFFERED_RESULTS = 10_000
 
 export interface SearchJob {
   matches: SearchMatch[]
@@ -65,8 +65,12 @@ export class SearchJobStore {
     for (const resolve of job.drainWaiters.splice(0)) resolve()
   }
 
+  hasCapacity(job: SearchJob) {
+    return job.matches.length < MAX_BUFFERED_RESULTS || job.cancelled
+  }
+
   async waitForCapacity(job: SearchJob) {
-    if (job.matches.length < MAX_BUFFERED_RESULTS || job.cancelled) return
+    if (this.hasCapacity(job)) return
     await new Promise<void>((resolve) => job.drainWaiters.push(resolve))
   }
 }

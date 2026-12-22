@@ -1,3 +1,4 @@
+import type { BigIntStats } from 'node:fs'
 import { lstat, readFile } from 'node:fs/promises'
 import { basename } from 'node:path'
 import type {
@@ -6,6 +7,7 @@ import type {
   DocumentTarget,
   EditableDocument,
 } from '../../../src/lib/workspace-types'
+import { readFileContents } from '../file-contents-cache'
 import { createDocumentRevision, documentCacheKey } from './document-revision'
 
 export const MAX_EDITABLE_DOCUMENT_BYTES = 64 * 1024 * 1024
@@ -19,19 +21,8 @@ export async function readLocalDocument(input: {
   gitOid?: string | null
   indexOid?: string | null
 }): Promise<EditableDocument> {
-  let info: Awaited<ReturnType<typeof lstat>>
-  try {
-    info = await lstat(input.path, { bigint: true })
-  } catch (error) {
-    if (isNotFound(error)) return missingLocalDocument(input)
-    throw error
-  }
-  if (info.isSymbolicLink() || !info.isFile()) {
-    throw new Error('Only regular files can be opened for editing.')
-  }
-  if (info.size > BigInt(MAX_EDITABLE_DOCUMENT_BYTES)) {
-    throw new Error('The document is too large to edit safely.')
-  }
+  const info = await statLocalDocument(input.path)
+  if (!info) return missingLocalDocument(input)
 
   const bytes = await readFile(input.path)
   const decoded = decodeDocument(bytes)
@@ -58,6 +49,30 @@ export async function readLocalDocument(input: {
     readOnly: false,
     cacheKey: documentCacheKey(documentTargetIdentity(input.target), revision),
   }
+}
+
+/** The contents readLocalDocument would return, without its revision. */
+export async function readLocalDocumentText(path: string) {
+  const info = await statLocalDocument(path)
+  return info ? decodeDocument(await readFileContents(path, info)).contents : ''
+}
+
+/** Returns null for a missing file and rejects anything that is not an editable file. */
+async function statLocalDocument(path: string) {
+  let info: BigIntStats
+  try {
+    info = await lstat(path, { bigint: true })
+  } catch (error) {
+    if (isNotFound(error)) return null
+    throw error
+  }
+  if (info.isSymbolicLink() || !info.isFile()) {
+    throw new Error('Only regular files can be opened for editing.')
+  }
+  if (info.size > BigInt(MAX_EDITABLE_DOCUMENT_BYTES)) {
+    throw new Error('The document is too large to edit safely.')
+  }
+  return info
 }
 
 function missingLocalDocument(input: Parameters<typeof readLocalDocument>[0]): EditableDocument {

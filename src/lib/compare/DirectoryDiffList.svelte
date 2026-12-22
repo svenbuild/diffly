@@ -134,6 +134,8 @@
     lines: number
     signature: string
   }>()
+  let diffableDetailKeys = new Set<string>()
+  // Always a subset of diffableDetailKeys, so its size is the progress.
   let resolvedDiffStatsKeys = new Set<string>()
   let pendingDiffStats = new Map<string, PendingDiffStats>()
   let diffStatsTotals: DiffStatsSnapshot = { ...EMPTY_DIFF_STATS }
@@ -311,6 +313,7 @@
     entryIndexByPath = nextEntryIndexByPath
     changedEntryPaths = []
     entryStructureRevision += 1
+    diffableDetailKeys = nextDiffableDetailKeys
     pruneDiffStats(nextDiffableDetailKeys)
     publishDiffStats()
     rebuildVisibleEntries(nextStates)
@@ -353,16 +356,9 @@
   }
 
   function publishDiffStats() {
-    const activeKeys = directoryEntries
-      .filter(isDiffableDirectoryEntry)
-      .map(entryDetailKey)
-    const calculatedFiles = activeKeys.reduce(
-      (count, key) => count + (resolvedDiffStatsKeys.has(key) ? 1 : 0),
-      0,
-    )
     onDiffStatsChange(buildDiffStatsSnapshot(
-      activeKeys.length,
-      calculatedFiles,
+      diffableDetailKeys.size,
+      resolvedDiffStatsKeys.size,
       calculateAllStats,
       diffStatsTotals,
     ))
@@ -421,7 +417,7 @@
     }
 
     diffStatsByEntryKey.set(key, stats)
-    resolvedDiffStatsKeys = new Set(resolvedDiffStatsKeys).add(key)
+    addResolvedDiffStatsKey(key)
     diffStatsTotals = {
       ...diffStatsTotals,
       files: 0,
@@ -438,8 +434,14 @@
       return
     }
 
-    resolvedDiffStatsKeys = new Set(resolvedDiffStatsKeys).add(key)
+    addResolvedDiffStatsKey(key)
     publishDiffStats()
+  }
+
+  function addResolvedDiffStatsKey(key: string) {
+    if (diffableDetailKeys.has(key)) {
+      resolvedDiffStatsKeys.add(key)
+    }
   }
 
   function cancelQueuedDiffStats() {

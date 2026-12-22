@@ -34,7 +34,6 @@
   import type { CompareLoadingState } from '../app/compare-timing'
   import { createCodeZoomGestureState, resolveCodeZoomStep } from '../app/code-font-zoom'
   import UpdateIndicator from './UpdateIndicator.svelte'
-  import WorkspaceEditor from '../workspace/WorkspaceEditor.svelte'
   import {
     activeWorkspaceDocument,
     dirtyDocumentCount,
@@ -47,7 +46,6 @@
   import { workspaceSearchController } from '../search/search-controller'
   import type { SearchMatch } from '../search-types'
   import ReviewWorkspacePanel from '../review/ReviewWorkspacePanel.svelte'
-  import MergeConflictViewer from '../conflicts/MergeConflictViewer.svelte'
   import { workspaceConflictController } from '../conflicts/conflict-controller'
   import { listReviewThreadCounts, undoWorkspaceOperation } from '../api'
   import { fileDropZone } from '../app/file-drop'
@@ -89,6 +87,8 @@
   export let compareSidebarResizeActive = false
   export let PierreDirectoryTreeComponent: typeof import('../compare/PierreDirectoryTree.svelte').default | null = null
   export let CompareViewerComponent: typeof import('../compare/CompareViewer.svelte').default | null = null
+  export let WorkspaceEditorComponent: typeof import('../workspace/WorkspaceEditor.svelte').default | null = null
+  export let MergeConflictViewerComponent: typeof import('../conflicts/MergeConflictViewer.svelte').default | null = null
   export let directoryEntries: DirectoryEntryResult[] = []
   export let directoryEntriesRevision = 0
   export let treeSettings: CompareTreeSettings
@@ -719,8 +719,9 @@
 
     {#if $documentWorkspace.mode === 'edit' && editorOpenError}
       <section class="compare-viewer"><p class="error-banner" role="alert">{editorOpenError}</p></section>
-    {:else if $documentWorkspace.mode === 'edit' && $activeWorkspaceDocument}
-      <WorkspaceEditor
+    {:else if $documentWorkspace.mode === 'edit' && $activeWorkspaceDocument && WorkspaceEditorComponent}
+      <svelte:component
+        this={WorkspaceEditorComponent}
         state={$activeWorkspaceDocument}
         opening={$documentWorkspace.loading}
         onSurfaceChange={(surface) => editSurface = surface}
@@ -734,13 +735,18 @@
     {:else if $documentWorkspace.mode === 'edit'}
       <section class="compare-viewer"><div class="compare-viewer-state">Opening editable diff…</div></section>
     {:else if $documentWorkspace.mode === 'resolve' && activeDiffSessionId && selectedEntryId && selectedEntry?.diffEntryStatus === 'conflicted'}
-      <MergeConflictViewer
-        sessionId={activeDiffSessionId}
-        entryId={selectedEntryId}
-        {appearanceSettings}
-        {resolvedThemeMode}
-        onResolved={handleConflictResolved}
-      />
+      {#if MergeConflictViewerComponent}
+        <svelte:component
+          this={MergeConflictViewerComponent}
+          sessionId={activeDiffSessionId}
+          entryId={selectedEntryId}
+          {appearanceSettings}
+          {resolvedThemeMode}
+          onResolved={handleConflictResolved}
+        />
+      {:else}
+        <section class="compare-viewer"><div class="compare-viewer-state">Opening conflict view…</div></section>
+      {/if}
     {:else if $documentWorkspace.mode === 'resolve'}
       <section class="compare-viewer">
         <div class="compare-viewer-state">

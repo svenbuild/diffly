@@ -1,5 +1,8 @@
 import { parseDiffFromFile, processFile } from '@pierre/diffs'
+import { installFastLineDiff } from '../compare/fast-line-diff'
 import type { DiffStatsSnapshot, TextDiffPayload } from '../types'
+
+installFastLineDiff()
 
 interface TextDiffStats {
   additions: number

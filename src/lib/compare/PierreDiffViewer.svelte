@@ -5,6 +5,7 @@
     FileDiff,
     areOptionsEqual,
     getFiletypeFromFileName,
+    parseDiffFromFile,
     processFile,
   } from '@pierre/diffs'
   import {
@@ -59,6 +60,8 @@
   } from './diff-header-renderers'
   import type { CompareSourceKind } from '../actions/compare-actions'
   import { resolveDiffWorkerPoolSize } from './diff-concurrency'
+  import { installFastLineDiff } from './fast-line-diff'
+  import { buildLargeFileCss, createLargeFileDiff, isLargeFile } from './large-file-view'
   import {
     reviewActionsForSource,
     reviewEntryInfoFromText,
@@ -87,6 +90,8 @@
 
   let host: HTMLDivElement | null = null
   let fileDiff: FileDiff<DifflyCommentAnnotation> | null = null
+  let largeFile: ReturnType<typeof createLargeFileDiff<DifflyCommentAnnotation>> | null = null
+  let largeFileDiffCache: { oldFile: FileContents; newFile: FileContents; fileDiff: FileDiffMetadata } | null = null
   let workerPool: WorkerPoolManager | null = null
   let unsubscribeWorkerStats: (() => void) | null = null
   let renderedOptions: FileDiffOptions<DifflyCommentAnnotation> | null = null
@@ -104,6 +109,8 @@
   let leftFileCache: { key: string; file: FileContents } | null = null
   let rightFileCache: { key: string; file: FileContents } | null = null
   let reviewHydrationKey = ''
+
+  installFastLineDiff()
 
   const tokenHoverController = createTokenHoverController()
   const DIFF_RENDER_CACHE_SIZE = 100
@@ -371,7 +378,7 @@
     })
   }
 
-  function buildOptions(): FileDiffOptions<DifflyCommentAnnotation> {
+  function buildOptions(largeFileDiff: FileDiffMetadata | null): FileDiffOptions<DifflyCommentAnnotation> {
     return {
       theme: resolvePierreDiffTheme(appearanceSettings),
       themeType: resolvedThemeMode,
@@ -387,7 +394,8 @@
       disableLineNumbers: viewerSettings.disableLineNumbers,
       disableFileHeader: viewerSettings.disableFileHeader,
       disableBackground: viewerSettings.disableBackground,
-      disableVirtualizationBuffers: viewerSettings.disableVirtualizationBuffers,
+      // Large files need the buffers to keep their scroll height.
+      disableVirtualizationBuffers: !largeFileDiff && viewerSettings.disableVirtualizationBuffers,
       stickyHeader: viewerSettings.stickyHeader,
       preferredHighlighter: viewerSettings.preferredHighlighter,
       useCSSClasses: viewerSettings.useCSSClasses,
@@ -417,7 +425,8 @@
       ...(viewerSettings.tokenHover
         ? { onTokenEnter: handleTokenEnter, onTokenLeave: handleTokenLeave }
         : {}),
-      unsafeCSS: buildPierreDiffUnsafeCss(appearanceSettings) + DIFF_HEADER_UNSAFE_CSS,
+      unsafeCSS: buildPierreDiffUnsafeCss(appearanceSettings) + DIFF_HEADER_UNSAFE_CSS +
+        (largeFileDiff ? buildLargeFileCss(largeFileDiff, viewerSettings.expandUnchanged) : ''),
     }
   }
 
@@ -494,6 +503,25 @@
       parsedPatchCache = { key: parsedCacheKey, fileDiff: null }
       return undefined
     }
+  }
+
+  function buildLargeFileDiff(oldFile: FileContents, newFile: FileContents) {
+    if (largeFileDiffCache?.oldFile !== oldFile || largeFileDiffCache.newFile !== newFile) {
+      largeFileDiffCache = { oldFile, newFile, fileDiff: parseDiffFromFile(oldFile, newFile) }
+    }
+    return largeFileDiffCache.fileDiff
+  }
+
+  function disposeFileDiff() {
+    if (largeFile) {
+      largeFile.dispose()
+    } else {
+      fileDiff?.cleanUp()
+    }
+    largeFile = null
+    largeFileDiffCache = null
+    fileDiff = null
+    renderedOptions = null
   }
 
   function workerPoolOptions(): WorkerPoolOptions {
@@ -585,7 +613,21 @@
     }
 
     syncWorkerRenderOptions()
-    const nextOptions = buildOptions()
+    const large = isLargeFile(text.leftText, text.rightText)
+    if (fileDiff && large !== Boolean(largeFile)) {
+      disposeFileDiff()
+    }
+    const oldFile = buildFile('left', leftLabel, text.leftText, text.leftCacheKey, text.leftSha256)
+    const newFile = buildFile('right', rightLabel, text.rightText, text.rightCacheKey, text.rightSha256)
+    markCompareTimingOnce('first-pierre-parse-start', {
+      path: rightLabel || leftLabel,
+    })
+    const preparedFileDiff = buildPatchFileDiff(oldFile, newFile) ??
+      (large ? buildLargeFileDiff(oldFile, newFile) : undefined)
+    markCompareTimingOnce('first-pierre-parse-end', {
+      path: rightLabel || leftLabel,
+    })
+    const nextOptions = buildOptions(large ? preparedFileDiff ?? null : null)
     const nextTextKey = textKey()
     const nextDiffInputKey = diffInputKey()
     const textChanged = nextTextKey !== renderedTextKey
@@ -603,7 +645,12 @@
     const nextAnnotationsKey = annotationKey(commentAnnotations)
     const annotationsChanged = nextAnnotationsKey !== renderedAnnotationsKey
 
-    if (!fileDiff) {
+    const lineHeight = appearanceSettings.codeFontSize + 5
+    largeFile?.setLineHeight(lineHeight)
+    if (!fileDiff && large) {
+      largeFile = createLargeFileDiff(host, nextOptions, lineHeight, getWorkerPool())
+      fileDiff = largeFile.fileDiff
+    } else if (!fileDiff) {
       fileDiff = new FileDiff<DifflyCommentAnnotation>(nextOptions, getWorkerPool())
     } else if (forceRender) {
       fileDiff.setOptions(nextOptions)
@@ -621,20 +668,11 @@
 
     renderedAnnotationsKey = nextAnnotationsKey
 
-    const oldFile = buildFile('left', leftLabel, text.leftText, text.leftCacheKey, text.leftSha256)
-    const newFile = buildFile('right', rightLabel, text.rightText, text.rightCacheKey, text.rightSha256)
-    markCompareTimingOnce('first-pierre-parse-start', {
-      path: rightLabel || leftLabel,
-    })
-    const patchFileDiff = buildPatchFileDiff(oldFile, newFile)
-    markCompareTimingOnce('first-pierre-parse-end', {
-      path: rightLabel || leftLabel,
-    })
     fileDiff.render({
       oldFile,
       newFile,
-      fileDiff: patchFileDiff,
-      containerWrapper: host,
+      fileDiff: preparedFileDiff,
+      ...(largeFile ? { fileContainer: largeFile.container } : { containerWrapper: host }),
       forceRender,
       lineAnnotations: commentAnnotations,
     })
@@ -675,6 +713,7 @@
       lastReviewRenderKey = reviewRenderKey
       if (!isInitial) {
         renderedOptions = null
+        largeFile?.forgetMeasuredHeights()
         void renderDiff()
       }
     }
@@ -684,13 +723,11 @@
     if (interactionMessageTimer !== null) {
       window.clearTimeout(interactionMessageTimer)
     }
-    fileDiff?.cleanUp()
-    fileDiff = null
+    disposeFileDiff()
     unsubscribeWorkerStats?.()
     unsubscribeWorkerStats = null
     workerPool?.terminate()
     workerPool = null
-    renderedOptions = null
     tokenHoverController.destroy()
   })
 </script>

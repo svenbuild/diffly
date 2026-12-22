@@ -3,6 +3,7 @@
   import { File, FileDiff, getFiletypeFromFileName, type FileContents } from '@pierre/diffs'
   import type { Editor } from '@pierre/diffs/edit'
   import { openDiffEntry } from '../api'
+  import { createLargeEditorDiff, isLargeFile } from '../compare/large-file-view'
   import type { AppearanceSettings } from '../theme'
   import { buildPierreDiffUnsafeCss, resolvePierreDiffTheme } from '../theme/pierre'
   import { workspaceDocumentController } from './document-controller'
@@ -20,7 +21,7 @@
 
   let host: HTMLDivElement
   let editor: Editor<undefined> | null = null
-  let fileView: File | FileDiff | null = null
+  let disposeFileView: (() => void) | null = null
   let detach: (() => void) | null = null
   let surface: 'diff' | 'file' = 'diff'
   $: onSurfaceChange(surface)
@@ -77,7 +78,7 @@
     if (readyFrame !== null) cancelAnimationFrame(readyFrame)
     detach?.()
     editor?.cleanUp()
-    fileView?.cleanUp()
+    disposeFileView?.()
     editor = null
   })
 
@@ -114,7 +115,7 @@
     if (readyFrame !== null) cancelAnimationFrame(readyFrame)
     ready = false
     detach?.()
-    fileView?.cleanUp()
+    disposeFileView?.()
     const file: FileContents = {
       name: state.document.name, contents: state.contents,
       cacheKey: state.document.cacheKey, lang: getFiletypeFromFileName(state.document.name),
@@ -123,12 +124,26 @@
       theme: resolvePierreDiffTheme(appearanceSettings), themeType: resolvedThemeMode,
       overflow: 'scroll' as const, unsafeCSS: buildPierreDiffUnsafeCss(appearanceSettings),
     }
-    if (surface === 'diff') {
-      fileView = new FileDiff({ ...options, diffStyle: viewMode === 'unified' ? 'unified' : 'split', expandUnchanged: true })
-      fileView.render({ oldFile: baseline, newFile: file, containerWrapper: host })
+    const diffOptions = {
+      ...options, diffStyle: viewMode === 'unified' ? 'unified' as const : 'split' as const, expandUnchanged: true,
+    }
+    let fileView: File | FileDiff
+    if (surface === 'diff' && isLargeFile(file.contents, baseline.contents)) {
+      const largeDiff = createLargeEditorDiff(
+        host, baseline, file, diffOptions, appearanceSettings.codeFontSize + 5, editor,
+      )
+      fileView = largeDiff.fileDiff
+      disposeFileView = largeDiff.dispose
+    } else if (surface === 'diff') {
+      const view = new FileDiff(diffOptions)
+      view.render({ oldFile: baseline, newFile: file, containerWrapper: host })
+      fileView = view
+      disposeFileView = () => view.cleanUp()
     } else {
-      fileView = new File(options)
-      fileView.render({ file, containerWrapper: host })
+      const view = new File(options)
+      view.render({ file, containerWrapper: host })
+      fileView = view
+      disposeFileView = () => view.cleanUp()
     }
     detach = editor.edit(fileView)
     renderedKey = key
@@ -146,9 +161,31 @@
       handledFocusRevision = state.focusRevision
       ready = true
       historyRevision += 1
+      focusFirstVisibleLine()
+    }
+    // A large file renders the rows at the restored scroll position a frame later.
+    const focusRevision = state.focusRevision
+    const focusFirstVisibleLine = (framesLeft = 10) => {
+      readyFrame = null
+      if (request !== generation || !editor || !host.isConnected) return
+      // A search hit that was opened meanwhile has already set the focus.
+      if (framesLeft < 10 && state.focusRevision !== focusRevision) return
+      if (framesLeft > 0 && !hasVisibleLine()) {
+        readyFrame = requestAnimationFrame(() => focusFirstVisibleLine(framesLeft - 1))
+        return
+      }
       editor.focus({ lineNumber: 'first-visible' })
     }
     readyFrame = requestAnimationFrame(restore)
+  }
+
+  function hasVisibleLine() {
+    const { top, bottom } = host.getBoundingClientRect()
+    const lines = host.querySelector('diffs-container')?.shadowRoot?.querySelectorAll('[data-line]') ?? []
+    return Array.from(lines).some((line) => {
+      const box = line.getBoundingClientRect()
+      return box.bottom > top && box.top < bottom
+    })
   }
 
   async function save() {
