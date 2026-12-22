@@ -362,6 +362,8 @@
   })
   let PierreDirectoryTreeComponent: typeof import('./lib/compare/PierreDirectoryTree.svelte').default | null = null
   let CompareViewerComponent: typeof import('./lib/compare/CompareViewer.svelte').default | null = null
+  let WorkspaceEditorComponent: typeof import('./lib/workspace/WorkspaceEditor.svelte').default | null = null
+  let MergeConflictViewerComponent: typeof import('./lib/conflicts/MergeConflictViewer.svelte').default | null = null
   let compareComponentsPromise: Promise<void> | null = null
   let SettingsRouteComponent: typeof import('./lib/screens/SettingsRoute.svelte').default | null = null
   let settingsRoutePromise: Promise<void> | null = null
@@ -495,10 +497,14 @@
       compareComponentsPromise = Promise.all([
         import('./lib/compare/PierreDirectoryTree.svelte'),
         import('./lib/compare/CompareViewer.svelte'),
+        import('./lib/workspace/WorkspaceEditor.svelte'),
+        import('./lib/conflicts/MergeConflictViewer.svelte'),
       ])
-        .then(([directoryTreeModule, compareViewerModule]) => {
+        .then(([directoryTreeModule, compareViewerModule, workspaceEditorModule, conflictViewerModule]) => {
           PierreDirectoryTreeComponent = directoryTreeModule.default
           CompareViewerComponent = compareViewerModule.default
+          WorkspaceEditorComponent = workspaceEditorModule.default
+          MergeConflictViewerComponent = conflictViewerModule.default
         })
         .catch((error) => {
           compareComponentsPromise = null
@@ -3303,6 +3309,8 @@
     {compareSidebarResizeActive}
     {PierreDirectoryTreeComponent}
     {CompareViewerComponent}
+    {WorkspaceEditorComponent}
+    {MergeConflictViewerComponent}
     {directoryEntries}
     {directoryEntriesRevision}
     {treeSettings}
