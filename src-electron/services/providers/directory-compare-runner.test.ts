@@ -14,6 +14,12 @@ import {
   type DirectoryEntryTask,
 } from './directory-entry-compare'
 
+// The number of workers must not depend on the machine that runs the tests.
+vi.mock('node:os', async (importOriginal) => ({
+  ...await importOriginal<typeof import('node:os')>(),
+  availableParallelism: () => 8,
+}))
+
 const OPTIONS = { ignoreWhitespace: false, ignoreCase: false, includeUnchanged: true }
 const TASK_COUNT = 400
 
