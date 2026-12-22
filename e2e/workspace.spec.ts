@@ -12,6 +12,7 @@ let root: string
 let left: string
 let right: string
 let rendererErrors: string[] = []
+let mainErrors = ''
 const editorEndShortcut = process.platform === 'darwin' ? 'Meta+ArrowDown' : 'Control+End'
 const editorReplaceShortcut = process.platform === 'darwin' ? 'Meta+Alt+f' : 'Control+Alt+f'
 const execFileAsync = promisify(execFile)
@@ -28,6 +29,7 @@ async function launchWorkspace() {
       DIFFLY_USER_DATA_DIR: join(root, 'user-data'),
     },
   })
+  app.process().stderr?.on('data', (chunk: Buffer) => { mainErrors += chunk })
   page = await app.firstWindow()
   await page.waitForFunction(() => (window as unknown as { __difflyE2E?: unknown }).__difflyE2E)
   await page.waitForFunction(() => {
@@ -50,6 +52,7 @@ async function terminateWorkspaceAbruptly() {
 
 test.beforeEach(async () => {
   rendererErrors = []
+  mainErrors = ''
   root = await mkdtemp(join(tmpdir(), 'diffly-e2e-'))
   left = join(root, 'left')
   right = join(root, 'right')
@@ -67,6 +70,8 @@ test.afterEach(async () => {
   await app?.close().catch(() => undefined)
   await rm(root, { recursive: true, force: true })
   expect(rendererErrors).toEqual([])
+  // Every test starts with a folder compare, which has to run in its worker.
+  expect(mainErrors).not.toContain('Folder compare worker failed')
 })
 
 test('edits an inactive theme without selecting it and preserves both appearance drafts', async () => {
@@ -297,6 +302,33 @@ test('edits, undoes, redoes, and saves through the shared document workspace', a
   await expect(editor.getByRole('button', { name: 'Save', exact: true })).toBeEnabled()
   await editor.getByRole('button', { name: 'Save', exact: true }).click()
   await expect.poll(() => readFile(join(right, 'app.ts'), 'utf8')).toContain('// diff edit')
+})
+
+test('compares many files and edits the end of a large file', async () => {
+  await page.evaluate(() => window.diffly.workspaceLifecycle.respondToClose(true)).catch(() => undefined)
+  await app.close().catch(() => undefined)
+  const lines = Array.from({ length: 3000 }, (_, index) => `const value${index} = ${index}`)
+  await writeFile(join(left, 'app.ts'), `${lines.join('\n')}\n`)
+  const rightText = `${lines.join('\n').replace('= 1500', '= 0')}\n`
+  await writeFile(join(right, 'app.ts'), rightText)
+  await Promise.all(Array.from({ length: 300 }, async (_, index) => {
+    await writeFile(join(left, `file-${index}.txt`), 'same\n')
+    await writeFile(join(right, `file-${index}.txt`), index % 3 === 0 ? 'changed\n' : 'same\n')
+  }))
+  await launchWorkspace()
+  const entries = () => page.evaluate(() =>
+    (window as unknown as { __difflyE2E: { getState(): { directoryEntries: number } } }).__difflyE2E.getState().directoryEntries)
+  expect(await entries()).toBe(101)
+
+  await page.getByRole('button', { name: 'Edit', exact: true }).click()
+  const editable = page.locator('[contenteditable="true"]').first()
+  await editable.click()
+  await page.keyboard.press(editorEndShortcut)
+  await expect(page.locator('.workspace-editor-host').getByText('const value2999 = 2999').first()).toBeVisible()
+  await page.keyboard.type('// the end')
+  await page.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect.poll(async () => (await readFile(join(right, 'app.ts'), 'utf8')).trimEnd())
+    .toBe(`${rightText}// the end`)
 })
 
 test('keeps comparison tools optional and supports reset plus native editor shortcuts', async () => {
