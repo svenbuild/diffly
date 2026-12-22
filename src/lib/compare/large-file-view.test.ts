@@ -37,8 +37,8 @@ describe('longestShownLines', () => {
 
   it('reserves the width per column and for the wider side in the unified view', () => {
     const css = buildLargeFileCss(fileDiff, false)
-    expect(css).toMatch(/\[data-deletions\][^{]*\{ min-width: calc\(3ch /)
-    expect(css).toMatch(/\[data-additions\][^{]*\{ min-width: calc\(10ch /)
-    expect(css).toMatch(/\[data-unified\][^{]*\{ min-width: calc\(10ch /)
+    expect(css).toMatch(/\[data-deletions\][^{]*\{\s*min-width: calc\(3ch /)
+    expect(css).toMatch(/\[data-additions\][^{]*\{\s*min-width: calc\(10ch /)
+    expect(css).toMatch(/\[data-unified\][^{]*\{\s*min-width: calc\(10ch /)
   })
 })

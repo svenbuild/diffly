@@ -3,6 +3,7 @@
   import { File, FileDiff, getFiletypeFromFileName, type FileContents } from '@pierre/diffs'
   import type { Editor } from '@pierre/diffs/edit'
   import { openDiffEntry } from '../api'
+  import { createLargeEditorView, isLargeFile } from '../compare/large-file-view'
   import type { AppearanceSettings } from '../theme'
   import { buildPierreDiffUnsafeCss, resolvePierreDiffTheme } from '../theme/pierre'
   import { workspaceDocumentController } from './document-controller'
@@ -20,7 +21,7 @@
 
   let host: HTMLDivElement
   let editor: Editor<undefined> | null = null
-  let fileView: File | FileDiff | null = null
+  let disposeFileView: (() => void) | null = null
   let detach: (() => void) | null = null
   let surface: 'diff' | 'file' = 'diff'
   $: onSurfaceChange(surface)
@@ -77,7 +78,7 @@
     if (readyFrame !== null) cancelAnimationFrame(readyFrame)
     detach?.()
     editor?.cleanUp()
-    fileView?.cleanUp()
+    disposeFileView?.()
     editor = null
   })
 
@@ -114,7 +115,7 @@
     if (readyFrame !== null) cancelAnimationFrame(readyFrame)
     ready = false
     detach?.()
-    fileView?.cleanUp()
+    disposeFileView?.()
     const file: FileContents = {
       name: state.document.name, contents: state.contents,
       cacheKey: state.document.cacheKey, lang: getFiletypeFromFileName(state.document.name),
@@ -123,12 +124,26 @@
       theme: resolvePierreDiffTheme(appearanceSettings), themeType: resolvedThemeMode,
       overflow: 'scroll' as const, unsafeCSS: buildPierreDiffUnsafeCss(appearanceSettings),
     }
-    if (surface === 'diff') {
-      fileView = new FileDiff({ ...options, diffStyle: viewMode === 'unified' ? 'unified' : 'split', expandUnchanged: true })
-      fileView.render({ oldFile: baseline, newFile: file, containerWrapper: host })
+    const diffOptions = {
+      ...options, diffStyle: viewMode === 'unified' ? 'unified' as const : 'split' as const, expandUnchanged: true,
+    }
+    let fileView: File | FileDiff
+    if (isLargeFile(file.contents, surface === 'diff' ? baseline.contents : '')) {
+      const largeView = createLargeEditorView(
+        host, file, surface === 'diff' ? baseline : null, diffOptions, appearanceSettings.codeFontSize + 5,
+      )
+      fileView = largeView.view
+      disposeFileView = largeView.dispose
+    } else if (surface === 'diff') {
+      const view = new FileDiff(diffOptions)
+      view.render({ oldFile: baseline, newFile: file, containerWrapper: host })
+      fileView = view
+      disposeFileView = () => view.cleanUp()
     } else {
-      fileView = new File(options)
-      fileView.render({ file, containerWrapper: host })
+      const view = new File(options)
+      view.render({ file, containerWrapper: host })
+      fileView = view
+      disposeFileView = () => view.cleanUp()
     }
     detach = editor.edit(fileView)
     renderedKey = key

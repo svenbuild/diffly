@@ -1,8 +1,13 @@
 import {
+  DEFAULT_VIRTUAL_FILE_METRICS,
+  VirtualizedFile,
   VirtualizedFileDiff,
   Virtualizer,
+  parseDiffFromFile,
+  type FileContents,
   type FileDiffMetadata,
   type FileDiffOptions,
+  type FileOptions,
 } from '@pierre/diffs'
 import type { WorkerPoolManager } from '@pierre/diffs/worker'
 
@@ -51,7 +56,7 @@ export function longestShownLines(fileDiff: FileDiffMetadata, expandUnchanged: b
 function longestLine(lines: string[], start: number, count: number) {
   let longest = 0
   for (let index = start; index < start + count; index += 1) {
-    const line = (lines[index] ?? '').replace(/\r?\n$/, '')
+    const line = (lines[index] ?? '').replace(/\r?\n$|\r$/, '')
     let width = 0
     for (let position = 0; position < line.length; position += 1) {
       width += line[position] === '\t' ? TAB_SIZE - (width % TAB_SIZE) : 1
@@ -68,14 +73,71 @@ function longestLine(lines: string[], start: number, count: number) {
  */
 export function buildLargeFileCss(fileDiff: FileDiffMetadata, expandUnchanged: boolean) {
   const { deletions, additions } = longestShownLines(fileDiff, expandUnchanged)
-  const minWidth = (characters: number) =>
-    `min-width: calc(${characters}ch + var(--diffly-line-padding, 2ch));`
   return `
     [data-indicators='classic'] { --diffly-line-padding: 3ch; }
-    [data-overflow='scroll'] [data-deletions] [data-content] > :nth-child(1 of [data-line]) { ${minWidth(deletions)} }
-    [data-overflow='scroll'] [data-additions] [data-content] > :nth-child(1 of [data-line]) { ${minWidth(additions)} }
-    [data-overflow='scroll'] [data-unified] [data-content] > :nth-child(1 of [data-line]) { ${minWidth(Math.max(deletions, additions))} }
+    ${minColumnWidthCss('[data-deletions]', deletions)}
+    ${minColumnWidthCss('[data-additions]', additions)}
+    ${minColumnWidthCss('[data-unified]', Math.max(deletions, additions))}
   `
+}
+
+function minColumnWidthCss(column: string, characters: number) {
+  return `[data-overflow='scroll'] ${column} [data-content] > :nth-child(1 of [data-line]) {
+      min-width: calc(${characters}ch + var(--diffly-line-padding, 2ch));
+    }`
+}
+
+/** Makes `host`, the scroll container, render only what is near its viewport. */
+function createWindow(host: HTMLElement) {
+  const container = document.createElement('diffs-container')
+  host.append(container)
+  if (container.offsetHeight === 0) {
+    // Until the first rows arrive, an empty container would make the virtualizer
+    // hold on to its bottom edge and end up at the end of the file.
+    container.style.minHeight = '1px'
+  }
+  host.style.overflowAnchor = 'none'
+  const virtualizer = new Virtualizer({ overscrollSize: OVERSCROLL_PX })
+  virtualizer.setup(host, container)
+  return {
+    container,
+    virtualizer,
+    dispose() {
+      virtualizer.cleanUp()
+      container.remove()
+      host.style.overflowAnchor = ''
+    },
+  }
+}
+
+/** Renders a large file for the editor, on its own or next to `baseline`. */
+export function createLargeEditorView(
+  host: HTMLElement,
+  file: FileContents,
+  baseline: FileContents | null,
+  options: FileOptions<undefined> & FileDiffOptions<undefined>,
+  lineHeight: number,
+) {
+  const { container, virtualizer, dispose } = createWindow(host)
+  let view: VirtualizedFile | VirtualizedFileDiff
+  if (baseline) {
+    const fileDiff = parseDiffFromFile(baseline, file)
+    const unsafeCSS = (options.unsafeCSS ?? '') + buildLargeFileCss(fileDiff, true)
+    view = new VirtualizedFileDiff({ ...options, unsafeCSS }, virtualizer, { lineHeight })
+    view.render({ oldFile: baseline, newFile: file, fileDiff, fileContainer: container })
+  } else {
+    const lines = file.contents.split('\n')
+    const unsafeCSS = (options.unsafeCSS ?? '') + minColumnWidthCss('', longestLine(lines, 0, lines.length))
+    view = new VirtualizedFile({ ...options, unsafeCSS }, virtualizer, { ...DEFAULT_VIRTUAL_FILE_METRICS, lineHeight })
+    view.render({ file, fileContainer: container })
+  }
+  return {
+    view,
+    dispose() {
+      view.cleanUp()
+      dispose()
+    },
+  }
 }
 
 /** Renders one large diff inside `host`, which must be the scroll container. */
@@ -85,14 +147,7 @@ export function createLargeFileDiff<LAnnotation>(
   lineHeight: number,
   workerPool: WorkerPoolManager,
 ) {
-  const container = document.createElement('diffs-container')
-  // Until the first rows arrive, an empty container would make the virtualizer
-  // hold on to its bottom edge and end up at the end of the file.
-  container.style.minHeight = '1px'
-  host.append(container)
-  host.style.overflowAnchor = 'none'
-  const virtualizer = new Virtualizer({ overscrollSize: OVERSCROLL_PX })
-  virtualizer.setup(host, container)
+  const { container, virtualizer, dispose } = createWindow(host)
   const fileDiff = new VirtualizedFileDiff<LAnnotation>(options, virtualizer, { lineHeight }, workerPool)
   let selectionScrollTop = 0
   let selectedAll = false
@@ -166,9 +221,7 @@ export function createLargeFileDiff<LAnnotation>(
       host.removeEventListener('scroll', handleScroll)
       window.removeEventListener('keydown', handleKeydown)
       fileDiff.cleanUp()
-      virtualizer.cleanUp()
-      container.remove()
-      host.style.overflowAnchor = ''
+      dispose()
     },
   }
 }
