@@ -28,7 +28,7 @@ import {
   buildFileDiff,
   openCompareItem as openLocalCompareItem,
 } from '../file-diff'
-import { runDirectoryCompare, type CompareWorkerFactory } from './directory-compare-runner'
+import { CompareWorkerPool, runDirectoryCompare, type CompareWorkerFactory } from './directory-compare-runner'
 import type { CachedDirectoryEntry } from './directory-entry-compare'
 import { localEntryCapabilities } from '../diff/capabilities'
 import { readLocalDocument, readLocalDocumentText } from '../documents/document-reader'
@@ -61,12 +61,12 @@ interface DirectoryCacheSession {
 export class LocalProvider implements DiffSessionProvider {
   private readonly directoryCache = new Map<string, DirectoryCacheSession>()
   private readonly directoryJobs = new Map<string, DirectoryJob>()
-  private readonly createCompareWorker: CompareWorkerFactory | null
+  private readonly compareWorkers: CompareWorkerPool | null
   private finishedCompare: { cacheKey: string; entries: DirectoryEntryResult[]; finishedAt: number } | null = null
 
   /** Without a worker factory, folders are compared on the calling thread. */
   constructor(createCompareWorker: CompareWorkerFactory | null = null) {
-    this.createCompareWorker = createCompareWorker
+    this.compareWorkers = createCompareWorker && new CompareWorkerPool(createCompareWorker)
   }
 
   create(source: DiffSource, options: CompareOptions): Promise<ProviderSessionData> {
@@ -472,7 +472,7 @@ export class LocalProvider implements DiffSessionProvider {
         keep: ({ path, identity, bytes }) => fileContentsCache.set(fileContentsKey(path), identity, bytes),
       },
       isCancelled: isCancelled ?? (() => false),
-    }, this.createCompareWorker)
+    }, this.compareWorkers)
 
     if (isCancelled?.()) {
       return []

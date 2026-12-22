@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import type { Worker } from 'node:worker_threads'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { runCompareBatch, type CompareWorkerRequest, type CompareWorkerResponse } from './directory-compare-worker'
-import { runDirectoryCompare } from './directory-compare-runner'
+import { CompareWorkerPool, runDirectoryCompare } from './directory-compare-runner'
 import {
   compareDirectoryEntry,
   compareDirectoryEntrySteps,
@@ -70,7 +70,7 @@ describe('runDirectoryCompare', () => {
     const reported: number[] = []
     await expect(runDirectoryCompare({
       tasks, options: OPTIONS, isCancelled: () => false, onEntry: (index) => reported.push(index),
-    }, () => new FakeWorker({ delayMs: 1 }) as unknown as Worker)).rejects.toThrow(/ENOENT.*missing\.txt/)
+    }, poolOf(() => new FakeWorker({ delayMs: 1 })))).rejects.toThrow(/ENOENT.*missing\.txt/)
 
     expect(reported).not.toContain(7)
     expect(reported).toEqual(expect.arrayContaining([5, 6, 8, 9]))
@@ -94,12 +94,12 @@ describe('runDirectoryCompare', () => {
     const reported = new Set<number>()
     const compare = runDirectoryCompare({
       tasks, options: OPTIONS, isCancelled: () => false, onEntry: (index) => { reported.add(index) },
-    }, () => {
+    }, poolOf(() => {
       created += 1
       return new FakeWorker(created === 1
         ? { delayMs: 0, until: new Promise<void>((resolve) => { finishFirst = resolve }) }
-        : { delayMs: 0 }) as unknown as Worker
-    })
+        : { delayMs: 0 })
+    }))
 
     await vi.waitFor(() => expect(reported.size).toBeGreaterThan(TASK_COUNT - 64), { timeout: 5_000 })
     expect(reported.has(0)).toBe(false)
@@ -151,14 +151,14 @@ describe('runDirectoryCompare', () => {
     vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + 5_000 })
     const kept: ComparedContents[] = []
     let room = true
-    const createWorker = inWorkers ? () => new FakeWorker({ delayMs: 0 }) as unknown as Worker : null
+    const workerPool = inWorkers ? poolOf(() => new FakeWorker({ delayMs: 0 })) : null
     const store = {
       hasRoomFor: () => room,
       keep: (item: ComparedContents) => { kept.push(item) },
     }
     const compare = () => runDirectoryCompare({
       tasks, options: OPTIONS, onEntry: () => undefined, isCancelled: () => false, contentsStore: store,
-    }, createWorker)
+    }, workerPool)
 
     await compare()
     expect(kept).toHaveLength(2 * Math.ceil(TASK_COUNT / 3))
@@ -179,9 +179,61 @@ describe('runDirectoryCompare', () => {
       options: OPTIONS,
       onEntry: (index) => { reported.push(index); cancelled = true },
       isCancelled: () => cancelled,
-    }, () => new FakeWorker({ delayMs: 0 }) as unknown as Worker)
+    }, poolOf(() => new FakeWorker({ delayMs: 0 })))
 
     expect(reported.length).toBeLessThan(TASK_COUNT)
+  })
+
+  it('shares a few workers between many compares at the same time', async () => {
+    const workers: FakeWorker[] = []
+    const pool = poolOf(() => {
+      // Losing one worker must not block the compares that wait for it.
+      workers.push(new FakeWorker({ delayMs: 1, crash: workers.length === 1 }))
+      return workers.at(-1)!
+    })
+    vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    const reported = Array.from({ length: 60 }, () => new Map<number, CachedDirectoryEntry>())
+    let cancelled = false
+    await Promise.all(reported.map((entries, compare) => runDirectoryCompare({
+      tasks: tasks.slice(0, 20),
+      options: OPTIONS,
+      onEntry: (index, entry) => {
+        entries.set(index, entry)
+        if (compare === 30) cancelled = true
+      },
+      isCancelled: () => compare === 30 && cancelled,
+    }, pool)))
+    vi.restoreAllMocks()
+
+    reported.filter((_, compare) => compare !== 30).forEach((entries) => {
+      expect(sortByIndex([...entries]).map(([, entry]) => entry)).toEqual(expected.slice(0, 20))
+    })
+    // Replacements for the crashed and the cancelled worker come on top.
+    expect(workers.length).toBeLessThanOrEqual(8 + 3)
+    expect(workers.every((worker) => worker.terminated)).toBe(true)
+  })
+
+  it('starts only two workers for a few small compares', async () => {
+    const workers: FakeWorker[] = []
+    const pool = poolOf(() => {
+      workers.push(new FakeWorker({ delayMs: 1 }))
+      return workers.at(-1)!
+    })
+    let reported = 0
+    await Promise.all(Array.from({ length: 5 }, () => runDirectoryCompare({
+      tasks: tasks.slice(0, 20), options: OPTIONS, isCancelled: () => false, onEntry: () => { reported += 1 },
+    }, pool)))
+
+    expect(reported).toBe(100)
+    expect(workers).toHaveLength(2)
+  })
+
+  it('compares without workers when none can start', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    const reported = await run(() => { throw new Error('no threads left') })
+    vi.restoreAllMocks()
+
+    expect(sortByIndex(reported)).toEqual(expected.map((entry, index) => [index, entry]))
   })
 
   async function run(createWorker: (() => FakeWorker) | null, options = OPTIONS) {
@@ -191,10 +243,14 @@ describe('runDirectoryCompare', () => {
       options,
       onEntry: (index, entry) => reported.push([index, entry]),
       isCancelled: () => false,
-    }, createWorker as (() => Worker) | null)
+    }, createWorker && poolOf(createWorker))
     return reported
   }
 })
+
+function poolOf(createWorker: () => FakeWorker) {
+  return new CompareWorkerPool(createWorker as unknown as () => Worker)
+}
 
 function sortByIndex(reported: Array<[number, CachedDirectoryEntry]>) {
   return [...reported].sort(([left], [right]) => left - right)

@@ -22,6 +22,97 @@ const ORDERED_START_STALL_MS = 200
 
 export type CompareWorkerFactory = () => Worker
 
+function workersFor(taskCount: number) {
+  const wanted = Math.min(MAX_WORKERS, availableParallelism(), Math.ceil(taskCount / TASKS_PER_WORKER))
+  // A second worker compares the small files while the first reads a huge one.
+  return Math.max(Math.min(2, taskCount), wanted)
+}
+
+/** Shares a few threads between all compares that run at the same time. */
+export class CompareWorkerPool {
+  private readonly createWorker: CompareWorkerFactory
+  private readonly idle: Worker[] = []
+  // Receives a free worker, or null for the permission to create one.
+  private readonly waiting: Array<(worker: Worker | null) => void> = []
+  private workerCount = 0
+  private openTasks = 0
+
+  constructor(createWorker: CompareWorkerFactory) {
+    this.createWorker = createWorker
+  }
+
+  open(taskCount: number) {
+    this.openTasks += taskCount
+  }
+
+  /** The last compare ends all workers, so that they do not keep memory. */
+  close(taskCount: number) {
+    this.openTasks -= taskCount
+    if (this.openTasks === 0) {
+      this.idle.splice(0).forEach((worker) => this.discard(worker))
+    }
+  }
+
+  /** Null when no worker could start. */
+  async take() {
+    const idle = this.idle.pop()
+    if (idle) {
+      return idle
+    }
+    if (this.workerCount < workersFor(this.openTasks)) {
+      this.workerCount += 1
+    } else {
+      const worker = await new Promise<Worker | null>((resolve) => { this.waiting.push(resolve) })
+      if (worker) {
+        return worker
+      }
+    }
+    try {
+      const worker = this.createWorker()
+      // compareBatch reports errors. This only keeps a late one from going unhandled.
+      worker.on('error', () => undefined)
+      worker.once('exit', () => this.forgetIdle(worker))
+      return worker
+    } catch (error) {
+      console.error('Folder compare worker did not start, comparing without it', error)
+      this.releaseSlot()
+      return null
+    }
+  }
+
+  giveBack(worker: Worker) {
+    const next = this.waiting.shift()
+    if (next) {
+      next(worker)
+    } else {
+      this.idle.push(worker)
+    }
+  }
+
+  /** For a worker that crashed or still works for a cancelled compare. */
+  discard(worker: Worker) {
+    void worker.terminate()
+    this.releaseSlot()
+  }
+
+  private forgetIdle(worker: Worker) {
+    const index = this.idle.indexOf(worker)
+    if (index >= 0) {
+      this.idle.splice(index, 1)
+      this.releaseSlot()
+    }
+  }
+
+  private releaseSlot() {
+    const next = this.waiting.shift()
+    if (next) {
+      next(null)
+    } else {
+      this.workerCount -= 1
+    }
+  }
+}
+
 /** Takes the bytes of changed text files while it has room for them. */
 export interface ContentsStore {
   hasRoomFor(byteLength: number): boolean
@@ -37,7 +128,7 @@ interface CompareRun {
   contentsStore?: ContentsStore
 }
 
-export async function runDirectoryCompare(run: CompareRun, createWorker: CompareWorkerFactory | null) {
+export async function runDirectoryCompare(run: CompareRun, workerPool: CompareWorkerPool | null) {
   const reported = new Uint8Array(run.tasks.length)
   const trackedRun: CompareRun = {
     ...run,
@@ -46,20 +137,16 @@ export async function runDirectoryCompare(run: CompareRun, createWorker: Compare
       run.onEntry(index, entry)
     },
   }
-  if (createWorker && run.tasks.length > 0) {
-    await compareInWorkers(trackedRun, createWorker)
+  if (workerPool && run.tasks.length > 0) {
+    await compareInWorkers(trackedRun, workerPool)
   }
-  // Everything without a worker factory, and whatever a crashed worker left behind.
+  // Everything without workers, and whatever a crashed worker left behind.
   await compareInProcess(trackedRun, reported)
 }
 
-async function compareInWorkers(run: CompareRun, createWorker: CompareWorkerFactory) {
+async function compareInWorkers(run: CompareRun, workerPool: CompareWorkerPool) {
   const { tasks } = run
-  const workerCount = Math.min(
-    MAX_WORKERS,
-    // A second worker compares the small files while the first reads a huge one.
-    Math.max(Math.min(2, tasks.length), Math.min(availableParallelism(), Math.ceil(tasks.length / TASKS_PER_WORKER))),
-  )
+  const workerCount = workersFor(tasks.length)
   const batchSize = Math.min(MAX_BATCH_SIZE, Math.ceil(tasks.length / (workerCount * 4)))
   let firstError: string | null = null
   let nextStart = 0
@@ -73,20 +160,34 @@ async function compareInWorkers(run: CompareRun, createWorker: CompareWorkerFact
   }
 
   const output = createOrderedStart(run.onEntry)
-  const workers: Worker[] = []
-  try {
-    for (let index = 0; index < workerCount; index += 1) {
-      workers.push(createWorker())
+  const onResponse = (response: CompareWorkerResponse) => {
+    firstError ??= response.error
+    response.entries.forEach((entry, offset) => output.add(response.start + offset, entry))
+  }
+  // Takes a worker per batch, so that compares at the same time take turns.
+  const compareBatches = async () => {
+    for (let batch = takeBatch(); batch; batch = takeBatch()) {
+      const worker = await workerPool.take()
+      if (!worker) {
+        return
+      }
+      if (run.isCancelled()) {
+        workerPool.giveBack(worker)
+        return
+      }
+      if (!await compareBatch(run, worker, batch, onResponse)) {
+        workerPool.discard(worker)
+        return
+      }
+      workerPool.giveBack(worker)
     }
-    await Promise.all(workers.map((worker) => compareInWorker(run, worker, takeBatch, (response) => {
-      firstError ??= response.error
-      response.entries.forEach((entry, offset) => output.add(response.start + offset, entry))
-    })))
+  }
+  workerPool.open(tasks.length)
+  try {
+    await Promise.all(Array.from({ length: workerCount }, compareBatches))
   } finally {
     output.finish(run.isCancelled())
-    for (const worker of workers) {
-      void worker.terminate()
-    }
+    workerPool.close(tasks.length)
   }
   // Batches that were already running are complete, so their results show up
   // next to the error.
@@ -162,44 +263,45 @@ interface Batch {
   tasks: DirectoryEntryTask[]
 }
 
-/** Resolves when no batch is left, the compare was cancelled, or the worker crashed. */
-function compareInWorker(
+/** Resolves with false when the worker crashed or still works for a cancelled compare. */
+function compareBatch(
   { options, isCancelled, contentsStore }: CompareRun,
   worker: Worker,
-  takeBatch: () => Batch | null,
+  batch: Batch,
   onResponse: (response: CompareWorkerResponse) => void,
 ) {
-  return new Promise<void>((resolve) => {
-    const next = () => {
-      const batch = takeBatch()
-      if (!batch) {
-        resolve()
-        return
-      }
-      const request: CompareWorkerRequest = {
-        ...batch,
-        options,
-        keepContents: contentsStore?.hasRoomFor(BATCH_CONTENT_BYTES) ?? false,
-      }
-      worker.postMessage(request)
+  return new Promise<boolean>((resolve) => {
+    const finish = (reusable: boolean) => {
+      worker.off('message', handleMessage)
+      worker.off('error', handleError)
+      worker.off('exit', handleExit)
+      resolve(reusable)
     }
-    worker.on('message', (response: CompareWorkerResponse) => {
+    const handleMessage = (response: CompareWorkerResponse) => {
       if (isCancelled()) {
-        resolve()
+        finish(false)
         return
       }
       response.contents.forEach((item) => contentsStore?.keep(item))
       onResponse(response)
       if (response.batchDone) {
-        next()
+        finish(true)
       }
-    })
-    worker.once('error', (error) => {
+    }
+    const handleError = (error: unknown) => {
       console.error('Folder compare worker failed, comparing without it', error)
-      resolve()
-    })
-    worker.once('exit', () => resolve())
-    next()
+      finish(false)
+    }
+    const handleExit = () => finish(false)
+    worker.on('message', handleMessage)
+    worker.on('error', handleError)
+    worker.on('exit', handleExit)
+    const request: CompareWorkerRequest = {
+      ...batch,
+      options,
+      keepContents: contentsStore?.hasRoomFor(BATCH_CONTENT_BYTES) ?? false,
+    }
+    worker.postMessage(request)
   })
 }
 
