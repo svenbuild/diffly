@@ -205,7 +205,8 @@ export class SearchService {
       }
       const { bytes, result } = loading.shift()!
       yield [document, await result]
-      heldBytes -= await bytes
+      const size = await bytes
+      heldBytes -= size
       resume()
     }
   }
