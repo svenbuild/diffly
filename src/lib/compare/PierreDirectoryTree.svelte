@@ -43,6 +43,7 @@
   let renderedStructureKey = ''
   let renderedEntriesRevision = -1
   let currentStructureKey = ''
+  let treeCss = ''
   let lastSyncedSelectionPath = ''
   let hostResizeObserver: ResizeObserver | null = null
   let observedHost: HTMLDivElement | null = null
@@ -55,11 +56,10 @@
   let observedTreeRoot: ShadowRoot | null = null
 
   $: visibleEntries = directoryEntries
-  $: currentStructureKey = JSON.stringify({
-    treeSettings,
-    appearanceSettings,
-    resolvedThemeMode,
-  })
+  // The only part of the appearance that the tree uses. Zooming the code must
+  // not rebuild it.
+  $: treeCss = buildPierreTreeUnsafeCss(appearanceSettings, resolvedThemeMode)
+  $: currentStructureKey = JSON.stringify({ treeSettings, treeCss })
 
   function resolveDensity(settings: CompareTreeSettings) {
     return settings.density === 'custom'
@@ -263,7 +263,7 @@
       // per-file-type colors; git status only recolours the name + shows the
       // A/M/D letter in the git lane, so the file-type icon colours stay intact.
       icons: { set: treeSettings.iconSet, colored: treeSettings.coloredIcons },
-      unsafeCSS: buildPierreTreeUnsafeCss(appearanceSettings, resolvedThemeMode),
+      unsafeCSS: treeCss,
       renderRowDecoration,
       composition: contextMenuEnabled
         ? {
