@@ -251,7 +251,7 @@ export class DiffSessionService {
   }
 }
 
-function documentTargetSessionId(target: DocumentTarget) {
+export function documentTargetSessionId(target: DocumentTarget) {
   return target.kind === 'scratch' ? target.sourceSessionId : target.sessionId
 }
 

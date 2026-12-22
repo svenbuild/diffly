@@ -6,7 +6,7 @@ import type {
   SaveDocumentResult,
   SaveDocumentsRequest,
 } from '../../../src/lib/workspace-types'
-import type { DiffSessionService } from '../diff/diff-session-service'
+import { documentTargetSessionId, type DiffSessionService } from '../diff/diff-session-service'
 import { UnsupportedDocumentEncodingError } from './document-reader'
 import { revisionsEqual } from './document-revision'
 import { StaleDocumentError } from './document-writer'
@@ -28,7 +28,7 @@ export class DocumentService {
   }) => void) {
     const path = this.diffSessions.resolveWatchPath(target)
     if (!path || !this.watchers) return false
-    this.watchers.watch(id, path, () => {
+    this.watchers.watch(id, documentTargetSessionId(target), path, () => {
       void this.open(target)
         .then((document) => onChange({ target, revision: document.revision }))
         .catch(() => onChange({ target, revision: null }))
@@ -38,6 +38,12 @@ export class DocumentService {
 
   unwatch(id: string) {
     this.watchers?.unwatch(id)
+  }
+
+  /** Ends the watches first: a watched file that changes later has no session to open it. */
+  disposeSession(sessionId: string) {
+    this.watchers?.unwatchSession(sessionId)
+    this.diffSessions.dispose(sessionId)
   }
 
   open(target: Parameters<DiffSessionService['openDocument']>[0]) {

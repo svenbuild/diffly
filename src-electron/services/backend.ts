@@ -541,8 +541,8 @@ export function refreshDiffSession(sessionId: string): Promise<CreateDiffSession
 }
 
 export async function disposeDiffSession(sessionId: string): Promise<void> {
-  const { diffSessionService } = await loadCompareServices()
-  diffSessionService.dispose(sessionId)
+  const { documentService } = await loadCompareServices()
+  documentService.disposeSession(sessionId)
 }
 
 export async function openEditableDocument(payload: unknown) {

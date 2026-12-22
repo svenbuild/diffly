@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -8,6 +8,7 @@ import { runGit } from '../git/git-service'
 import { GitProvider } from '../providers/git-provider'
 import { LocalProvider } from '../providers/local-provider'
 import { DocumentService } from './document-service'
+import { DocumentWatchService } from './document-watch-service'
 
 const roots: string[] = []
 const sessionsToDispose: Array<{ service: DiffSessionService; sessionId: string }> = []
@@ -95,6 +96,55 @@ describe('DocumentService integration', () => {
     expect((await runGit(root, ['show', ':file.txt'])).stdout).toBe('external index\n')
   })
 })
+
+describe('DocumentService watches', () => {
+  // An exception in a watch callback has no caller, so the test run fails with it.
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 400))
+
+  it('reports a change while the compare is open and none after it ended', async () => {
+    const { documents, changes, sessionId, target, path } = await watchedFile()
+    await writeFile(path, 'changed by another program\n')
+    await expect.poll(() => changes.length).toBeGreaterThan(0)
+
+    // The change is still waiting for its report when the compare ends.
+    await writeFile(path, 'changed again\n')
+    await new Promise((resolve) => setTimeout(resolve, 40))
+    documents.disposeSession(sessionId)
+    changes.length = 0
+    await writeFile(path, 'changed after the compare\n')
+    await settle()
+
+    expect(changes).toEqual([])
+    expect(() => documents.open(target)).toThrow('Diff session was not found.')
+  })
+
+  it('survives that the folder of a watched file is deleted', async () => {
+    const { documents, root, path, sessionId } = await watchedFile()
+    await rm(join(root, 'right'), { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
+    await settle()
+    await expect(readFile(path)).rejects.toThrow('ENOENT')
+    documents.disposeSession(sessionId)
+  })
+})
+
+async function watchedFile() {
+  const root = await mkdtemp(join(tmpdir(), 'diffly-document-watch-'))
+  roots.push(root)
+  for (const side of ['left', 'right']) {
+    await mkdir(join(root, side))
+    await writeFile(join(root, side, 'file.txt'), `${side}\n`)
+  }
+  const sessions = new DiffSessionService({ localProvider: new LocalProvider() })
+  const { sessionId, entries } = await sessions.create(
+    { kind: 'local', compareMode: 'directory', leftPath: join(root, 'left'), rightPath: join(root, 'right') },
+    { ignoreCase: false, ignoreWhitespace: false },
+  )
+  const documents = new DocumentService(sessions, new DocumentWatchService())
+  const target = { kind: 'local' as const, sessionId, entryId: entries[0]!.id, side: 'right' as const }
+  const changes: unknown[] = []
+  documents.watch('watch', target, (change) => changes.push(change))
+  return { root, documents, changes, sessionId, target, path: join(root, 'right', 'file.txt') }
+}
 
 async function gitRepository() {
   const root = await mkdtemp(join(tmpdir(), 'diffly-document-service-'))

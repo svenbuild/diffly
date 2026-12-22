@@ -72,6 +72,26 @@ export function* compareDirectoryEntrySteps(
   options: CompareOptions,
   keepContents: KeepContents = null,
 ): Generator<void, CachedDirectoryEntry> {
+  try {
+    return yield* compareListedEntry(task, options, keepContents)
+  } catch (error) {
+    // A file deleted since its folder was listed counts as missing on that side.
+    const leftPath = task.leftPath && isMissing(task.leftPath) ? null : task.leftPath
+    const rightPath = task.rightPath && isMissing(task.rightPath) ? null : task.rightPath
+    if (leftPath === task.leftPath && rightPath === task.rightPath) {
+      throw error
+    }
+    return leftPath || rightPath
+      ? yield* compareDirectoryEntrySteps({ ...task, leftPath, rightPath }, options, keepContents)
+      : { left: null, right: null, result: null }
+  }
+}
+
+function* compareListedEntry(
+  task: DirectoryEntryTask,
+  options: CompareOptions,
+  keepContents: KeepContents,
+): Generator<void, CachedDirectoryEntry> {
   const { relativePath, leftPath, rightPath, cached } = task
 
   if (leftPath && rightPath && !cached) {
@@ -229,6 +249,11 @@ function openForCompare(path: string, buffer: Buffer): OpenFile {
     closeSync(descriptor)
     throw error
   }
+}
+
+/** False for a file that exists but cannot be read. */
+function isMissing(path: string) {
+  return statSync(path, { throwIfNoEntry: false }) === undefined
 }
 
 function statIdentity(path: string) {

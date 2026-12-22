@@ -528,6 +528,39 @@ describe('GitProvider ref range and commit entries', () => {
     expect(result.text?.rightText).toBe('stable content\n')
   })
 
+  it('shows changes of files with umlauts and emoji in their names', async () => {
+    const repoPath = await createRepo()
+    const lines = Array.from({ length: 12 }, (_, index) => `line ${index}\n`)
+    await commitFile(repoPath, 'Übersicht 😀.txt', 'old\n')
+    await commitFile(repoPath, 'alt für.txt', lines.join(''))
+    await writeFile(join(repoPath, 'Übersicht 😀.txt'), 'new\n')
+    await git(repoPath, ['mv', 'alt für.txt', 'neu 漢字.txt'])
+    await writeFile(join(repoPath, 'neu 漢字.txt'), `${lines.join('')}more\n`)
+    await git(repoPath, ['add', 'neu 漢字.txt'])
+
+    const entries = await createEntries(repoPath)
+    expect(findEntry(entries, 'all', 'Übersicht 😀.txt')?.diffPatchText).toContain('+++ b/Übersicht 😀.txt')
+    expect(findEntry(entries, 'unstaged', 'Übersicht 😀.txt')?.diffPatchText).toContain('-old\n+new')
+    const renamed = findEntry(entries, 'staged', 'neu 漢字.txt')
+    expect(renamed?.oldPath).toBe('alt für.txt')
+    expect(renamed?.diffPatchText).toContain('rename from alt für.txt\nrename to neu 漢字.txt')
+    expect(renamed?.diffPatchText).toContain('+more')
+
+    await git(repoPath, ['commit', '-am', 'Change both'])
+    const provider = new GitProvider()
+    const source = commitSource(repoPath, 'HEAD')
+    const { entries: committed, entryData } = await provider.create(source, defaultOptions())
+    expect(committed.map(({ path, oldPath, status }) => [path, oldPath, status]).sort()).toEqual([
+      ['neu 漢字.txt', 'alt für.txt', 'renamed'],
+      ['Übersicht 😀.txt', null, 'modified'],
+    ])
+    for (const entry of committed) {
+      const { text } = await provider.openEntry({ source, options: defaultOptions(), entryData }, entry.id, defaultOptions())
+      expect(text?.patchText).toContain(`+++ b/${entry.path}`)
+      expect(text?.leftText).not.toBe(text?.rightText)
+    }
+  })
+
   it('rejects unresolvable refs with a clear error', async () => {
     const repoPath = await createRepo()
     await commitFile(repoPath, 'tracked.txt', 'base\n')
