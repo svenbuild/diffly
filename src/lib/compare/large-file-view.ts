@@ -97,29 +97,23 @@ export function createLargeFileDiff<LAnnotation>(
   let selectionScrollTop = 0
   let selectedAll = false
 
-  function setOverscroll(size: number) {
-    if (virtualizer.config.overscrollSize === size) {
-      return
-    }
-    virtualizer.config.overscrollSize = size
-    virtualizer.instanceChanged(fileDiff, true)
-  }
-
-  // A browser selection only survives while its rows stay in the DOM, so the
-  // rendered range stretches back to where the selection started.
+  // A browser selection and the focus of a comment only survive while their
+  // rows stay in the DOM, so the rendered range stretches back to them.
   function overscrollForSelection() {
     if (selectedAll) {
       return host.scrollHeight
+    }
+    const distance = Math.abs(host.scrollTop - selectionScrollTop)
+    const reachingBack = Math.max(OVERSCROLL_PX, distance + host.clientHeight)
+    if (container.contains(document.activeElement)) {
+      return reachingBack
     }
     const root = container.shadowRoot as (ShadowRoot & { getSelection?: () => Selection | null }) | null
     const selection = root?.getSelection?.()
     if (!selection || selection.rangeCount === 0 || !root?.contains(selection.anchorNode)) {
       return OVERSCROLL_PX
     }
-    const distance = Math.abs(host.scrollTop - selectionScrollTop)
-    return selection.isCollapsed && distance > CARET_KEEP_DISTANCE_PX
-      ? OVERSCROLL_PX
-      : Math.max(OVERSCROLL_PX, distance + host.clientHeight)
+    return selection.isCollapsed && distance > CARET_KEEP_DISTANCE_PX ? OVERSCROLL_PX : reachingBack
   }
 
   function forgetMeasuredHeights() {
@@ -135,7 +129,8 @@ export function createLargeFileDiff<LAnnotation>(
   }
 
   function handleScroll() {
-    setOverscroll(overscrollForSelection())
+    // The virtualizer reads this in the render that the same scroll event queues.
+    virtualizer.config.overscrollSize = overscrollForSelection()
   }
 
   function handleKeydown(event: KeyboardEvent) {
@@ -144,7 +139,8 @@ export function createLargeFileDiff<LAnnotation>(
       (target.isContentEditable || /^(input|textarea|select)$/i.test(target.tagName))
     if (event.key.toLowerCase() === 'a' && (event.ctrlKey || event.metaKey) && !event.defaultPrevented && !editing) {
       selectedAll = true
-      setOverscroll(host.scrollHeight)
+      virtualizer.config.overscrollSize = host.scrollHeight
+      virtualizer.instanceChanged(fileDiff, true)
     }
   }
 
