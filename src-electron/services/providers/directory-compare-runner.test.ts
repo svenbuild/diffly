@@ -72,11 +72,11 @@ describe('runDirectoryCompare', () => {
 
   it('keeps the other results when one file cannot be read', async () => {
     tasks = tasks.slice(0, 40)
-    tasks[7] = { ...tasks[7]!, leftPath: join(root, 'missing.txt') }
+    tasks[7] = { ...tasks[7]!, leftPath: root }
     const reported: number[] = []
     await expect(runDirectoryCompare({
       tasks, options: OPTIONS, isCancelled: () => false, onEntry: (index) => reported.push(index),
-    }, poolOf(() => new FakeWorker({ delayMs: 1 })))).rejects.toThrow(/ENOENT.*missing\.txt/)
+    }, poolOf(() => new FakeWorker({ delayMs: 1 })))).rejects.toThrow(/EISDIR|EPERM/)
 
     expect(reported).not.toContain(7)
     expect(reported).toEqual(expect.arrayContaining([5, 6, 8, 9]))
@@ -146,10 +146,29 @@ describe('runDirectoryCompare', () => {
   })
 
   it('fails the compare with the message of an unreadable file', async () => {
-    tasks[200] = { ...tasks[200]!, leftPath: join(root, 'missing.txt') }
+    tasks[200] = { ...tasks[200]!, leftPath: root }
 
-    await expect(run(() => new FakeWorker({ delayMs: 0 }))).rejects.toThrow(/ENOENT.*missing\.txt/)
-    await expect(run(null)).rejects.toThrow(/ENOENT.*missing\.txt/)
+    await expect(run(() => new FakeWorker({ delayMs: 0 }))).rejects.toThrow(/EISDIR|EPERM/)
+    await expect(run(null)).rejects.toThrow(/EISDIR|EPERM/)
+  })
+
+  it.each([true, false])('treats a file that vanished meanwhile as missing (workers: %s)', async (inWorkers) => {
+    const gone = join(root, 'missing.txt')
+    tasks[7] = { ...tasks[7]!, rightPath: gone }
+    tasks[8] = { ...tasks[8]!, leftPath: gone }
+    tasks[9] = { ...tasks[9]!, leftPath: gone, rightPath: gone }
+    tasks[10] = { ...tasks[10]!, leftPath: gone, rightPath: null }
+
+    const reported = sortByIndex(await run(inWorkers ? () => new FakeWorker({ delayMs: 0 }) : null))
+
+    expect(reported).toHaveLength(tasks.length)
+    expect(reported.slice(7, 11).map(([, entry]) => entry.result && [entry.result.status, entry.result.leftPath, entry.result.rightPath]))
+      .toEqual([
+        ['leftOnly', tasks[7]!.leftPath, null],
+        ['rightOnly', null, tasks[8]!.rightPath],
+        null,
+        null,
+      ])
   })
 
   it.each([true, false])('hands over the bytes of changed files while there is room (workers: %s)', async (inWorkers) => {

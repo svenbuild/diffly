@@ -1,7 +1,8 @@
+import { rmSync } from 'node:fs'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { CompareOptions, DirectoryEntryResult } from '../../../src/lib/types'
 import { LocalProvider } from './local-provider'
 
@@ -107,6 +108,30 @@ describe('local directory compare', () => {
     expect(session.entries.map((entry) => entry.path)).toEqual(
       expectedEntries((_path, status) => status !== 'unchanged').map((entry) => entry.relativePath),
     )
+  })
+
+  it('lists a file as missing that is deleted while the compare runs', async () => {
+    // Creating the worker is the first step after the folders were listed.
+    const provider = new LocalProvider(() => {
+      rmSync(join(right, 'nested/deep/same.txt'))
+      throw new Error('no worker')
+    })
+    vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    const entries = await compare(provider, { includeUnchanged: true })
+    vi.restoreAllMocks()
+
+    expect(entries).toHaveLength(Object.keys(CASES).length)
+    expect(entries.find((entry) => entry.relativePath === 'nested/deep/same.txt')?.status).toBe('leftOnly')
+  })
+
+  it('fails when a whole side disappears while the compare runs', async () => {
+    const provider = new LocalProvider(() => {
+      rmSync(right, { recursive: true })
+      throw new Error('no worker')
+    })
+    vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    await expect(compare(provider, {})).rejects.toThrow('ENOENT')
+    vi.restoreAllMocks()
   })
 
   it('opens the current contents of a file that changed after the compare read it', async () => {

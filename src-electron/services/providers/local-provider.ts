@@ -477,6 +477,8 @@ export class LocalProvider implements DiffSessionProvider {
     if (isCancelled?.()) {
       return []
     }
+    // When a whole side is gone, e.g. a network drive, its files are not deleted.
+    await Promise.all([stat(leftPath), stat(rightPath)])
 
     const results = resultSlots.filter((entry): entry is DirectoryEntryResult => entry !== null)
     this.setCachedDirectoryEntries(cacheKey, nextEntries)
