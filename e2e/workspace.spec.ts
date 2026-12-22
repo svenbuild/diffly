@@ -331,6 +331,62 @@ test('compares many files and edits the end of a large file', async () => {
     .toBe(`${rightText.trimEnd()}// the end`)
 })
 
+test('selects lines of a large file that are far apart', async () => {
+  await page.evaluate(() => window.diffly.workspaceLifecycle.respondToClose(true)).catch(() => undefined)
+  await app.close().catch(() => undefined)
+  const lines = Array.from({ length: 4000 }, (_, index) => `const value${index + 1} = ${index}`)
+  await writeFile(join(left, 'app.ts'), `${lines.join('\n')}\n`)
+  await writeFile(join(right, 'app.ts'), `${lines.join('\n').replace('= 1500', '= 0')}\n`)
+  const pane = (folder: string) => ({
+    currentPath: folder, history: [folder], historyIndex: 0,
+    selectedTargetPath: join(folder, 'app.ts'), selectedTargetKind: 'file',
+  })
+  await writeFile(join(root, 'user-data', 'session.json'), JSON.stringify({
+    mode: 'file', setupMode: 'local', ignoreWhitespace: false, ignoreCase: false, checkForUpdatesOnLaunch: false,
+    viewerSettings: { expandUnchanged: true }, leftPane: pane(left), rightPane: pane(right),
+  }))
+  const appEnvironment: Record<string, string | undefined> = { ...process.env, DIFFLY_USER_DATA_DIR: join(root, 'user-data') }
+  delete appEnvironment.ELECTRON_RUN_AS_NODE
+  app = await electron.launch({ args: ['.'], env: appEnvironment as Record<string, string> })
+  page = await app.firstWindow()
+  page.on('pageerror', error => rendererErrors.push(error.stack ?? error.message))
+  await page.locator('.setup-compare-button').click()
+
+  const row = (host: string, line: number) => page.locator(`${host} [data-additions] [data-content] [data-line="${line}"]`)
+  const scrollTo = (host: string, line: number) => expect(async () => {
+    await page.locator(host).evaluate((element, target) => { element.scrollTop = target * 16 - 300 }, line)
+    await expect(row(host, line)).toBeInViewport({ timeout: 1000 })
+  }).toPass()
+  const selectedLines = () => page.evaluate(() => {
+    const shadow = document.querySelector('.pierre-diff-host diffs-container')!.shadowRoot as ShadowRoot & { getSelection(): Selection }
+    const selected = shadow.getSelection().toString().split('\n')
+    return [selected.length, selected[0], selected.at(-1)]
+  })
+  const start = { position: { x: 1, y: 8 } }
+
+  const view = '.pierre-diff-host'
+  await row(view, 41).click(start)
+  await scrollTo(view, 3500)
+  await row(view, 3500).click({ position: { x: 400, y: 8 }, modifiers: ['Shift'] })
+  expect(await selectedLines()).toEqual([3460, lines[40], lines[3499]])
+
+  // A selection that starts near the top survives scrolling past the middle of the file.
+  await scrollTo(view, 3900)
+  expect(await selectedLines()).toEqual([3460, lines[40], lines[3499]])
+
+  const editor = '.workspace-editor-host'
+  await page.getByRole('button', { name: 'Edit', exact: true }).click()
+  await expect(row(editor, 1)).toBeVisible()
+  await scrollTo(editor, 3500)
+  await row(editor, 3500).click(start)
+  await scrollTo(editor, 41)
+  await row(editor, 41).click({ ...start, modifiers: ['Shift'] })
+  await page.keyboard.press('Delete')
+  await page.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect.poll(() => readFile(join(right, 'app.ts'), 'utf8'))
+    .toBe(`${[...lines.slice(0, 40), ...lines.slice(3499)].join('\n')}\n`)
+})
+
 test('keeps comparison tools optional and supports reset plus native editor shortcuts', async () => {
   await expect(page.getByRole('complementary', { name: 'Review workspace' })).toHaveCount(0)
   await page.getByRole('button', { name: 'Edit', exact: true }).click()

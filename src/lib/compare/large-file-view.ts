@@ -5,6 +5,8 @@ import {
   type FileContents,
   type FileDiffMetadata,
   type FileDiffOptions,
+  type Position,
+  type VirtualWindowSpecs,
 } from '@pierre/diffs'
 import type { Editor } from '@pierre/diffs/edit'
 import type { WorkerPoolManager } from '@pierre/diffs/worker'
@@ -91,6 +93,21 @@ function minColumnWidthCss(column: string, characters: number) {
     }`
 }
 
+class RowKeepingVirtualizer extends Virtualizer {
+  /** Pixels of the scroll container that stay rendered in addition to the viewport. */
+  kept: VirtualWindowSpecs | null = null
+
+  // Not done with a larger overscroll: once that covers the whole file, the
+  // library renders nothing above the viewport anymore.
+  override getWindowSpecs() {
+    const { top, bottom } = super.getWindowSpecs()
+    return {
+      top: Math.min(top, this.kept?.top ?? top),
+      bottom: Math.max(bottom, this.kept?.bottom ?? bottom),
+    }
+  }
+}
+
 /** Makes `host`, the scroll container, render only what is near its viewport. */
 function createWindow(host: HTMLElement) {
   const container = document.createElement('diffs-container')
@@ -101,7 +118,7 @@ function createWindow(host: HTMLElement) {
     container.style.minHeight = '1px'
   }
   host.style.overflowAnchor = 'none'
-  const virtualizer = new Virtualizer({ overscrollSize: overscrollPx() })
+  const virtualizer = new RowKeepingVirtualizer({ overscrollSize: overscrollPx() })
   virtualizer.setup(host, container)
   return {
     container,
@@ -129,15 +146,49 @@ export function createLargeEditorDiff(
   const fileDiff = new VirtualizedFileDiff<undefined>({ ...options, unsafeCSS }, virtualizer, { lineHeight })
   fileDiff.render({ oldFile: baseline, newFile: file, fileDiff: parsed, fileContainer: container })
   const releaseSelection = keepSelectionRendered(host, container, virtualizer, fileDiff)
-  const releasePageKeys = handlePageKeys(host, editor, container, fileDiff)
+  const { select, dispose: releaseEditorSelection } = createEditorSelection(host, editor, container)
+  const releasePageKeys = handlePageKeys(host, editor, container, fileDiff, select)
+  const releaseShiftClick = handleFarShiftClick(host, editor, container, select)
   return {
     fileDiff,
     dispose() {
       releaseSelection()
       releasePageKeys()
+      releaseShiftClick()
+      releaseEditorSelection()
       fileDiff.cleanUp()
       dispose()
     },
+  }
+}
+
+type SelectInEditor = (anchor: Position, focus: Position) => void
+
+/** Selects in the document of the editor, whichever rows are rendered. */
+function createEditorSelection(host: HTMLElement, editor: Editor<undefined>, container: HTMLElement) {
+  let unknownToBrowser = false
+
+  function select(anchor: Position, focus: Position) {
+    const order = focus.line - anchor.line || focus.character - anchor.character
+    editor.setSelections([order < 0
+      ? { start: focus, end: anchor, direction: 'backward' }
+      : { start: anchor, end: focus, direction: order > 0 ? 'forward' : 'none' }])
+    unknownToBrowser = true
+  }
+
+  function handlePointerDown(event: PointerEvent) {
+    // A click where the browser still has its caret would change nothing for
+    // it, and the editor would keep the selection.
+    if (unknownToBrowser && !event.shiftKey) {
+      shadowSelection(container)?.removeAllRanges()
+    }
+    unknownToBrowser = false
+  }
+
+  host.addEventListener('pointerdown', handlePointerDown, { capture: true })
+  return {
+    select,
+    dispose: () => host.removeEventListener('pointerdown', handlePointerDown, { capture: true }),
   }
 }
 
@@ -151,6 +202,7 @@ function handlePageKeys(
   editor: Editor<undefined>,
   container: HTMLElement,
   fileDiff: VirtualizedFileDiff<undefined>,
+  select: SelectInEditor,
 ) {
   function handleKeydown(event: KeyboardEvent) {
     if (
@@ -191,9 +243,8 @@ function handlePageKeys(
     )
     const column = visualWidth((lines[caret.line] ?? '').slice(0, caret.character))
     const character = characterAtColumn(lines[line]!, column)
-    editor.setSelections([event.shiftKey
-      ? { start: anchor, end: { line, character }, direction: 'forward' }
-      : { start: { line, character }, end: { line, character }, direction: 'none' }])
+    const target = { line, character }
+    select(event.shiftKey ? anchor : target, target)
     if (!event.shiftKey) {
       // Chromium also moves the caret to the top of the view, on macOS to its center.
       const caretElement = container.shadowRoot?.querySelector('[data-caret]')
@@ -206,6 +257,90 @@ function handlePageKeys(
 
   host.addEventListener('keydown', handleKeydown, { capture: true })
   return () => host.removeEventListener('keydown', handleKeydown, { capture: true })
+}
+
+/**
+ * The browser can only extend a selection from a rendered row. When it starts
+ * further away, Shift+click selects in the document of the editor instead.
+ */
+function handleFarShiftClick(
+  host: HTMLElement,
+  editor: Editor<undefined>,
+  container: HTMLElement,
+  select: SelectInEditor,
+) {
+  let anchor: Position | null = null
+
+  function handlePointerDown(event: PointerEvent) {
+    anchor = null
+    if (!event.shiftKey || event.ctrlKey || event.metaKey || event.altKey || event.button !== 0) {
+      return
+    }
+    const selection = editor.getState().selections?.at(-1)
+    const target = editablePosition(container, event)
+    if (!selection || !target) {
+      return
+    }
+    const start = selection.direction === -1 ? selection.end : selection.start
+    if (container.shadowRoot?.querySelector(editableRow(start.line))) {
+      return
+    }
+    anchor = start
+    event.stopPropagation()
+    editor.focus({ lineNumber: target.line + 1, character: target.character, preventScroll: true })
+    select(start, target)
+  }
+
+  function handleMouseDown(event: MouseEvent) {
+    if (anchor) {
+      event.preventDefault()
+    }
+  }
+
+  function handlePointerMove(event: PointerEvent) {
+    const target = anchor && editablePosition(container, event)
+    if (anchor && target) {
+      select(anchor, target)
+    }
+  }
+
+  function handlePointerUp() {
+    anchor = null
+  }
+
+  host.addEventListener('pointerdown', handlePointerDown, { capture: true })
+  host.addEventListener('mousedown', handleMouseDown, { capture: true })
+  host.addEventListener('pointermove', handlePointerMove)
+  window.addEventListener('pointerup', handlePointerUp)
+  return () => {
+    host.removeEventListener('pointerdown', handlePointerDown, { capture: true })
+    host.removeEventListener('mousedown', handleMouseDown, { capture: true })
+    host.removeEventListener('pointermove', handlePointerMove)
+    window.removeEventListener('pointerup', handlePointerUp)
+  }
+}
+
+const editableRow = (line: number) => `[contenteditable="true"] [data-line="${line + 1}"]:not([data-line-type="change-deletion"])`
+
+/** The position in the document of the editor under the mouse. */
+function editablePosition(container: HTMLElement, event: PointerEvent): Position | null {
+  const target = event.composedPath()[0]
+  const row = target instanceof Element && isEditable(target) ? target.closest<HTMLElement>('[data-line]') : null
+  if (!row || row.dataset.lineType === 'change-deletion') {
+    return null
+  }
+  const caret = document.caretPositionFromPoint(event.clientX, event.clientY, { shadowRoots: [container.shadowRoot!] })
+  return {
+    line: Number(row.dataset.line) - 1,
+    character: caret && row.contains(caret.offsetNode) ? textOffset(row, caret.offsetNode, caret.offset) : 0,
+  }
+}
+
+function textOffset(row: HTMLElement, node: Node, offset: number) {
+  const range = document.createRange()
+  range.setStart(row, 0)
+  range.setEnd(node, offset)
+  return range.toString().length
 }
 
 /** The position in `line` closest to a visual column without passing it. */
@@ -286,41 +421,61 @@ export function createLargeFileDiff<LAnnotation>(
 function keepSelectionRendered<LAnnotation>(
   host: HTMLElement,
   container: HTMLElement,
-  virtualizer: Virtualizer,
+  virtualizer: RowKeepingVirtualizer,
   fileDiff: VirtualizedFileDiff<LAnnotation>,
 ) {
   let selectionScrollTop = 0
   let selectedAll = false
+  let droppedCaret: ReturnType<typeof describeCaret> = null
 
-  function overscroll() {
+  const selectionRows = () => ({ top: selectionScrollTop, bottom: selectionScrollTop + host.clientHeight })
+
+  function neededRows() {
     if (selectedAll) {
-      return host.scrollHeight
+      return { top: 0, bottom: host.scrollHeight }
     }
-    const distance = Math.abs(host.scrollTop - selectionScrollTop)
-    const reachingBack = Math.max(overscrollPx(), distance + host.clientHeight)
     // Comments are children of the container. The editor focuses the container itself.
     if (document.activeElement !== container && container.contains(document.activeElement)) {
-      return reachingBack
+      return selectionRows()
     }
-    const root = container.shadowRoot as (ShadowRoot & { getSelection?: () => Selection | null }) | null
-    const selection = root?.getSelection?.()
+    const selection = shadowSelection(container)
     const anchor = selection?.anchorNode
-    if (!selection || !anchor || !root?.contains(anchor) || isEditable(anchor)) {
-      return overscrollPx()
+    if (!selection || !anchor || !container.shadowRoot?.contains(anchor) || isEditable(anchor)) {
+      return null
     }
-    return selection.isCollapsed && distance > CARET_KEEP_DISTANCE_PX ? overscrollPx() : reachingBack
+    if (selection.isCollapsed && Math.abs(host.scrollTop - selectionScrollTop) > CARET_KEEP_DISTANCE_PX) {
+      // Afterwards the browser puts its caret into another row, so only the first call counts.
+      droppedCaret ??= describeCaret(anchor, selection.anchorOffset)
+      return null
+    }
+    return selectionRows()
+  }
+
+  /** Renders the rows at once, for a browser action that needs them right after this event. */
+  function renderNow(rows: VirtualWindowSpecs) {
+    virtualizer.kept = rows
+    fileDiff.onRender(true)
+    virtualizer.instanceChanged(fileDiff, true)
   }
 
   function handlePointerDown(event: PointerEvent) {
     selectedAll = false
     if (!event.shiftKey) {
       selectionScrollTop = host.scrollTop
+    } else if (droppedCaret) {
+      renderNow(selectionRows())
+      const caret = droppedCaret.find(container)
+      if (caret) {
+        shadowSelection(container)?.collapse(caret.node, caret.offset)
+      }
     }
+    droppedCaret = null
   }
 
   function handleScroll() {
     // The virtualizer reads this in the render that the same scroll event queues.
-    virtualizer.config.overscrollSize = overscroll()
+    virtualizer.config.overscrollSize = overscrollPx()
+    virtualizer.kept = neededRows()
   }
 
   function handleKeydown(event: KeyboardEvent) {
@@ -329,8 +484,8 @@ function keepSelectionRendered<LAnnotation>(
       (target.isContentEditable || /^(input|textarea|select)$/i.test(target.tagName))
     if (event.key.toLowerCase() === 'a' && (event.ctrlKey || event.metaKey) && !event.defaultPrevented && !editing) {
       selectedAll = true
-      virtualizer.config.overscrollSize = host.scrollHeight
-      virtualizer.instanceChanged(fileDiff, true)
+      droppedCaret = null
+      renderNow({ top: 0, bottom: host.scrollHeight })
     }
   }
 
@@ -343,6 +498,43 @@ function keepSelectionRendered<LAnnotation>(
     host.removeEventListener('scroll', handleScroll)
     window.removeEventListener('keydown', handleKeydown)
   }
+}
+
+function shadowSelection(container: HTMLElement) {
+  const root = container.shadowRoot as (ShadowRoot & { getSelection?: () => Selection | null }) | null
+  return root?.getSelection?.() ?? null
+}
+
+/** Remembers a caret in a way that still finds it after its row was rendered again. */
+function describeCaret(node: Node, offset: number) {
+  const row = (node instanceof Element ? node : node.parentElement)?.closest<HTMLElement>('[data-line]')
+  const column = row?.closest<HTMLElement>('[data-code]')
+  if (!row || !column) {
+    return null
+  }
+  const side = ['data-deletions', 'data-additions', 'data-unified'].find((name) => column.hasAttribute(name))
+  const selector = `[${side}] [data-content] [data-line-index="${row.dataset.lineIndex}"]`
+  const character = textOffset(row, node, offset)
+  return {
+    find(container: HTMLElement) {
+      const found = container.shadowRoot?.querySelector<HTMLElement>(selector)
+      return found ? textPosition(found, character) : null
+    },
+  }
+}
+
+/** The text node and offset of a character in a rendered row. */
+function textPosition(row: HTMLElement, character: number) {
+  const walker = document.createTreeWalker(row, NodeFilter.SHOW_TEXT)
+  let rest = character
+  while (walker.nextNode()) {
+    const text = walker.currentNode as Text
+    if (rest <= text.length) {
+      return { node: text as Node, offset: rest }
+    }
+    rest -= text.length
+  }
+  return { node: row as Node, offset: 0 }
 }
 
 // The editor draws its own caret and selection from its document.
