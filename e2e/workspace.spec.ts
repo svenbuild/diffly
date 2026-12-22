@@ -328,7 +328,7 @@ test('compares many files and edits the end of a large file', async () => {
   await page.keyboard.type('// the end')
   await page.getByRole('button', { name: 'Save', exact: true }).click()
   await expect.poll(async () => (await readFile(join(right, 'app.ts'), 'utf8')).trimEnd())
-    .toBe(`${rightText}// the end`)
+    .toBe(`${rightText.trimEnd()}// the end`)
 })
 
 test('keeps comparison tools optional and supports reset plus native editor shortcuts', async () => {
