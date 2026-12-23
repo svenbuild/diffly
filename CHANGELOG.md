@@ -1,10 +1,10 @@
 # Changelog
 
-## Diffly v0.2.5-rc.1
+## Diffly v0.2.5
 
 Released: 2026-12-23
 
-This is a prerelease for testing the faster compares, editor and search before the next stable release.
+This stable release makes large files, large folders and search much faster. It also fixes several older errors.
 
 ### Highlights
 
@@ -23,7 +23,7 @@ This is a prerelease for testing the faster compares, editor and search before t
 - `npm run check`
 - `npm run test:unit`
 
-**Full Changelog**: https://github.com/svenbuild/diffly/compare/v0.2.4...v0.2.5-rc.1
+**Full Changelog**: https://github.com/svenbuild/diffly/compare/v0.2.4...v0.2.5
 
 ## Diffly v0.2.4
 
