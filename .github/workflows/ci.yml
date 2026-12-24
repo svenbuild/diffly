@@ -9,6 +9,11 @@ on:
     branches:
       - main
 
+# A newer push to a pull request replaces the run of the older one.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+
 jobs:
   test:
     name: Test (${{ matrix.os }})
@@ -17,6 +22,7 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -37,6 +43,7 @@ jobs:
   build:
     name: Build Electron app
     runs-on: windows-latest
+    timeout-minutes: 20
 
     steps:
       - name: Checkout
@@ -68,10 +75,12 @@ jobs:
             release/*.exe
             release/*.blockmap
             release/latest.yml
+          retention-days: 7
 
   package-mac:
     name: Package macOS app
     runs-on: macos-latest
+    timeout-minutes: 20
 
     steps:
       - name: Checkout
