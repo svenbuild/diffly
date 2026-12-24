@@ -49,7 +49,7 @@ import {
   readLocalDocumentText,
   readMemoryDocument,
 } from '../documents/document-reader'
-import { revisionsEqual } from '../documents/document-revision'
+import { revisionsEqual, sha256 } from '../documents/document-revision'
 import { StaleDocumentError, writeLocalDocument } from '../documents/document-writer'
 import { readUnmergedStages, type UnmergedStage } from '../conflicts/conflict-index'
 import { fileContentsCache } from '../file-contents-cache'
@@ -755,7 +755,7 @@ async function attachWorkingTreePatches(
       entry.scope,
       entry.path,
       entry.oldPath ?? '',
-      patch.length,
+      sha256(patch),
     ].join('\u0000')
   }
 
@@ -1338,7 +1338,7 @@ async function attachGitPatch(
     'rightRef' in entry ? entry.rightRef : '',
     entry.srcOid ?? '',
     entry.dstOid ?? '',
-    patch.length,
+    sha256(patch),
   ].join('\u0000')
   return result
 }

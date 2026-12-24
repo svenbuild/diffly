@@ -196,6 +196,23 @@ describe('GitProvider working tree entries', () => {
     expect(unstagedEntry?.diffPatchText).toContain('diff --git a/tracked.txt b/tracked.txt')
   })
 
+  it('changes the patch cache keys when an edit keeps the patch length', async () => {
+    const repoPath = await createRepo()
+    await commitFile(repoPath, 'tracked.txt', 'base\n')
+    await writeFile(join(repoPath, 'tracked.txt'), 'edit-1\n')
+    const beforeEntry = findEntry(await createEntries(repoPath), 'all', 'tracked.txt')
+    const beforeDiff = await openEntry(repoPath, 'all', 'tracked.txt')
+
+    await writeFile(join(repoPath, 'tracked.txt'), 'edit-2\n')
+    const afterEntry = findEntry(await createEntries(repoPath), 'all', 'tracked.txt')
+    const afterDiff = await openEntry(repoPath, 'all', 'tracked.txt')
+
+    expect(afterEntry?.diffPatchText).toHaveLength(beforeEntry!.diffPatchText!.length)
+    expect(afterEntry?.diffPatchCacheKey).not.toBe(beforeEntry?.diffPatchCacheKey)
+    expect(afterDiff.text?.patchText).toHaveLength(beforeDiff.text!.patchText!.length)
+    expect(afterDiff.text?.patchCacheKey).not.toBe(beforeDiff.text?.patchCacheKey)
+  })
+
   it('shows a staged and unstaged file once in all and separately in each scope', async () => {
     const repoPath = await createRepo()
     await commitFile(repoPath, 'both.txt', 'baseline\n')
