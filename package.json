@@ -58,6 +58,9 @@
       "output": "release"
     },
     "npmRebuild": false,
+    "toolsets": {
+      "appimage": "1.0.2"
+    },
     "files": [
       "out/**",
       "package.json"

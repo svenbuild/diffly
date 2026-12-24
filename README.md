@@ -1,6 +1,8 @@
-<h1 align="center">
-  <img src="docs/assets/readme/banner.png" alt="Diffly">
-</h1>
+<p align="center">
+  <img src="docs/assets/readme/banner.png" alt="Diffly banner">
+</p>
+
+<h1 align="center">Diffly</h1>
 
 <p align="center">
   Local desktop diffs for files, folders, Git working trees, commits, and GitHub changes.
