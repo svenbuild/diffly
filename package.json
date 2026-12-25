@@ -60,7 +60,10 @@
     },
     "files": [
       "out/**",
-      "package.json"
+      "package.json",
+      "!node_modules/{@pierre,@shikijs,@types,@ungap}/*/!(LICENSE*|license*|NOTICE*|package.json)",
+      "!node_modules/{react,react-dom,scheduler,preact,preact-render-to-string,material-file-icons,shiki,regex*,oniguruma-*,lru_map}/!(LICENSE*|license*|NOTICE*|package.json)",
+      "!node_modules/{hast-*,html-void-elements,mdast-*,micromark-*,unist-*,vfile*,character-entities-*,ccount,comma-separated-tokens,space-separated-tokens,dequal,devlop,property-information,stringify-entities,trim-lines,zwitch}/!(LICENSE*|license*|NOTICE*|package.json)"
     ],
     "asarUnpack": [
       "out/main/chunks/**"
