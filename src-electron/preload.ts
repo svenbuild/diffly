@@ -25,7 +25,6 @@ import type {
   SearchJobStarted,
   StartComparisonSearchRequest,
   ApplyPartialChangeRequest,
-  CreateDiffSessionResponse,
   ReviewHunkSummary,
   ConflictDocument,
   ResolveConflictRequest,

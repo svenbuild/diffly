@@ -94,7 +94,9 @@ export class SearchService {
           getLineScopes(this.sessions, lineScopes, request.sessionId, entryId)))
       const result = replaceDocument(document.contents, request.query, request.replacement, descriptor.side, allowed)
       if (result.count === 0) continue
-      if (!await this.canWrite(descriptor.target)) {
+      // Its staged version comes later and stays as it is too.
+      const skipped = descriptor.target.kind === 'gitIndex' && readOnlyPaths.has(descriptor.path)
+      if (skipped || !await this.canWrite(descriptor.target)) {
         readOnlyPaths.add(descriptor.path)
         continue
       }

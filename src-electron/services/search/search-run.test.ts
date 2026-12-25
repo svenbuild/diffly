@@ -656,14 +656,14 @@ describe('searching and replacing', () => {
 
   it('skips read-only files and names them', async () => {
     const { sessions, sessionId, search, replaceAll, texts } = await openWorkingTree({
-      'a.txt': ['x\n', 'x\n', 'cat\n'], 'locked.txt': ['x\n', 'x\n', 'cat\n'], 'other.txt': ['x\n', 'x\n', 'dog\n'],
+      'a.txt': ['x\n', 'x\n', 'cat\n'], 'locked.txt': ['x\n', 'cat staged\n', 'cat\n'], 'other.txt': ['x\n', 'x\n', 'dog\n'],
     })
     for (const name of ['locked.txt', 'other.txt']) await chmod(join(root, name), 0o444)
     const preview = await search.previewReplace({ sessionId, query: query('cat'), replacement: 'owl' })
     expect(preview.files.map((file) => file.path)).toEqual(['a.txt'])
     expect(preview.readOnlyPaths).toEqual(['locked.txt'])
     expect(await replaceAll(query('cat'), 'owl')).toMatchObject({ ok: true })
-    expect(await texts()).toMatchObject({ 'a.txt': ['x\n', 'owl\n'], 'locked.txt': ['x\n', 'cat\n'] })
+    expect(await texts()).toMatchObject({ 'a.txt': ['x\n', 'owl\n'], 'locked.txt': ['cat staged\n', 'cat\n'] })
     for (const name of ['locked.txt', 'other.txt']) await chmod(join(root, name), 0o644)
     sessions.dispose(sessionId)
   })
