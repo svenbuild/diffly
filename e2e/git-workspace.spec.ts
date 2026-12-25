@@ -108,6 +108,12 @@ test('lists each search result once, opens it in every tab and replaces it every
     await expect.poll(() => readFile(join(root, file!), 'utf8')).toContain(text)
   }
   expect((await git(['show', ':b.txt'])).stdout).toContain('word staged')
+
+  await page.getByRole('button', { name: 'Undo last change', exact: true }).click()
+  for (const [file, text] of [['a.txt', 'token unstaged'], ['b.txt', 'token staged'], ['c.txt', 'token untracked']]) {
+    await expect.poll(() => readFile(join(root, file!), 'utf8')).toContain(text)
+  }
+  expect((await git(['show', ':b.txt'])).stdout).toContain('token staged')
 })
 
 function selectedPath() {

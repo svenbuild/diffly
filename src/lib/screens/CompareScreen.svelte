@@ -408,7 +408,12 @@
 
   function handlePartialChange(event: Event) {
     const sessionId = (event as CustomEvent<{ sessionId: string }>).detail.sessionId
-    if (sessionId === activeDiffSessionId) { undoReviewSession = sessionId; undoReviewError = '' }
+    if (sessionId === activeDiffSessionId) allowUndo(sessionId)
+  }
+
+  function allowUndo(sessionId: string | null) {
+    undoReviewSession = sessionId ?? ''
+    undoReviewError = ''
   }
 
   async function undoReviewChange() {
@@ -588,10 +593,14 @@
           on:click={() => { workspaceSearchController.close(); selectWorkspaceMode('review'); reviewPanelOpen = !reviewPanelOpen }}>Review</button>
         {#if reviewPanelOpen}
           <button class="secondary toolbar-button" type="button" aria-pressed={reviewDetailsOpen} on:click={() => reviewDetailsOpen = !reviewDetailsOpen}>Comments</button>
+        {/if}
+        {#if reviewPanelOpen || $comparisonSearch.open}
           {#if undoReviewSession}
             <button class="secondary toolbar-button" type="button" disabled={undoReviewBusy} on:click={undoReviewChange}>Undo last change</button>
           {/if}
           {#if undoReviewError}<span role="alert">{undoReviewError}</span>{/if}
+        {/if}
+        {#if reviewPanelOpen}
           <span class="toolbar-review-hint">Click + beside a line to comment</span>
         {/if}
         <button
@@ -805,7 +814,7 @@
       <SearchPanel
         sessionId={activeDiffSessionId}
         onNavigate={navigateToSearchMatch}
-        onReplaced={refreshSession}
+        onReplaced={() => { allowUndo(activeDiffSessionId); return refreshSession() }}
       />
     {/if}
     {#if showHunkReviewPanel && activeDiffSessionId && selectedEntryId}
