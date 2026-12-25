@@ -17,7 +17,7 @@ describe('theme inspector role mapping', () => {
   it('maps semantic diff and syntax variables', () => {
     expect(themeRoleFromCssValue('var(--success)')).toBe('added')
     expect(themeRoleFromCssValue('var(--danger-bg)')).toBe('removed')
-    expect(themeRoleFromCssValue('var(--accent-alt)')).toBe('syntax')
+    expect(themeRoleFromCssValue('var(--skill)')).toBe('syntax')
   })
 
   it('ignores declarations without a supported theme variable', () => {

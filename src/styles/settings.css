@@ -523,19 +523,12 @@
   max-width: var(--control-width-sm);
 }
 
-.settings-control input,
-.settings-control textarea {
+.settings-control input {
   width: 100%;
 }
 
 .settings-control input[type='number'] {
   max-width: 112px;
-}
-
-.settings-control textarea {
-  height: 132px;
-  resize: none;
-  overflow: auto;
 }
 
 .settings-segmented-control {
@@ -692,11 +685,6 @@
 .settings-update-status[data-tone='accent'] .settings-update-copy strong,
 .settings-update-status[data-tone='accent'] .settings-update-copy p {
   color: var(--active-text);
-}
-
-.settings-update-status[data-tone='success'] {
-  border-top-color: var(--status-success-border);
-  background: var(--surface-alt);
 }
 
 .settings-update-status[data-tone='danger'] {

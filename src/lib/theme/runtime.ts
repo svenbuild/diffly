@@ -132,13 +132,6 @@ export function createThemeCssVariables(
     theme.accent,
     isDark ? scaleByContrast(contrastScale, 0.11, 0.28) : scaleByContrast(contrastScale, 0.08, 0.19)
   )
-  const accentAlt = mixHex(theme.semanticColors.skill, theme.accent, 0.26)
-  const accentAltSoft = mixHex(
-    theme.surface,
-    theme.semanticColors.skill,
-    isDark ? scaleByContrast(contrastScale, 0.1, 0.25) : scaleByContrast(contrastScale, 0.08, 0.17)
-  )
-  const accentOlive = mixHex(theme.accent, theme.semanticColors.diffAdded, 0.42)
   const warning = mixHex(theme.accent, theme.semanticColors.diffRemoved, 0.48)
   const panelAlpha = scaleByContrast(contrastScale, isDark ? 0.82 : 0.9, isDark ? 0.94 : 0.98)
   const elevatedAlpha = scaleByContrast(contrastScale, isDark ? 0.88 : 0.95, isDark ? 0.98 : 0.995)
@@ -150,12 +143,6 @@ export function createThemeCssVariables(
   const elevatedBg = theme.opaqueWindows
     ? elevatedSurface
     : rgbaFromHex(elevatedSurface, elevatedAlpha)
-  const listBg = theme.opaqueWindows
-    ? theme.surface
-    : rgbaFromHex(
-        theme.surface,
-        isDark ? scaleByContrast(contrastScale, 0.74, 0.9) : scaleByContrast(contrastScale, 0.88, 0.97)
-      )
   const listBgResolved = theme.opaqueWindows
     ? theme.surface
     : compositeHex(
@@ -169,30 +156,12 @@ export function createThemeCssVariables(
   const panelBgResolved = theme.opaqueWindows
     ? tokens.panelSurface
     : compositeHex(tokens.panelSurface, canvas, panelAlpha)
-  const diffContextBgResolved = theme.opaqueWindows
-    ? tokens.panelSurface
-    : compositeHex(tokens.panelSurface, canvasAlt, panelAlpha)
   const cardBgResolved = theme.opaqueWindows
     ? elevatedSurface
     : compositeHex(elevatedSurface, theme.surface, elevatedAlpha)
   const listHeaderBgResolved = theme.opaqueWindows
     ? surfaceStrong
     : compositeHex(surfaceStrong, panelBgResolved, paneHeaderAlpha)
-  const diffInsertBg = mixHex(
-    theme.surface,
-    theme.semanticColors.diffAdded,
-    isDark ? scaleByContrast(contrastScale, 0.14, 0.24) : scaleByContrast(contrastScale, 0.12, 0.2)
-  )
-  const diffDeleteBg = mixHex(
-    theme.surface,
-    theme.semanticColors.diffRemoved,
-    isDark ? scaleByContrast(contrastScale, 0.14, 0.24) : scaleByContrast(contrastScale, 0.12, 0.2)
-  )
-  const successBg = mixHex(
-    theme.surface,
-    theme.semanticColors.diffAdded,
-    isDark ? scaleByContrast(contrastScale, 0.1, 0.22) : scaleByContrast(contrastScale, 0.08, 0.18)
-  )
   const dangerBg = mixHex(
     theme.surface,
     theme.semanticColors.diffRemoved,
@@ -208,11 +177,6 @@ export function createThemeCssVariables(
     theme.semanticColors.diffRemoved,
     isDark ? scaleByContrast(contrastScale, 0.15, 0.3) : scaleByContrast(contrastScale, 0.12, 0.23)
   )
-  const statusModifiedBg = mixHex(
-    theme.surface,
-    theme.accent,
-    isDark ? scaleByContrast(contrastScale, 0.12, 0.28) : scaleByContrast(contrastScale, 0.09, 0.2)
-  )
   const scrollbarThumb = mixHex(
     theme.surface,
     surfaceInk,
@@ -225,9 +189,6 @@ export function createThemeCssVariables(
   )
   const mutedContrastTarget = scaleByContrast(contrastScale, 4.45, 5.4)
   const secondaryContrastTarget = scaleByContrast(contrastScale, 4.6, 5.9)
-  const syntaxContrastTarget = scaleByContrast(contrastScale, 3.45, 4.55)
-  const syntaxMutedContrastTarget = scaleByContrast(contrastScale, 3.7, 4.7)
-  const syntaxTextSeparationTarget = scaleByContrast(contrastScale, isDark ? 1.26 : 1.2, isDark ? 1.42 : 1.3)
   const readableText = theme.ink
   const baseMutedText = theme.advancedColors?.mutedText ?? tokens.mutedText
   const mutedText = theme.advancedColors?.mutedText ?? ensureReadableForeground(
@@ -263,94 +224,7 @@ export function createThemeCssVariables(
   const primaryHoverText = pickReadableText(accentStrong, readableText, 4.5)
   const dangerText = pickReadableText(dangerBg, readableText, 4.5)
   const dangerStrongText = pickReadableText(dangerStrongBg, readableText, 4.5)
-  const statusModifiedText = pickReadableText(statusModifiedBg, readableText, 4.5)
-  const statusSuccessText = pickReadableText(successBg, readableText, 4.5)
   const statusDangerText = pickReadableText(dangerBg, readableText, 4.5)
-  const diffInsertText = pickReadableText(diffInsertBg, readableText, 4.5)
-  const diffDeleteText = pickReadableText(diffDeleteBg, readableText, 4.5)
-  const selectedRowBg = ensureDistinguishableSurface(
-    mixHex(
-      listBgResolved,
-      activeBorder,
-      isDark ? scaleByContrast(contrastScale, 0.18, 0.34) : scaleByContrast(contrastScale, 0.15, 0.28)
-    ),
-    [theme.surface, surfaceAlt, panelBgResolved, listBgResolved],
-    surfaceInk,
-    isDark ? 1.16 : 1.14
-  )
-  const syntaxBackgrounds = [diffContextBgResolved, diffInsertBg, diffDeleteBg]
-  const syntaxKeyword = ensureReadableSyntaxForeground(
-    theme.semanticColors.skill,
-    syntaxBackgrounds,
-    readableText,
-    isDark ? '#FFFFFF' : '#111111',
-    syntaxContrastTarget,
-    syntaxTextSeparationTarget
-  )
-  const syntaxType = ensureReadableSyntaxForeground(
-    accentStrong,
-    syntaxBackgrounds,
-    readableText,
-    isDark ? '#FFFFFF' : '#111111',
-    syntaxContrastTarget,
-    syntaxTextSeparationTarget
-  )
-  const syntaxString = ensureReadableSyntaxForeground(
-    theme.semanticColors.diffAdded,
-    syntaxBackgrounds,
-    readableText,
-    isDark ? '#FFFFFF' : '#111111',
-    syntaxContrastTarget,
-    syntaxTextSeparationTarget
-  )
-  const syntaxNumber = ensureReadableSyntaxForeground(
-    warning,
-    syntaxBackgrounds,
-    readableText,
-    isDark ? '#FFFFFF' : '#111111',
-    syntaxContrastTarget,
-    syntaxTextSeparationTarget
-  )
-  const syntaxFunction = ensureReadableSyntaxForeground(
-    mixHex(theme.accent, theme.semanticColors.skill, 0.38),
-    syntaxBackgrounds,
-    readableText,
-    isDark ? '#FFFFFF' : '#111111',
-    syntaxContrastTarget,
-    syntaxTextSeparationTarget
-  )
-  const syntaxProperty = ensureReadableSyntaxForeground(
-    mixHex(theme.accent, theme.ink, isDark ? 0.16 : 0.24),
-    syntaxBackgrounds,
-    readableText,
-    isDark ? '#FFFFFF' : '#111111',
-    syntaxContrastTarget,
-    syntaxTextSeparationTarget
-  )
-  const syntaxConstant = ensureReadableSyntaxForeground(
-    theme.semanticColors.diffRemoved,
-    syntaxBackgrounds,
-    readableText,
-    isDark ? '#FFFFFF' : '#111111',
-    syntaxContrastTarget,
-    syntaxTextSeparationTarget
-  )
-  const syntaxSelector = ensureReadableSyntaxForeground(
-    mixHex(theme.accent, theme.semanticColors.diffAdded, 0.26),
-    syntaxBackgrounds,
-    readableText,
-    isDark ? '#FFFFFF' : '#111111',
-    syntaxContrastTarget,
-    syntaxTextSeparationTarget
-  )
-  const syntaxRegex = ensureReadableSyntaxForeground(
-    mixHex(theme.semanticColors.diffAdded, theme.accent, 0.22),
-    syntaxBackgrounds,
-    readableText,
-    isDark ? '#FFFFFF' : '#111111',
-    syntaxContrastTarget,
-    syntaxTextSeparationTarget
-  )
 
   return {
     '--ui-font': tokens.uiFont,
@@ -359,15 +233,12 @@ export function createThemeCssVariables(
     '--font-mono': tokens.codeFont,
     '--code': tokens.codeFont,
     '--ui-font-size': `${tokens.uiFontSize}px`,
-    '--code-font-size': `${tokens.codeFontSize}px`,
     '--interactive-cursor': settings.usePointerCursor ? 'pointer' : 'default',
     '--pane-backdrop-blur': theme.opaqueWindows ? 'none' : 'blur(10px)',
     '--canvas': canvas,
-    '--canvas-alt': canvasAlt,
     '--app-bg': canvas,
     '--editor-bg': canvas,
     '--panel-bg': theme.surface,
-    '--panel-bg-raised': surfaceAlt,
     '--surface': theme.surface,
     '--surface-alt': surfaceAlt,
     '--surface-strong': surfaceStrong,
@@ -387,22 +258,14 @@ export function createThemeCssVariables(
     '--accent-soft': accentSoft,
     '--active-surface': activeSurface,
     '--active-border': activeBorder,
-    '--accent-alt': accentAlt,
     '--skill': theme.semanticColors.skill,
-    '--accent-alt-soft': accentAltSoft,
-    '--accent-olive': accentOlive,
     '--success': theme.semanticColors.diffAdded,
-    '--success-bg': successBg,
     '--danger': theme.semanticColors.diffRemoved,
     '--danger-bg': dangerBg,
     '--warning': warning,
     '--warning-bg': warningBg,
-    '--neutral-bg': surfaceAlt,
-    '--canvas-glow-primary': rgbaFromHex(theme.accent, isDark ? 0.045 : 0.028),
-    '--canvas-glow-secondary': rgbaFromHex(theme.semanticColors.skill, isDark ? 0.032 : 0.022),
     '--app-bar-bg': panelBg,
     '--app-bar-shadow-strong': rgbaFromHex(isDark ? '#000000' : '#111111', isDark ? 0.22 : 0.08),
-    '--app-bar-shadow-soft': rgbaFromHex('#ffffff', isDark ? 0.02 : 0.55),
     '--title': readableText,
     '--subtitle': mutedText,
     '--strong-text': readableText,
@@ -416,67 +279,11 @@ export function createThemeCssVariables(
     '--danger-strong-text': dangerStrongText,
     '--panel-title': readableText,
     '--panel-meta': mutedText,
-    '--sidebar-panel-bg': panelBg,
     '--pane-bg': panelBg,
     '--card-bg': elevatedBg,
-    '--card-top-border': rgbaFromHex(
-      surfaceInk,
-      isDark ? scaleByContrast(contrastScale, 0.04, 0.1) : scaleByContrast(contrastScale, 0.04, 0.09)
-    ),
-    '--list-bg': listBg,
     '--list-header-bg': paneHeaderBg,
-    '--selection-bg': selectedRowBg,
     '--icon-color': mixHex(theme.ink, theme.accent, 0.32),
-    '--status-modified-bg': statusModifiedBg,
-    '--status-modified-border': mixHex(theme.surface, theme.accent, isDark ? 0.3 : 0.2),
-    '--status-modified-text': statusModifiedText,
-    '--status-success-border': mixHex(theme.surface, theme.semanticColors.diffAdded, isDark ? 0.32 : 0.2),
-    '--status-success-text': statusSuccessText,
-    '--status-danger-border': mixHex(theme.surface, theme.semanticColors.diffRemoved, isDark ? 0.32 : 0.2),
     '--status-danger-text': statusDangerText,
-    '--diff-divider': rgbaFromHex(
-      surfaceInk,
-      isDark ? scaleByContrast(contrastScale, 0.08, 0.2) : scaleByContrast(contrastScale, 0.08, 0.18)
-    ),
-    '--diff-context-bg': diffContextBgResolved,
-    '--diff-insert-bg': diffInsertBg,
-    '--diff-insert-text': diffInsertText,
-    '--diff-delete-bg': diffDeleteBg,
-    '--diff-delete-text': diffDeleteText,
-    '--scroll-marker-insert': theme.semanticColors.diffAdded,
-    '--scroll-marker-delete': theme.semanticColors.diffRemoved,
-    '--scroll-marker-mixed': theme.accent,
-    '--syntax-comment': ensureReadableForeground(
-      mutedText,
-      syntaxBackgrounds,
-      theme.ink,
-      syntaxMutedContrastTarget
-    ),
-    '--syntax-keyword': syntaxKeyword,
-    '--syntax-type': syntaxType,
-    '--syntax-string': syntaxString,
-    '--syntax-number': syntaxNumber,
-    '--syntax-function': syntaxFunction,
-    '--syntax-property': syntaxProperty,
-    '--syntax-constant': syntaxConstant,
-    '--syntax-selector': syntaxSelector,
-    '--syntax-macro': syntaxConstant,
-    '--syntax-tag': syntaxString,
-    '--syntax-regex': syntaxRegex,
-    '--syntax-operator': readableText,
-    '--syntax-punctuation': ensureReadableForeground(
-      mutedText,
-      syntaxBackgrounds,
-      theme.ink,
-      syntaxMutedContrastTarget
-    ),
-    '--insert-highlight-bg': rgbaFromHex(theme.semanticColors.diffAdded, isDark ? 0.5 : 0.34),
-    '--delete-highlight-bg': rgbaFromHex(theme.semanticColors.diffRemoved, isDark ? 0.5 : 0.34),
-    '--line-divider': rgbaFromHex(
-      surfaceInk,
-      isDark ? scaleByContrast(contrastScale, 0.06, 0.14) : scaleByContrast(contrastScale, 0.08, 0.16)
-    ),
-    '--highlight-bg': rgbaFromHex(theme.accent, isDark ? 0.2 : 0.14),
     '--scrollbar-track': canvasAlt,
     '--scrollbar-thumb': scrollbarThumb,
     '--scrollbar-thumb-hover': scrollbarThumbHover,
@@ -735,59 +542,6 @@ function ensureReadableForeground(
   return minContrastRatio(fallbackCandidate, backgrounds) > bestRatio
     ? fallbackCandidate
     : bestCandidate
-}
-
-function ensureReadableSyntaxForeground(
-  color: string,
-  background: string | string[],
-  baseTextColor: string,
-  readabilityFallbackColor: string,
-  minRatio = 4.5,
-  minTextDelta = 1.2
-): string {
-  const normalizedColor = normalizeHexColor(color)
-  const normalizedBaseText = normalizeHexColor(baseTextColor)
-  const normalizedFallback = normalizeHexColor(readabilityFallbackColor)
-  const backgrounds = Array.isArray(background) ? background : [background]
-
-  const readableCandidate = ensureReadableForeground(
-    normalizedColor,
-    backgrounds,
-    normalizedFallback,
-    minRatio
-  )
-
-  if (contrastRatio(readableCandidate, normalizedBaseText) >= minTextDelta) {
-    return readableCandidate
-  }
-
-  const oppositeOfBaseText =
-    contrastRatio('#111111', normalizedBaseText) > contrastRatio('#FFFFFF', normalizedBaseText)
-      ? '#111111'
-      : '#FFFFFF'
-
-  let bestCandidate = readableCandidate
-  let bestTextDelta = contrastRatio(readableCandidate, normalizedBaseText)
-
-  for (let amount = 0.04; amount <= 1; amount += 0.04) {
-    const candidate = mixHex(normalizedColor, oppositeOfBaseText, amount)
-    const contrast = minContrastRatio(candidate, backgrounds)
-    if (contrast < minRatio) {
-      continue
-    }
-
-    const textDelta = contrastRatio(candidate, normalizedBaseText)
-    if (textDelta > bestTextDelta) {
-      bestCandidate = candidate
-      bestTextDelta = textDelta
-    }
-
-    if (textDelta >= minTextDelta) {
-      return candidate
-    }
-  }
-
-  return bestCandidate
 }
 
 function ensureDistinguishableSurface(
