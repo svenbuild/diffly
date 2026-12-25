@@ -566,7 +566,7 @@
 
   async function requestUnsavedDecision(): Promise<boolean> {
     if (hasUnsavedDocuments() && !(await askAboutUnsavedDocuments())) return false
-    await workspaceDocumentController.draftsDeleted()
+    await workspaceDocumentController.settled()
     // The user can go on typing until here.
     return hasUnsavedDocuments() ? requestUnsavedDecision() : true
   }

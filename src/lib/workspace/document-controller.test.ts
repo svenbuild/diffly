@@ -192,7 +192,7 @@ describe('drafts on disk', () => {
     expect(contents(drafts)).toEqual([])
     controller.dispose()
   })
-  it('are gone from the disk once draftsDeleted ends', async () => {
+  it('are gone from the disk once settled ends', async () => {
     let endWrite!: () => void
     const deleted: string[] = []
     const { controller } = controllerWithDrafts({
@@ -206,10 +206,28 @@ describe('drafts on disk', () => {
     controller.updateContents(id, 'typed')
     await vi.advanceTimersByTimeAsync(1500)
     controller.close(id, true)
-    const waiting = controller.draftsDeleted().then(() => [...deleted])
+    const waiting = controller.settled().then(() => [...deleted])
     endWrite()
     await vi.advanceTimersByTimeAsync(100)
     expect(await waiting).toEqual(['draft'])
+    controller.dispose()
+  })
+  it('of files undone while others are deleted are gone too once settled ends', async () => {
+    const { controller, drafts } = controllerWithDrafts({
+      deleteDraft: async (id: string) => {
+        if (id.includes('second')) await new Promise((resolve) => setTimeout(resolve, 50))
+        drafts.delete(id)
+      },
+    })
+    const [first, second] = [await controller.open(target('first')), await controller.open(target('second'))]
+    controller.updateContents(first.id, 'typed')
+    controller.updateContents(second.id, 'typed')
+    await vi.advanceTimersByTimeAsync(1500)
+    controller.close(first.id, true)
+    const waiting = controller.settled().then(() => contents(drafts))
+    controller.close(second.id, true)
+    await vi.advanceTimersByTimeAsync(100)
+    expect(await waiting).toEqual([])
     controller.dispose()
   })
   it('stay when the save fails', async () => {
@@ -325,12 +343,34 @@ describe('changes by other programs', () => {
     controller.updateContents(id, 'typed')
     const saving = controller.save(id)
     controller.updateContents(id, 'original')
+    const settled = controller.settled().then(() => get(documentWorkspace).documents.get(id)?.dirty)
     // The watcher reports the file that Diffly itself has just written.
     file = changed('typed')
     await controller.handleExternalChange(target('first'))
     endSave()
     await saving
+    expect(await settled).toBe(true)
     expect(get(documentWorkspace).documents.get(id)).toMatchObject({ contents: 'original', dirty: true, externalChanged: false })
+    controller.dispose()
+  })
+  it('are still reported when Save All ends after them', async () => {
+    vi.stubGlobal('window', { setTimeout, clearTimeout })
+    let file = documentFor(target('first'))
+    let endSave!: () => void
+    const api = {
+      open: async () => file,
+      saveAll: () => new Promise((resolve) => { endSave = () => resolve({ ok: true, value: [changed('typed')] }) }),
+      saveDraft: async () => ({ id: 'draft' }), deleteDraft: async () => {},
+    } as unknown as ConstructorParameters<typeof DocumentController>[0]
+    const controller = new DocumentController(api)
+    const { id } = await controller.open(target('first'))
+    controller.updateContents(id, 'typed')
+    const saving = controller.saveAll()
+    file = changed('foreign')
+    await controller.handleExternalChange(target('first'))
+    endSave()
+    await saving
+    await vi.waitFor(() => expect(get(documentWorkspace).documents.get(id)?.contents).toBe('foreign'))
     controller.dispose()
   })
   it('are loaded in their newest version by "Reload from disk"', async () => {

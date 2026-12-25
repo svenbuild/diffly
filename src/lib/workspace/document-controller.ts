@@ -57,6 +57,7 @@ const defaultApi: DocumentApi = {
 
 export class DocumentController {
   private openGeneration = 0
+  private readonly saves = new Set<Promise<void>>()
   private readonly externalReads = new Map<string, number>()
   private readonly api: DocumentApi
   private readonly drafts: DraftController
@@ -127,7 +128,25 @@ export class DocumentController {
     if (updated) this.drafts.schedule(updated)
   }
 
-  async save(id: string) {
+  save(id: string) {
+    return this.trackSave(this.runSave(id))
+  }
+
+  saveAll() {
+    return this.trackSave(this.runSaveAll())
+  }
+
+  saveAs(id: string) {
+    return this.trackSave(this.runSaveAs(id))
+  }
+
+  private trackSave<T>(save: Promise<T>) {
+    const ended: Promise<void> = save.then(() => undefined, () => undefined).finally(() => this.saves.delete(ended))
+    this.saves.add(ended)
+    return save
+  }
+
+  private async runSave(id: string) {
     const current = get(documentWorkspace).documents.get(id)
     if (!current || !current.dirty) return null
     this.patch(id, { saving: true, error: null })
@@ -151,7 +170,7 @@ export class DocumentController {
     return result
   }
 
-  async saveAll() {
+  private async runSaveAll() {
     const dirty = Array.from(get(documentWorkspace).documents.values()).filter((item) => item.dirty)
     if (dirty.length === 0) return null
     for (const item of dirty) this.patch(item.id, { saving: true, error: null })
@@ -190,7 +209,7 @@ export class DocumentController {
     return result
   }
 
-  async saveAs(id: string) {
+  private async runSaveAs(id: string) {
     const current = get(documentWorkspace).documents.get(id)
     if (!current) return null
     this.patch(id, { saving: true, error: null })
@@ -375,9 +394,11 @@ export class DocumentController {
     return true
   }
 
-  /** Waits until the drafts of saved and discarded documents are gone from the disk. */
-  draftsDeleted() {
-    return this.drafts.deleted()
+  /** Waits for running saves, and until the drafts of saved and discarded documents are gone from the disk. */
+  async settled() {
+    while (this.saves.size > 0 || this.drafts.deletions.size > 0) {
+      await Promise.all([...this.saves, ...this.drafts.deletions])
+    }
   }
 
   dispose() {
@@ -391,6 +412,7 @@ export class DocumentController {
   }
 
   private replaceSaved(id: string, document: EditableDocument, submitted?: WorkspaceDocumentState) {
+    const reported = get(documentWorkspace).documents.get(id)?.externalChanged
     documentWorkspace.update((state) => {
       const current = state.documents.get(id)
       if (!current) return state
@@ -410,6 +432,8 @@ export class DocumentController {
       return { ...state, documents }
     })
     this.updateDraft(id)
+    // Reported during the save: either the save itself or a change that came right after it.
+    if (reported) void this.handleExternalChange(document.target)
   }
 
   /** Deletes the draft of a saved document, or stores the text typed during the save. */

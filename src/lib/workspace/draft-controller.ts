@@ -10,7 +10,8 @@ export class DraftController {
   private readonly timers = new Map<string, number>()
   /** Per document: the id of its draft on disk, once the last write has ended. */
   private readonly stored = new Map<string, Promise<string | null>>()
-  private readonly deletions = new Set<Promise<void>>()
+  /** Never reject, and leave the set when they end. */
+  readonly deletions = new Set<Promise<void>>()
   private readonly api: DraftApi
   private readonly delayMs: number
 
@@ -67,10 +68,6 @@ export class DraftController {
       return this.api.deleteDraft(draftId)
     }).catch(() => undefined).finally(() => this.deletions.delete(deletion))
     this.deletions.add(deletion)
-  }
-
-  async deleted() {
-    await Promise.all(this.deletions)
   }
 
   dispose() {
