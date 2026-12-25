@@ -8,13 +8,7 @@
     parseDiffFromFile,
     processFile,
   } from '@pierre/diffs'
-  import {
-    WorkerPoolManager,
-    type WorkerInitializationRenderOptions,
-    type WorkerPoolOptions,
-    type WorkerStats,
-  } from '@pierre/diffs/worker'
-  import DiffsWorker from '@pierre/diffs/worker/worker.js?worker'
+  import type { WorkerStats } from '@pierre/diffs/worker'
   import type {
     DiffLineAnnotation,
     DiffTokenEventBaseProps,
@@ -59,7 +53,7 @@
     renderReviewActionButtons,
   } from './diff-header-renderers'
   import type { CompareSourceKind } from '../actions/compare-actions'
-  import { resolveDiffWorkerPoolSize } from './diff-concurrency'
+  import { openDiffWorkerPool } from './diff-worker-pool'
   import { installFastLineDiff } from './fast-line-diff'
   import { buildLargeFileCss, createLargeFileDiff, isLargeFile } from './large-file-view'
   import {
@@ -92,8 +86,7 @@
   let fileDiff: FileDiff<DifflyCommentAnnotation> | null = null
   let largeFile: ReturnType<typeof createLargeFileDiff<DifflyCommentAnnotation>> | null = null
   let largeFileDiffCache: { oldFile: FileContents; newFile: FileContents; fileDiff: FileDiffMetadata } | null = null
-  let workerPool: WorkerPoolManager | null = null
-  let unsubscribeWorkerStats: (() => void) | null = null
+  let workerPool: ReturnType<typeof openDiffWorkerPool> | null = null
   let renderedOptions: FileDiffOptions<DifflyCommentAnnotation> | null = null
   let parsedPatchCache: { key: string; fileDiff: FileDiffMetadata | null } | null = null
   let renderedDiffInputKey = ''
@@ -105,7 +98,6 @@
   let interactionMessageTimer: number | null = null
   let renderedTextKey = ''
   let renderedAnnotationsKey = ''
-  let lastWorkerOptionsKey = ''
   let leftFileCache: { key: string; file: FileContents } | null = null
   let rightFileCache: { key: string; file: FileContents } | null = null
   let reviewHydrationKey = ''
@@ -113,7 +105,6 @@
   installFastLineDiff()
 
   const tokenHoverController = createTokenHoverController()
-  const DIFF_RENDER_CACHE_SIZE = 100
   let tokenHoverLanguage = ''
 
   function handleTokenEnter(props: DiffTokenEventBaseProps, event: PointerEvent) {
@@ -122,10 +113,6 @@
 
   function handleTokenLeave() {
     tokenHoverController.handleLeave()
-  }
-
-  function workerPoolSize() {
-    return resolveDiffWorkerPoolSize()
   }
 
   function fileName(label: string) {
@@ -524,49 +511,8 @@
     renderedOptions = null
   }
 
-  function workerPoolOptions(): WorkerPoolOptions {
-    return {
-      workerFactory: () => new DiffsWorker(),
-      poolSize: workerPoolSize(),
-      totalASTLRUCacheSize: DIFF_RENDER_CACHE_SIZE,
-    }
-  }
-
-  function workerRenderOptions(): WorkerInitializationRenderOptions {
-    return {
-      theme: resolvePierreDiffTheme(appearanceSettings),
-      useTokenTransformer: viewerSettings.syntaxMode === 'shiki',
-      lineDiffType: viewerSettings.lineDiffType,
-      maxLineDiffLength: viewerSettings.maxLineDiffLength,
-      tokenizeMaxLineLength: viewerSettings.tokenizeMaxLineLength,
-      preferredHighlighter: viewerSettings.preferredHighlighter,
-    }
-  }
-
-  function workerOptionsKey() {
-    const options = workerRenderOptions()
-    const theme =
-      typeof options.theme === 'string'
-        ? options.theme
-        : `${options.theme?.light ?? ''}:${options.theme?.dark ?? ''}`
-
-    return [
-      theme,
-      options.useTokenTransformer ? '1' : '0',
-      options.lineDiffType,
-      options.maxLineDiffLength,
-      options.tokenizeMaxLineLength,
-      options.preferredHighlighter,
-    ].join('\u0000')
-  }
-
   function getWorkerPool() {
-    if (!workerPool) {
-      lastWorkerOptionsKey = workerOptionsKey()
-      workerPool = new WorkerPoolManager(workerPoolOptions(), workerRenderOptions())
-      subscribeWorkerStats(workerPool)
-    }
-
+    workerPool ??= openDiffWorkerPool(viewerSettings, appearanceSettings, publishWorkerStats)
     return workerPool
   }
 
@@ -578,25 +524,6 @@
       renderingDiffs: stats.activeTasks,
       preparedDiffs: 0,
       diffCache: stats.diffCacheSize,
-    })
-  }
-
-  function subscribeWorkerStats(manager: WorkerPoolManager) {
-    unsubscribeWorkerStats?.()
-    unsubscribeWorkerStats = manager.subscribeToStatChanges(publishWorkerStats)
-    publishWorkerStats(manager.getStats())
-  }
-
-  function syncWorkerRenderOptions() {
-    const nextKey = workerOptionsKey()
-    const manager = getWorkerPool()
-    if (nextKey === lastWorkerOptionsKey) {
-      return
-    }
-
-    lastWorkerOptionsKey = nextKey
-    void manager.setRenderOptions(workerRenderOptions()).catch((error) => {
-      console.error('Unable to update Pierre diff worker options', error)
     })
   }
 
@@ -612,7 +539,7 @@
       return
     }
 
-    syncWorkerRenderOptions()
+    getWorkerPool().setOptions(viewerSettings, appearanceSettings)
     const large = isLargeFile(text.leftText, text.rightText)
     if (fileDiff && large !== Boolean(largeFile)) {
       disposeFileDiff()
@@ -648,10 +575,10 @@
     const lineHeight = appearanceSettings.codeFontSize + 5
     largeFile?.setLineHeight(lineHeight)
     if (!fileDiff && large) {
-      largeFile = createLargeFileDiff(host, nextOptions, lineHeight, getWorkerPool())
+      largeFile = createLargeFileDiff(host, nextOptions, lineHeight, getWorkerPool().manager)
       fileDiff = largeFile.fileDiff
     } else if (!fileDiff) {
-      fileDiff = new FileDiff<DifflyCommentAnnotation>(nextOptions, getWorkerPool())
+      fileDiff = new FileDiff<DifflyCommentAnnotation>(nextOptions, getWorkerPool().manager)
     } else if (forceRender) {
       fileDiff.setOptions(nextOptions)
     }
@@ -724,9 +651,7 @@
       window.clearTimeout(interactionMessageTimer)
     }
     disposeFileDiff()
-    unsubscribeWorkerStats?.()
-    unsubscribeWorkerStats = null
-    workerPool?.terminate()
+    workerPool?.release()
     workerPool = null
     tokenHoverController.destroy()
   })

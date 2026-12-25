@@ -82,8 +82,8 @@
   onDestroy(() => {
     generation += 1
     if (readyFrame !== null) cancelAnimationFrame(readyFrame)
-    detach?.()
-    editor?.cleanUp()
+    // `true`: do not color the whole edited file again for a view that is gone right after.
+    editor?.cleanUp(true)
     disposeFileView?.()
     editor = null
   })

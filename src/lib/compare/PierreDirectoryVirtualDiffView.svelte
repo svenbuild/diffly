@@ -14,13 +14,7 @@
     type LineAnnotation,
     type SelectedLineRange,
   } from '@pierre/diffs'
-  import {
-    WorkerPoolManager,
-    type WorkerInitializationRenderOptions,
-    type WorkerPoolOptions,
-    type WorkerStats,
-  } from '@pierre/diffs/worker'
-  import DiffsWorker from '@pierre/diffs/worker/worker.js?worker'
+  import type { WorkerStats } from '@pierre/diffs/worker'
   import './directory-code-view.css'
   import type { AppearanceSettings } from '../theme'
   import {
@@ -55,7 +49,7 @@
     renderReviewActionButtons,
   } from './diff-header-renderers'
   import type { CompareSourceKind } from '../actions/compare-actions'
-  import { resolveDiffWorkerPoolSize } from './diff-concurrency'
+  import { openDiffWorkerPool } from './diff-worker-pool'
   import { installFastLineDiff } from './fast-line-diff'
   import {
     reviewActionsForSource,
@@ -131,8 +125,7 @@
 
   let host: HTMLDivElement | null = null
   let codeView: CodeView<DifflyCommentAnnotation> | null = null
-  let workerPool: WorkerPoolManager | null = null
-  let unsubscribeWorkerStats: (() => void) | null = null
+  let workerPool: ReturnType<typeof openDiffWorkerPool> | null = null
   let lastWorkerStats: WorkerStats | null = null
   let unsubscribeScroll: (() => void) | null = null
   let unsubscribeNativeScroll: (() => void) | null = null
@@ -143,7 +136,6 @@
   let scrollHost: HTMLDivElement | null = null
   let lastRequestedVisibleKey = ''
   let lastOptionsKey = ''
-  let lastWorkerOptionsKey = ''
   let lastEntryStructureRevision = -1
   let lastChangedEntryRevision = 0
   let lastDiffRenderPathRevision = 0
@@ -183,12 +175,7 @@
   const DIRECTORY_CODE_VIEW_BATCH_UPDATE_THRESHOLD = 32
   const DIRECTORY_CODE_VIEW_INITIAL_PARSED_DIFF_COUNT = 1
   const DIRECTORY_CODE_VIEW_VISIBLE_PARSE_BATCH = 1
-  const DIFF_RENDER_CACHE_SIZE = 100
   const placeholderBlankLineSuffixes = new Map<number, string>()
-
-  function workerPoolSize() {
-    return resolveDiffWorkerPoolSize()
-  }
 
   function directoryCodeViewOverscrollSize() {
     const viewportHeight = host?.clientHeight || window.innerHeight || 800
@@ -269,49 +256,8 @@
     }
   }
 
-  function workerPoolOptions(): WorkerPoolOptions {
-    return {
-      workerFactory: () => new DiffsWorker(),
-      poolSize: workerPoolSize(),
-      totalASTLRUCacheSize: DIFF_RENDER_CACHE_SIZE,
-    }
-  }
-
-  function workerRenderOptions(): WorkerInitializationRenderOptions {
-    return {
-      theme: resolvePierreDiffTheme(appearanceSettings),
-      useTokenTransformer: viewerSettings.syntaxMode === 'shiki',
-      lineDiffType: viewerSettings.lineDiffType,
-      maxLineDiffLength: viewerSettings.maxLineDiffLength,
-      tokenizeMaxLineLength: viewerSettings.tokenizeMaxLineLength,
-      preferredHighlighter: viewerSettings.preferredHighlighter,
-    }
-  }
-
-  function workerOptionsKey() {
-    const options = workerRenderOptions()
-    const theme =
-      typeof options.theme === 'string'
-        ? options.theme
-        : `${options.theme?.light ?? ''}:${options.theme?.dark ?? ''}`
-
-    return [
-      theme,
-      options.useTokenTransformer ? '1' : '0',
-      options.lineDiffType,
-      options.maxLineDiffLength,
-      options.tokenizeMaxLineLength,
-      options.preferredHighlighter,
-    ].join('\u0000')
-  }
-
   function getWorkerPool() {
-    if (!workerPool) {
-      lastWorkerOptionsKey = workerOptionsKey()
-      workerPool = new WorkerPoolManager(workerPoolOptions(), workerRenderOptions())
-      subscribeWorkerStats(workerPool)
-    }
-
+    workerPool ??= openDiffWorkerPool(viewerSettings, appearanceSettings, publishWorkerStats)
     return workerPool
   }
 
@@ -334,27 +280,9 @@
     })
   }
 
-  function subscribeWorkerStats(manager: WorkerPoolManager) {
-    unsubscribeWorkerStats?.()
-    unsubscribeWorkerStats = manager.subscribeToStatChanges((stats) => {
-      lastWorkerStats = stats
-      publishSystemMonitorStats(stats)
-    })
-    lastWorkerStats = manager.getStats()
-    publishSystemMonitorStats(lastWorkerStats)
-  }
-
-  function syncWorkerRenderOptions() {
-    const nextKey = workerOptionsKey()
-    const manager = getWorkerPool()
-    if (nextKey === lastWorkerOptionsKey) {
-      return
-    }
-
-    lastWorkerOptionsKey = nextKey
-    void manager.setRenderOptions(workerRenderOptions()).catch((error) => {
-      console.error('Unable to update Pierre diff worker options', error)
-    })
+  function publishWorkerStats(stats: WorkerStats) {
+    lastWorkerStats = stats
+    publishSystemMonitorStats(stats)
   }
 
   function setInteractionMessage(message: string) {
@@ -1511,7 +1439,7 @@
       return
     }
 
-    syncWorkerRenderOptions()
+    getWorkerPool().setOptions(viewerSettings, appearanceSettings)
     const nextOptionsKey = optionsKey()
     const options = buildOptions()
     const optionsChanged = nextOptionsKey !== lastOptionsKey
@@ -1530,7 +1458,7 @@
       changedEntryPaths.length > 0
 
     if (!codeView) {
-      codeView = new CodeView<DifflyCommentAnnotation>(options, getWorkerPool())
+      codeView = new CodeView<DifflyCommentAnnotation>(options, getWorkerPool().manager)
       syncCodeViewVirtualization(codeView)
       codeView.setup(host)
       lastOptionsKey = nextOptionsKey
@@ -1715,9 +1643,7 @@
     codeView?.cleanUp()
     codeView = null
     hasRenderedItems = false
-    unsubscribeWorkerStats?.()
-    unsubscribeWorkerStats = null
-    workerPool?.terminate()
+    workerPool?.release()
     workerPool = null
     lastWorkerStats = null
   })

@@ -22,6 +22,7 @@ import type {
 } from '../diff/provider'
 import {
   buildFileDiffFromGit,
+  sha256,
   type GitSnapshotSource,
 } from '../file-diff'
 import {
@@ -755,7 +756,7 @@ async function attachWorkingTreePatches(
       entry.scope,
       entry.path,
       entry.oldPath ?? '',
-      patch.length,
+      sha256(patch),
     ].join('\u0000')
   }
 
@@ -1338,7 +1339,7 @@ async function attachGitPatch(
     'rightRef' in entry ? entry.rightRef : '',
     entry.srcOid ?? '',
     entry.dstOid ?? '',
-    patch.length,
+    sha256(patch),
   ].join('\u0000')
   return result
 }

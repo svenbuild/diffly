@@ -338,6 +338,22 @@ describe('GitProvider working tree entries', () => {
     expect(result.text?.patchCacheKey).toContain('git-patch')
   })
 
+  it('gives a changed patch of the same length another cache key', async () => {
+    const repoPath = await createRepo()
+    await commitFile(repoPath, 'tracked.txt', 'base\n')
+    const keys: unknown[] = []
+    for (const contents of ['first\n', 'other\n']) {
+      await writeFile(join(repoPath, 'tracked.txt'), contents)
+      const entries = await createEntries(repoPath)
+      keys.push(
+        (await openEntry(repoPath, 'all', 'tracked.txt')).text?.patchCacheKey,
+        findEntry(entries, 'all', 'tracked.txt')?.diffPatchCacheKey,
+      )
+    }
+
+    expect(new Set(keys).size).toBe(4)
+  })
+
   it('opens untracked files as empty left and working tree right', async () => {
     const repoPath = await createRepo()
     await commitFile(repoPath, 'baseline.txt', 'baseline\n')
