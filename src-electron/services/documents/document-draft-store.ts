@@ -83,12 +83,13 @@ export class DocumentDraftStore {
   remove(id: string): Promise<void> {
     return this.enqueue(async () => {
       validateDraftId(id)
-      await rm(this.draftPath(id), { force: true })
       const manifest = await this.readManifest()
       const drafts = manifest.drafts.filter((item) => item.id !== id)
       if (drafts.length !== manifest.drafts.length) {
         await this.writeManifest({ ...manifest, drafts })
       }
+      // Last, so that the list never offers a draft without its text.
+      await rm(this.draftPath(id), { force: true })
     })
   }
 
