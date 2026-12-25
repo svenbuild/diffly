@@ -429,6 +429,39 @@ test('asks before a started resolution is lost with the window', async () => {
   await closed
 })
 
+test('asks about an emptied conflict although closing was allowed before it was started', async () => {
+  await createConflict(join(root, 'a.txt'))
+  await launchGitWorkspace()
+  // The allowed closing does not happen, like an update that could not be installed.
+  await app.evaluate(({ ipcMain }) => {
+    type Handler = (event: unknown, payload: unknown) => unknown
+    const handlers = (ipcMain as unknown as { _invokeHandlers: Map<string, Handler> })._invokeHandlers
+    const close = handlers.get('diffly:workspace:closeDecision')!
+    const decisions: unknown[] = []
+    Object.assign(globalThis, { decisions, allowClosing: () => handlers.set('diffly:workspace:closeDecision', close) })
+    handlers.set('diffly:workspace:closeDecision', (_event, payload) => { decisions.push(payload) })
+  })
+  const requestClose = () => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.close())
+  const decisions = () => app.evaluate(() => (globalThis as unknown as { decisions: unknown[] }).decisions)
+  await requestClose()
+  await expect.poll(decisions).toEqual([{ allow: true }])
+
+  await selectFile('a.txt')
+  await page.getByRole('button', { name: 'Resolve', exact: true }).click()
+  await page.getByRole('button', { name: 'Edit manually', exact: true }).click()
+  await page.locator('.merge-conflict-viewer [contenteditable="true"]').first().click()
+  await page.keyboard.press('ControlOrMeta+A')
+  await page.keyboard.press('Delete')
+  await expect(page.locator('.merge-conflict-viewer')).not.toContainText('<<<<<<<')
+  // The real question is a native box, which a test cannot answer.
+  await page.evaluate(() => { window.confirm = () => false })
+  await requestClose()
+  await expect.poll(async () => (await decisions()).length).toBe(2)
+  const answers = await decisions()
+  await app.evaluate(() => (globalThis as unknown as { allowClosing: () => void }).allowClosing())
+  expect(answers).toEqual([{ allow: true }, { allow: false }])
+})
+
 test('leaves no old editor behind when the comparison cannot be loaded again', async () => {
   await writeChangedFiles(['a.txt'])
   await launchGitWorkspace()
