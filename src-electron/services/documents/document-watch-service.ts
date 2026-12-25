@@ -24,7 +24,10 @@ export class DocumentWatchService {
         }, WATCH_DEBOUNCE_MS)
       })
       // On Windows the watcher fails when the folder of the file is deleted.
-      watcher.on('error', () => watcher.close())
+      watcher.on('error', () => {
+        watcher.close()
+        if (record.timeout === null && this.watches.get(id) === record) retryLater()
+      })
       return watcher
     }
     // A save replaces the file, and outside Windows the watcher stays with the old one.
@@ -34,14 +37,17 @@ export class DocumentWatchService {
         record.watcher = start()
       } catch {
         // The file is missing. Look for it until it is there.
-        record.timeout = setTimeout(() => {
-          record.timeout = null
-          if (renew()) onChange()
-        }, MISSING_FILE_RETRY_MS)
+        retryLater()
         return false
       }
       previous?.close()
       return true
+    }
+    const retryLater = () => {
+      record.timeout = setTimeout(() => {
+        record.timeout = null
+        if (renew()) onChange()
+      }, MISSING_FILE_RETRY_MS)
     }
     const record: WatchRecord = { sessionId, watcher: null, timeout: null }
     this.watches.set(id, record)

@@ -114,8 +114,10 @@ export async function writeDocumentAs(path: string, contents: string, format: Do
     await rm(tempPath, { force: true }).catch(() => undefined)
     throw error
   }
-  return readLocalDocument({
+  const saved = await readLocalDocument({
     path,
     target: { kind: 'scratch', sourceSessionId: 'export', sourceEntryId: 'export', sourceSide: 'right' },
   })
+  if (saved.revision.sha256 !== sha256(bytes)) throw new StaleDocumentError(saved.revision)
+  return saved
 }

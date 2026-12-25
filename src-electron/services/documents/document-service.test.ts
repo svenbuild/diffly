@@ -1,6 +1,7 @@
+import type { FSWatcher } from 'node:fs'
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { DiffSource } from '../../../src/lib/types'
 import type { SaveDocumentsRequest } from '../../../src/lib/workspace-types'
@@ -11,6 +12,7 @@ import { LocalProvider } from '../providers/local-provider'
 import { sha256 } from './document-revision'
 import { DocumentService } from './document-service'
 import { DocumentWatchService } from './document-watch-service'
+import { writeDocumentAs } from './document-writer'
 import { replaceFile } from '../atomic-file'
 
 const roots: string[] = []
@@ -261,6 +263,30 @@ describe('DocumentService watches', () => {
     await writeFile(path, 'changed by another program\n')
     await expect.poll(() => changes.length).toBeGreaterThan(0)
     documents.disposeSession(sessionId)
+  })
+
+  it('finds a file again whose watcher failed without a change event', async () => {
+    const watchers = new DocumentWatchService()
+    const { path } = await watchedFile()
+    let changes = 0
+    watchers.watch('failing', 'session', path, () => { changes += 1 })
+    const { watcher } = (watchers as unknown as { watches: Map<string, { watcher: FSWatcher }> }).watches.get('failing')!
+    watcher.emit('error', new Error('folder deleted'))
+
+    await expect.poll(() => changes, { timeout: 3000 }).toBe(1)
+    await writeFile(path, 'changed\n')
+    await expect.poll(() => changes).toBe(2)
+    watchers.dispose()
+  })
+
+  it('does not call a copy saved that another program overwrote at once', async () => {
+    const path = join(await mkdtemp(join(tmpdir(), 'diffly-document-copy-')), 'copy.txt')
+    roots.push(dirname(path))
+    vi.mocked(replaceFile).mockImplementationOnce(async (_temp, filePath) => writeFile(filePath, 'foreign\n'))
+    const format = { encoding: 'utf8', lineEnding: 'lf', hasTrailingNewline: true, mode: null } as const
+
+    await expect(writeDocumentAs(path, 'mine\n', format)).rejects.toThrow('changed outside Diffly')
+    expect((await writeDocumentAs(path, 'mine\n', format)).contents).toBe('mine\n')
   })
 
   it('does not call a file saved that another program overwrote at once', async () => {
