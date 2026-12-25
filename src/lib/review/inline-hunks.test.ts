@@ -14,5 +14,7 @@ describe('changeAnchor', () => {
     expect(changeAnchor(added, true)).toEqual({ side: 'additions', lineNumber: 8 })
     expect(changeAnchor(deleted, true)).toEqual({ side: 'additions', lineNumber: 6 })
     expect(changeAnchor({ ...deleted, rightStart: 1 }, true)).toEqual({ side: 'additions', lineNumber: 1 })
+    // The file is empty or gone, so the right side has no line.
+    expect(changeAnchor({ ...deleted, rightStart: 0 }, true)).toEqual({ side: 'deletions', lineNumber: 6 })
   })
 })

@@ -424,7 +424,8 @@
     try {
       await undoWorkspaceOperation(undoReviewSession)
       undoReviewSession = ''
-      await refreshSession(selectedRelativePath)
+      // The undone change can be in another file than the selected one.
+      await refreshSession()
     } catch (error) {
       undoReviewError = error instanceof Error ? error.message : 'Unable to undo change.'
     } finally { undoReviewBusy = false }

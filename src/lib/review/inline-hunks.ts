@@ -42,7 +42,7 @@ export async function loadInlineHunks(
 export function changeAnchor(change: ReviewChangeRange, partlyStaged: boolean) {
   if (change.rightCount > 0) return { side: 'additions' as const, lineNumber: change.rightStart + change.rightCount - 1 }
   // The left side shows the last commit, but the lines count in the staged version: take the line above in the working file.
-  if (partlyStaged) return { side: 'additions' as const, lineNumber: Math.max(1, change.rightStart - 1) }
+  if (partlyStaged && change.rightStart > 0) return { side: 'additions' as const, lineNumber: Math.max(1, change.rightStart - 1) }
   return { side: 'deletions' as const, lineNumber: change.leftStart + change.leftCount - 1 }
 }
 
