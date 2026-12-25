@@ -69,7 +69,14 @@
       editor = new Editor({
         persistState: true, historyMaxEntries: 500, matchBrackets: true,
         autoSurround: 'default', enabledSelectionAction: false,
-        clipboard: { readText: () => window.diffly.clipboard.readText() },
+        clipboard: {
+          readText: async () => {
+            const documentId = renderedDocumentId
+            const text = await window.diffly.clipboard.readText()
+            // The editor pastes into the file that it shows by then, unless this never ends.
+            return documentId === renderedDocumentId ? text : new Promise<string>(() => {})
+          },
+        },
         onChange: file => {
           if (!editor) return
           const current = editor.getState()
@@ -124,6 +131,8 @@
     ready = false
     error = ''
     baseline = null
+    // Also when the shown file comes back before another one was rendered.
+    renderedKey = ''
     try {
       const [diff, languageLoaded] = await Promise.all([
         openDiffEntry(reviewSessionId, reviewEntryId, { ignoreCase: false, ignoreWhitespace: false }),
