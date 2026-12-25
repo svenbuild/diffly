@@ -1,7 +1,7 @@
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test'
 import { _electron as electron } from 'playwright'
 import { execFile } from 'node:child_process'
-import { copyFile, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
@@ -680,11 +680,6 @@ test('keeps the selected file in place when diffs replace their placeholders', a
     const changed = lines.map((line, index) => (long ? index % 10 === 5 : index === 1000) ? `${line} changed` : line)
     await writeFile(join(right, name), `${changed.join('\n')}\n`)
   }))
-  // file-00b grows from a small placeholder between two short files.
-  for (const [side, letter] of [[left, 'a'], [right, 'b']]) {
-    for (const name of ['file-00a.txt', 'file-00c.txt']) await copyFile(join(side, 'file-01.txt'), join(side, name))
-    await writeFile(join(side, 'file-00b.txt'), `${letter}\n`.repeat(60))
-  }
   await launchWorkspace()
   await holdDiffLoads()
   const view = () => page.evaluate(() => {
@@ -716,10 +711,10 @@ test('keeps the selected file in place when diffs replace their placeholders', a
     return (await file(name))!
   }
   // Only a few loads run at once, so later ones start when earlier ones are done.
-  const loadVisibleFiles = (except?: string) => expect.poll(async () => {
-    await releaseDiffLoads(except)
+  const loadVisibleFiles = () => expect.poll(async () => {
+    await releaseDiffLoads()
     const { files } = await view()
-    return files.length > 0 && files.every(({ loaded, collapsed, name }) => loaded || collapsed || name === except)
+    return files.length > 0 && files.every(({ loaded, collapsed }) => loaded || collapsed)
   }).toBe(true)
 
   // Placeholders above a file can shift it by a few pixels.
@@ -764,26 +759,81 @@ test('keeps the selected file in place when diffs replace their placeholders', a
   })
   await expect.poll(async () => ((await file('file-04.txt'))?.below ?? 0) < 0).toBe(true)
   expect(Math.abs((await file('file-04.txt'))!.top - collapsedTop - 100)).toBeLessThan(40)
-
-  // Toggling holds file-00c. Scrolling releases it, also in the smallest steps, so file-00a stays when file-00b grows.
-  await select('file-00a.txt')
-  await loadVisibleFiles('file-00b.txt')
-  const lower = page.locator('diffs-container', { has: page.locator('[data-diffly-entry-path="file-00c.txt"]') })
-  await lower.getByRole('button', { name: 'Collapse file diff', exact: true }).dispatchEvent('click')
-  await lower.getByRole('button', { name: 'Expand file diff', exact: true }).dispatchEvent('click')
-  await expect.poll(() => file('file-00c.txt')).toMatchObject({ loaded: true })
-  await page.locator('.directory-code-view-host').evaluate(async (host) => {
-    for (let step = 0; step < 40; step += 1) {
-      host.scrollTop += 1
-      await new Promise((scrolled) => host.addEventListener('scroll', scrolled, { once: true }))
-      await new Promise(requestAnimationFrame)
-    }
-  })
-  expect(await file('file-00b.txt')).toMatchObject({ loaded: false })
-  const reading = (await file('file-00a.txt'))!.top
-  await loadVisibleFiles()
-  expect(Math.abs(((await file('file-00a.txt'))?.top ?? Infinity) - reading)).toBeLessThan(40)
 })
+
+for (const { name, zoom, scrolls } of [
+  { name: 'keeps the last file in place at the end of the list with 110 % zoom', zoom: 1.1, scrolls: false },
+  { name: 'releases the last file after a slow scroll with 150 % zoom', zoom: 1.5, scrolls: true },
+]) {
+  test(name, async () => {
+    await page.evaluate(() => window.diffly.workspaceLifecycle.respondToClose(true)).catch(() => undefined)
+    await app.close().catch(() => undefined)
+    // The placeholder of b.txt is small and its diff large. The files around it are loaded before.
+    // With 302 lines and 110 % zoom the browser ends the list one device pixel before the diff library does.
+    const lines = Array.from({ length: 302 }, (_, line) => `line ${line}`)
+    for (const [side, letter] of [[left, 'a'], [right, 'b']]) {
+      await rm(join(side, 'app.ts'))
+      await writeFile(join(side, 'a.txt'), `${lines.map((line, index) => index % 10 ? line : line + letter).join('\n')}\n`)
+      await writeFile(join(side, 'b.txt'), `${letter}\n`.repeat(60))
+      await writeFile(join(side, 'c.txt'), `${lines.join('\n')}\n${letter}\n`)
+    }
+    await launchWorkspace()
+    await holdDiffLoads()
+    // Real zoom, because scroll positions follow its device pixels. The view size does not depend on the display.
+    await app.evaluate(({ BrowserWindow }, zoom) => BrowserWindow.getAllWindows()[0]!.webContents.setZoomFactor(zoom), zoom)
+    const session = await page.context().newCDPSession(page)
+    await session.send('Emulation.setDeviceMetricsOverride', {
+      width: 2400, height: 901, deviceScaleFactor: 0, mobile: false,
+    })
+    const file = (name: string) => page.evaluate((name) => {
+      const host = document.querySelector('.directory-code-view-host')!
+      const item = [...host.querySelectorAll('diffs-container')]
+        .find((container) => container.querySelector(`button[data-diffly-entry-path="${name}"]`))
+      return item && {
+        loaded: !item.hasAttribute('data-diffly-placeholder') && Boolean(item.shadowRoot?.querySelector('[data-line]')),
+        top: item.getBoundingClientRect().top - host.getBoundingClientRect().top,
+      }
+    }, name)
+    const select = (name: string) => page.locator(`.directory-tree-host button[data-item-path="${name}"]`).dispatchEvent('click')
+    const load = (name: string, except?: string) => expect.poll(async () => {
+      await releaseDiffLoads(except)
+      return (await file(name))?.loaded
+    }).toBe(true)
+    await select('a.txt')
+    await load('a.txt', 'b.txt')
+    await select('c.txt')
+    await load('c.txt', 'b.txt')
+    if (scrolls) {
+      await page.locator('.directory-code-view-host').evaluate(async (host) => {
+        for (let step = 0; step < 40; step += 1) {
+          host.scrollTop -= 1 / devicePixelRatio
+          await new Promise((scrolled) => host.addEventListener('scroll', scrolled, { once: true }))
+          await new Promise(requestAnimationFrame)
+        }
+      })
+    } else {
+      // Both agree again one frame later, so the scroll event has to look.
+      await select('a.txt')
+      await expect.poll(async () => Math.abs((await file('a.txt'))?.top ?? Infinity)).toBeLessThan(2)
+      await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))))
+      await page.locator('.directory-code-view-host').evaluate((host) => {
+        const { renderState } = (window as unknown as { __INSTANCE: { renderState: { scrollTop: number } } }).__INSTANCE
+        host.addEventListener('scroll', () => {
+          Object.assign(window, { scrollGap: Math.abs(host.scrollTop - renderState.scrollTop) * devicePixelRatio })
+        }, { capture: true, once: true })
+      })
+      await select('c.txt')
+      await expect.poll(() => page.evaluate(() => (window as unknown as { scrollGap?: number }).scrollGap)).toBeGreaterThan(0.5)
+    }
+
+    // Without a scroll the selected file stays, after one the file above it.
+    const kept = scrolls ? 'b.txt' : 'c.txt'
+    const before = (await file(kept))!.top
+    expect(await file('b.txt')).toMatchObject({ loaded: false })
+    await load('b.txt')
+    expect(Math.abs(((await file(kept))?.top ?? Infinity) - before)).toBeLessThan(40)
+  })
+}
 
 /** Keeps every request for a diff waiting until `releaseDiffLoads`. */
 async function holdDiffLoads() {

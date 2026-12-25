@@ -152,7 +152,7 @@
   let appliedScrollTargetRevision = 0
   // The file the user just navigated to or toggled, until the next scroll of the user.
   let heldPath = ''
-  let noticedScrollTop = -1
+  let seenScroll = { scrollTop: -1, layoutScrollTop: -1 }
   let renderRevision = 0
   let diffRenderPathRevision = 0
   let selectedLineSelection: CodeViewLineSelection | null = null
@@ -231,14 +231,19 @@
   // Pierre notices a scroll only in its own listener, which runs after ours.
   function syncUserScroll(view: CodeView<DifflyCommentAnnotation>) {
     const scrollTop = (host?.scrollTop ?? 0) + view['scrollPageOffset']
-    // Both are on the device pixel grid, so even the smallest scroll is a whole device pixel.
-    if (Math.abs(scrollTop - view['renderState'].scrollTop) * window.devicePixelRatio < 0.5) {
-      noticedScrollTop = -1
-      return
-    }
+    const layoutScrollTop: number = view['renderState'].scrollTop
+    const seen = seenScroll
+    seenScroll = { scrollTop, layoutScrollTop }
     view['scrollDirty'] = true
-    if (scrollTop !== noticedScrollTop) heldPath = ''
-    noticedScrollTop = scrollTop
+    if (scrollTop === seen.scrollTop && layoutScrollTop === seen.layoutScrollTop) return
+
+    // The smallest scroll of the user is one device pixel and starts where the view was
+    // seen last. At the end of the list Pierre and the browser can be apart by as much.
+    const devicePixels = (from: number, to: number) => Math.abs(to - from) * window.devicePixelRatio
+    const atEnd = !host || host.scrollHeight - host.clientHeight - host.scrollTop <= 2
+    const mayBeSmallScroll = !atEnd && scrollTop !== seen.scrollTop
+      && devicePixels(seen.scrollTop, layoutScrollTop) < 0.5
+    if (devicePixels(layoutScrollTop, scrollTop) >= (mayBeSmallScroll ? 0.5 : 1.5)) heldPath = ''
   }
 
   function holdFile(path: string) {
