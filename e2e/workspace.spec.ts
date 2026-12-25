@@ -1188,6 +1188,7 @@ for (const view of ['folder', 'file'] as const) {
 
 test('keeps a comment beside a line that was typed right before a reload or a restart', async () => {
   const input = () => page.getByRole('textbox', { name: 'Comment', exact: true })
+  await page.getByRole('button', { name: 'Review', exact: true }).click()
   await openCommentForm(page.locator('[data-column-number]').first())
   await input().fill('typed beside a line')
   await page.keyboard.press('F5')
@@ -1204,6 +1205,7 @@ test('keeps a comment beside a line that was typed right before a reload or a re
   // Sent or cancelled text does not come back.
   await page.getByRole('button', { name: 'Save comment', exact: true }).click()
   await expect(page.getByRole('region', { name: 'Review thread', exact: true }).getByText('typed before a restart')).toBeVisible()
+  await page.getByRole('button', { name: 'Review', exact: true }).click()
   await openCommentForm(page.locator('[data-column-number]').last())
   await input().fill('cancelled')
   await page.waitForTimeout(500)
