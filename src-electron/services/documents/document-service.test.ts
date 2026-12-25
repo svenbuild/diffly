@@ -8,6 +8,7 @@ import { DiffSessionService } from '../diff/diff-session-service'
 import { runGit } from '../git/git-service'
 import { GitProvider } from '../providers/git-provider'
 import { LocalProvider } from '../providers/local-provider'
+import { sha256 } from './document-revision'
 import { DocumentService } from './document-service'
 import { DocumentWatchService } from './document-watch-service'
 
@@ -105,7 +106,7 @@ describe('DocumentService saveAll', () => {
       displayPath: path,
       contents: `old ${path}`,
       revision: { sha256: path },
-      format: {},
+      format: { encoding: 'utf8', lineEnding: 'lf' },
     })
     const restored: string[] = []
     const sessions = {
@@ -117,7 +118,7 @@ describe('DocumentService saveAll', () => {
           if (path === 'b.txt') throw new Error('locked')
           restored.push(path)
         }
-        return { ...text(path), contents: request.contents }
+        return { ...text(path), contents: request.contents, revision: { sha256: sha256(Buffer.from(request.contents)) } }
       },
     } as unknown as DiffSessionService
     const request = {
@@ -161,7 +162,7 @@ describe('DocumentService saveAll with real files', () => {
 })
 
 describe('DocumentService saveAll and a change right after the write', () => {
-  it('does not take the text of another program for its own', async () => {
+  it.each(['changed by another program\n', 'mine\n\n'])('does not take the text %j of another program for its own', async (foreign) => {
     const { documents, root, sessionId, target } = await watchedFile()
     const left = { ...target, side: 'left' as const }
     const rightPath = join(root, 'right', 'file.txt')
@@ -171,7 +172,7 @@ describe('DocumentService saveAll and a change right after the write', () => {
       if (request.target.kind === 'local' && request.target.side === 'left') throw new Error('disk full')
       await save.call(this, request)
       // The other program is faster than the read that follows the write.
-      await writeFile(rightPath, 'changed by another program\n')
+      await writeFile(rightPath, foreign)
       return this.openDocument(request.target)
     })
 
@@ -183,7 +184,7 @@ describe('DocumentService saveAll and a change right after the write', () => {
     })
 
     await expect(result).rejects.toThrow('file.txt')
-    expect(await readFile(rightPath, 'utf8')).toBe('changed by another program\n')
+    expect(await readFile(rightPath, 'utf8')).toBe(foreign)
     spy.mockRestore()
     documents.disposeSession(sessionId)
   })

@@ -7,9 +7,9 @@ import type {
   SaveDocumentsRequest,
 } from '../../../src/lib/workspace-types'
 import { documentTargetSessionId, type DiffSessionService } from '../diff/diff-session-service'
-import { UnsupportedDocumentEncodingError } from './document-reader'
-import { revisionsEqual } from './document-revision'
-import { StaleDocumentError } from './document-writer'
+import { encodeDocument, UnsupportedDocumentEncodingError } from './document-reader'
+import { revisionsEqual, sha256 } from './document-revision'
+import { formatForSaving, StaleDocumentError } from './document-writer'
 import type { DocumentWatchService } from './document-watch-service'
 
 export class DocumentService {
@@ -103,7 +103,9 @@ export class DocumentService {
       const current = saved[index]
       if (!original || !current || original.target.kind === 'scratch') continue
       // Another program can write between the save and the read that follows it.
-      if (plainText(current.contents) !== plainText(requests[index]!.contents)) {
+      const { contents, format } = requests[index]!
+      const written = encodeDocument(contents, formatForSaving(original.format, format, contents))
+      if (current.revision.sha256 !== sha256(written)) {
         stillChanged.push(original.displayPath)
         continue
       }
@@ -126,11 +128,6 @@ export class DocumentService {
     this.mutationQueue = result.catch(() => undefined)
     return result
   }
-}
-
-/** Without the parts that the chosen file format decides: line endings and the last line break. */
-function plainText(contents: string) {
-  return contents.replace(/\r\n?/g, '\n').replace(/\n+$/, '')
 }
 
 function toMutationError(error: unknown): MutationError {
