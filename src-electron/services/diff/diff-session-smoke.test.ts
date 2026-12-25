@@ -190,6 +190,35 @@ describe('git compare flow', () => {
     expect((await gitOutput(repoPath, ['diff'])).trim()).toBe('')
   }, 15000)
 
+  it('changes only the chosen file when its name reads like a pattern', async () => {
+    const repoPath = await createRepo()
+    await commitFile(repoPath, 'i.ts', 'base\n')
+    await commitFile(repoPath, '[id].ts', 'base\n')
+    await writeFile(join(repoPath, 'i.ts'), 'other work\n')
+    await writeFile(join(repoPath, '[id].ts'), 'changed\n')
+
+    const service = createService()
+    const apply = async (scope: 'staged' | 'unstaged', action: 'stage' | 'unstage' | 'discard') => {
+      const session = await service.create(gitWorkingTreeSource(repoPath), options)
+      const entry = findSessionEntry(session.entries, scope, '[id].ts')
+      const opened = await service.openEntry(session.sessionId, entry.id, options)
+      expect(opened.text?.patchText).not.toContain('other work')
+      await service.applyGitWorkingTreeAction(session.sessionId, entry.id, action)
+    }
+
+    await apply('unstaged', 'stage')
+    expect(await gitOutput(repoPath, ['diff', '--cached', '--name-only'])).toBe('[id].ts\n')
+
+    await git(repoPath, ['add', '--', 'i.ts'])
+    await apply('staged', 'unstage')
+    expect(await gitOutput(repoPath, ['diff', '--cached', '--name-only'])).toBe('i.ts\n')
+    await git(repoPath, ['reset'])
+
+    await apply('unstaged', 'discard')
+    expect(normalizeLineEndings(await readFile(join(repoPath, '[id].ts'), 'utf8'))).toBe('base\n')
+    expect(await readFile(join(repoPath, 'i.ts'), 'utf8')).toBe('other work\n')
+  }, 15000)
+
   it('discards untracked files without cleaning directories', async () => {
     const repoPath = await createRepo()
     await writeFile(join(repoPath, 'new.txt'), 'untracked\n')
