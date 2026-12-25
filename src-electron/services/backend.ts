@@ -437,7 +437,6 @@ export function revealLocalPath(rawPath: unknown): void {
   shell.showItemInFolder(target)
 }
 
-
 export function startDirectoryCompare(
   leftPath: string,
   rightPath: string,
@@ -471,7 +470,6 @@ export function openCompareItem(
   )
 }
 
-
 export function createDiffSession(
   source: DiffSource,
   options: CompareOptions,
@@ -480,7 +478,6 @@ export function createDiffSession(
     diffSessionService.create(source, options),
   )
 }
-
 
 export function openDiffEntry(
   sessionId: string,
@@ -578,8 +575,6 @@ export async function fetchGithubPullRequestMetadata(url: unknown) {
         baseRef: '',
         headRef: '',
         baseSha: '',
-        headSha: '',
-        htmlUrl: source.url,
         changedFiles: null,
       }
     }

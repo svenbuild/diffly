@@ -17,10 +17,6 @@ import type {
   SearchTextReader,
 } from './provider'
 
-export interface DiffSessionMetadata {
-  provider: DiffSource['kind']
-}
-
 export interface DiffSession {
   id: string
   source: DiffSource
@@ -28,7 +24,6 @@ export interface DiffSession {
   createdAt: number
   updatedAt: number
   entries: DiffEntry[]
-  metadata: DiffSessionMetadata
 }
 
 export interface SearchDocumentDescriptor {
@@ -83,9 +78,6 @@ export class DiffSessionService {
       createdAt: now,
       updatedAt: now,
       entries: providerData.entries,
-      metadata: {
-        provider: source.kind,
-      },
       provider,
       entryData: providerData.entryData,
     }
@@ -93,7 +85,6 @@ export class DiffSessionService {
     this.sessions.set(session.id, session)
     return toCreateDiffSessionResponse(session)
   }
-
 
   getProviderEntry(sessionId: string, entryId: string) {
     const entry = this.getSession(sessionId).entryData.get(entryId)
@@ -288,7 +279,6 @@ function createUnsupportedProvider(message: string): DiffSessionProvider {
     refresh: throwUnsupported,
   }
 }
-
 
 function toCreateDiffSessionResponse(session: DiffSessionRecord): CreateDiffSessionResponse {
   return {

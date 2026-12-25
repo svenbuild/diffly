@@ -40,11 +40,6 @@ export class DraftController {
     })
   }
 
-  async remove(id: string, persistedId?: string) {
-    this.cancel(id)
-    if (persistedId) await this.api.deleteDraft(persistedId)
-  }
-
   cancel(id: string) {
     const timer = this.timers.get(id)
     if (timer !== undefined) window.clearTimeout(timer)

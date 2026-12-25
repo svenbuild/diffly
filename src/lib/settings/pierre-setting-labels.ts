@@ -70,10 +70,6 @@ export const PIERRE_SETTING_LABELS = {
     label: 'Highlighter engine',
     description: 'Choose the Shiki JavaScript or WASM engine.',
   },
-  useCSSClasses: {
-    label: 'Token CSS classes',
-    description: 'Use class-based token styling from Pierre.',
-  },
   tokenizeMaxLineLength: {
     label: 'Line highlight limit',
     description: 'Skip syntax highlighting for lines longer than this.',
@@ -92,10 +88,6 @@ export const PIERRE_SETTING_LABELS = {
     label: 'Hover highlight',
     description: 'Choose what highlights when pointing at a diff row.',
   },
-  enableTokenInteractionsOnWhitespace: {
-    label: 'Whitespace tokens',
-    description: 'Include whitespace when handling token interactions.',
-  },
   tokenHover: {
     label: 'Token hover',
     description: 'Show an info tooltip when hovering known syntax tokens.',
@@ -107,14 +99,6 @@ export const PIERRE_SETTING_LABELS = {
   enableLineSelection: {
     label: 'Line selection',
     description: 'Allow selecting line ranges inside the diff.',
-  },
-  controlledSelection: {
-    label: 'Saved selection',
-    description: 'Keep selected ranges in Diffly state.',
-  },
-  disableVirtualizationBuffers: {
-    label: 'Render buffers',
-    description: "Use Pierre's extra buffer rows around the visible area.",
   },
 
   // @pierre/trees — structure
@@ -143,10 +127,6 @@ export const PIERRE_SETTING_LABELS = {
     label: 'Unchanged files',
     description: 'Show unchanged files in the tree.',
   },
-  initialExpandedPaths: {
-    label: 'Expanded paths',
-    description: 'Paths to open automatically when the tree loads.',
-  },
 
   // @pierre/trees — density
   density: {
@@ -156,14 +136,6 @@ export const PIERRE_SETTING_LABELS = {
   itemHeight: {
     label: 'Row height',
     description: 'Set the tree row height in pixels.',
-  },
-  initialVisibleRowCount: {
-    label: 'Initial rows',
-    description: 'Rows used to estimate the first tree viewport.',
-  },
-  overscan: {
-    label: 'Extra rows',
-    description: 'Rows rendered outside the visible tree window.',
   },
 
   // @pierre/trees — search
@@ -179,24 +151,5 @@ export const PIERRE_SETTING_LABELS = {
     label: 'Search on blur',
     description: 'Choose whether search closes or stays active when focus leaves.',
   },
-  searchFakeFocus: {
-    label: 'Search focus style',
-    description: "Use Pierre's visual focus state for search.",
-  },
-  initialSearchQuery: {
-    label: 'Start search',
-    description: 'Search text applied when the tree loads.',
-  },
 
-  // @pierre/trees — mutations
-  dragAndDrop: {
-    label: 'Drag and drop',
-    description: 'Allow local drag-and-drop inside the tree.',
-  },
-  renaming: {
-    label: 'Inline rename',
-    description: 'Allow local inline renaming inside the tree.',
-  },
 } as const satisfies Record<string, PierreSettingLabel>
-
-export type PierreSettingKey = keyof typeof PIERRE_SETTING_LABELS

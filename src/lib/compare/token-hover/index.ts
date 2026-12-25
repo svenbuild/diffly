@@ -10,7 +10,7 @@ import { pythonTokens } from './python'
 import { goTokens } from './go'
 import type { TokenDictionary, TokenHoverEntry } from './types'
 
-export type { TokenHoverEntry, TokenKind, TokenReference } from './types'
+export type { TokenHoverEntry } from './types'
 
 // Maps the language id from getFiletypeFromFileName() (plus a few common
 // aliases) to its knowledge dictionary. Languages without a dictionary simply

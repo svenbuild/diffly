@@ -161,8 +161,6 @@ export interface GithubPullRequestMetadata {
   baseRef: string
   headRef: string
   baseSha: string
-  headSha: string
-  htmlUrl: string
   changedFiles: number | null
 }
 
@@ -241,7 +239,6 @@ export interface DiffEntry {
   capabilities: DiffEntryCapabilities
 }
 
-
 export interface CreateDiffSessionResponse {
   sessionId: string
   source: DiffSource
@@ -301,30 +298,6 @@ export interface CompareTreeSettings {
   coloredIcons: boolean
   showUnmodified: boolean
 }
-
-export type LegacyCompareSource =
-  | {
-      kind: 'localPaths'
-      leftPath: string
-      rightPath: string
-      mode: CompareMode
-    }
-  | {
-      kind: 'gitRepository'
-      repoPath: string
-      baseRef: string
-      headRef: string
-      pathFilter?: string[]
-    }
-  | {
-      kind: 'githubPullRequest'
-      owner: string
-      repo: string
-      pullNumber: number
-      pathFilter?: string[]
-    }
-
-export type CompareSource = LegacyCompareSource
 
 export interface LaunchContext {
   openHerePath: string
@@ -488,17 +461,6 @@ export interface SystemMonitorSnapshot {
   renderingDiffs: number
   preparedDiffs: number
   diffCache: number
-}
-
-export interface DirectoryDiffRuntimeStats {
-  activeLoadCount: number
-  pendingLoadCount: number
-  renderingDiffs: number
-  preparedDiffs: number
-  workerBusyWorkers: number
-  workerTotalWorkers: number
-  workerQueuedTasks: number
-  workerDiffCacheSize: number
 }
 
 export interface UpdateMetadata {

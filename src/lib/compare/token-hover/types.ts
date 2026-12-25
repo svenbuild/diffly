@@ -1,6 +1,5 @@
 export type TokenKind =
   | 'property'
-  | 'value'
   | 'at-rule'
   | 'pseudo'
   | 'keyword'

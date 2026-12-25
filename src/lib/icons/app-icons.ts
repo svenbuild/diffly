@@ -3,13 +3,12 @@
 // stroke-based icons in imperative (non-Svelte) DOM code. All icons use
 // currentColor so they follow light/dark themes.
 
-const SVG_NS = 'http://www.w3.org/2000/svg'
+export type AppIconName = 'chevronRight' | 'send'
 
-export type AppIconName = 'chevronRight' | 'close' | 'send'
+const SVG_NS = 'http://www.w3.org/2000/svg'
 
 export const APP_ICON_PATHS: Record<AppIconName, string[]> = {
   chevronRight: ['M5.75 3.5 10.25 8l-4.5 4.5'],
-  close: ['M4.5 4.5l7 7', 'M11.5 4.5l-7 7'],
   send: ['M8 13V4', 'M4.6 7.4 8 4l3.4 3.4'],
 }
 

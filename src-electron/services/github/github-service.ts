@@ -45,7 +45,6 @@ export interface GithubRawDiff {
   files: GithubPullRequestFile[]
 }
 
-
 export async function fetchGithubRawDiff(
   source: GithubPullRequestSource | GithubCompareSource | GithubCommitSource,
 ): Promise<GithubRawDiff> {
@@ -116,12 +115,9 @@ export async function fetchPullRequestMetadata(
     baseRef: readString(payload.base.ref) ?? '',
     headRef: readString(payload.head.ref) ?? '',
     baseSha,
-    headSha,
-    htmlUrl: readString(payload.html_url) ?? source.url,
     changedFiles: readNonNegativeInteger(payload.changed_files),
   }
 }
-
 
 async function fetchGithubJson(url: string): Promise<unknown> {
   const response = await githubFetch(url, 'application/vnd.github+json')
@@ -273,7 +269,6 @@ async function readBodyWithCap(
   return { bytes, truncated: false }
 }
 
-
 function parseUnifiedDiffFiles(text: string): GithubPullRequestFile[] {
   const files: GithubPullRequestFile[] = []
   const lines = text.split(/\r?\n/)
@@ -352,7 +347,6 @@ function toGithubDiffFile(file: ParsedDiffFile): GithubPullRequestFile {
   }
 }
 
-
 function parseDiffGitPaths(line: string): { left: string; right: string } | null {
   const value = line.slice('diff --git '.length)
   // Git does not quote spaces. Without a rename both names are the same, so the
@@ -420,7 +414,6 @@ function stripDiffPrefix(path: string) {
     ? path.slice(2)
     : path
 }
-
 
 function readString(value: unknown): string | null {
   return typeof value === 'string' && value !== '' ? value : null

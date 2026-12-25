@@ -226,23 +226,6 @@ export class DocumentController {
     return recoveredDrafts
   }
 
-  updateFormat(id: string, patch: Partial<Pick<DocumentFormat, 'encoding' | 'lineEnding' | 'hasTrailingNewline'>>) {
-    documentWorkspace.update((state) => {
-      const current = state.documents.get(id)
-      if (!current) return state
-      const format = { ...current.format, ...patch }
-      const documents = new Map(state.documents)
-      const item = {
-        ...current,
-        format,
-        dirty: current.contents !== current.document.contents || !formatsEqual(format, current.document.format),
-      }
-      documents.set(id, item)
-      this.drafts.schedule(item)
-      return { ...state, documents }
-    })
-  }
-
   async restoreDraft(id: string, sessionId: string) {
     const draft = await this.api.loadDraft(id)
     if (!draft) return null
@@ -322,10 +305,6 @@ export class DocumentController {
     return true
   }
 
-  markExternalChange(id: string) {
-    this.patch(id, { externalChanged: true })
-  }
-
   async handleExternalChange(target: DocumentTarget) {
     const id = workspaceDocumentId(target)
     const current = get(documentWorkspace).documents.get(id)
@@ -349,25 +328,6 @@ export class DocumentController {
     const document = current.externalDocument ?? await this.api.open(current.document.target)
     this.drafts.cancel(id)
     this.replaceExternal(id, document)
-  }
-
-  keepDraft(id: string) {
-    this.patch(id, { externalChanged: false })
-  }
-
-  async overwrite(id: string) {
-    const current = get(documentWorkspace).documents.get(id)
-    if (!current?.externalDocument) return null
-    this.patch(id, { saving: true, error: null })
-    const result = await this.api.save({
-      target: current.document.target,
-      contents: current.contents,
-      expectedRevision: current.externalDocument.revision,
-      overwrite: true,
-    })
-    if (result.ok) this.replaceSaved(id, result.value.document, current)
-    else this.patch(id, { saving: false, error: result.error.code })
-    return result
   }
 
   focusMatch(target: DocumentTarget, lineNumber: number, startColumn: number, endColumn: number) {

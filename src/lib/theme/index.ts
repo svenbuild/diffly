@@ -103,17 +103,13 @@ export interface AppearanceSettings {
 
 export interface ThemeTokens {
   accent: string
-  surface: string
   ink: string
   diffAdded: string
   diffRemoved: string
-  skill: string
   uiFont: string
   codeFont: string
   uiFontSize: number
   codeFontSize: number
-  opaqueWindows: boolean
-  contrast: number
   panelSurface: string
   elevatedSurface: string
   borderColor: string
@@ -941,15 +937,6 @@ export function resolveTheme(
   return applyOverrides(base, overrides)
 }
 
-export function resolveThemeTokens(
-  settings: AppearanceSettings,
-  systemPrefersDark: boolean
-): ThemeTokens {
-  const theme = resolveTheme(settings, systemPrefersDark)
-
-  return createThemeTokens(theme, settings.uiFontSize, settings.codeFontSize)
-}
-
 export function createThemeTokens(
   theme: ThemeDefinition,
   uiFontSize: number,
@@ -972,17 +959,13 @@ export function createThemeTokens(
 
   return {
     accent: theme.accent,
-    surface: theme.surface,
     ink: theme.ink,
     diffAdded: theme.semanticColors.diffAdded,
     diffRemoved: theme.semanticColors.diffRemoved,
-    skill: theme.semanticColors.skill,
     uiFont,
     codeFont,
     uiFontSize,
     codeFontSize,
-    opaqueWindows: theme.opaqueWindows,
-    contrast: theme.contrast,
     panelSurface: mixHex(theme.surface, surfaceInk, 1 - panelAlpha),
     elevatedSurface: theme.advancedColors?.raisedSurface ?? mixHex(theme.surface, surfaceInk, 1 - elevatedAlpha),
     borderColor: theme.advancedColors?.border ?? mixHex(theme.surface, surfaceInk, borderAlpha),

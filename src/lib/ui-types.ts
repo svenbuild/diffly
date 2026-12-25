@@ -1,34 +1,7 @@
 import type {
-  DirectoryEntryResult,
   DirectoryListing,
   ExplorerEntry,
 } from './types'
-
-export interface EntryGroup {
-  key: string
-  label: string
-  entries: DirectoryEntryResult[]
-}
-
-export interface FolderSection {
-  key: string
-  label: string
-  depth: number
-  entries: DirectoryEntryResult[]
-  totalCount: number
-}
-
-export interface DiffHeaderContext {
-  currentFileLabel: string
-  leftPaneLabel: string
-  rightPaneLabel: string
-  leftAbsolutePath: string
-  rightAbsolutePath: string
-  leftRootLabel: string
-  rightRootLabel: string
-  leftRootFullPath: string
-  rightRootFullPath: string
-}
 
 export interface ExplorerPaneState {
   title: string

@@ -22,16 +22,9 @@ export function isAppearanceMode(value: string | null | undefined): value is App
   return value === 'light' || value === 'dark' || value === 'system'
 }
 
-export function isThemeId(value: string | null | undefined, variant?: ThemeVariant, settings?: AppearanceSettings): value is ThemeId {
+export function isThemeId(value: string | null | undefined, variant: ThemeVariant, settings?: AppearanceSettings): value is ThemeId {
   if (!value) {
     return false
-  }
-
-  if (!variant) {
-    return (
-      getAvailableThemes('light', settings).some((theme) => theme.id === value) ||
-      getAvailableThemes('dark', settings).some((theme) => theme.id === value)
-    )
   }
 
   return getAvailableThemes(variant, settings).some((theme) => theme.id === value)
@@ -82,23 +75,6 @@ export function normalizeAppearanceSettings(
       defaults.codeFontSize
     ),
   }
-}
-
-export function createThemeExport(theme: ThemeDefinition): string {
-  return `codex-theme-v1:${JSON.stringify({
-    codeThemeId: theme.codeThemeId,
-    theme: {
-      accent: theme.accent,
-      advancedColors: theme.advancedColors,
-      contrast: theme.contrast,
-      fonts: theme.fonts,
-      ink: theme.ink,
-      opaqueWindows: theme.opaqueWindows,
-      semanticColors: theme.semanticColors,
-      surface: theme.surface,
-    },
-    variant: theme.variant,
-  })}`
 }
 
 export function resolveThemeCssVariables(
