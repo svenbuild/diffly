@@ -161,8 +161,8 @@ declare global {
       }
       conflicts: {
         open(sessionId: string, entryId: string): Promise<ConflictDocument>
-        resolve(request: ResolveConflictRequest): Promise<CreateDiffSessionResponse>
-        undoResolution(sessionId: string): Promise<CreateDiffSessionResponse>
+        resolve(request: ResolveConflictRequest): Promise<void>
+        undoResolution(sessionId: string): Promise<void>
       }
       workspaceLifecycle: {
         onCloseRequested(callback: () => void): () => void

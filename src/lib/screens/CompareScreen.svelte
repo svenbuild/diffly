@@ -222,8 +222,8 @@
   $: resolutionPlace = `${$documentWorkspace.mode}:${selectedRelativePath}`
   $: resolutionPlace, resolutionError = ''
   $: editableKey = `${activeDiffSessionId}:${selectedEntryId}:${editSide}:${gitScope}`
-  // Discarding closed the document, and then the reload failed: the same file is still selected.
-  $: if (errorMessage && !loading && !editorOpenError && !$activeWorkspaceDocument && !$documentWorkspace.loading) {
+  // Discarding closed the document, but then the reload failed or only the settings opened: the same file is still selected.
+  $: if ((errorMessage || !isActiveScreen) && !loading && !editorOpenError && !$activeWorkspaceDocument && !$documentWorkspace.loading) {
     requestedEditableKey = ''
   }
   $: if ($documentWorkspace.mode === 'edit') {
@@ -248,6 +248,7 @@
     if (!target) { editorOpenError = 'Select a text file to edit.'; return }
     try {
       await workspaceDocumentController.open(target)
+      if (requestKey === requestedEditableKey) editorOpenError = ''
     } catch (error) {
       if (requestKey === requestedEditableKey && $documentWorkspace.mode === 'edit') {
         editorOpenError = error instanceof Error ? error.message : 'Unable to open this file for editing.'

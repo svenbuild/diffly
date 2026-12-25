@@ -443,7 +443,7 @@
       const changeEntry = entry?.changeEntry
       const [threads, drafts, hunks] = await Promise.all([
         listReviewThreads(reviewSessionId, entryId),
-        loadInlineDrafts(reviewSessionId),
+        loadInlineDrafts(reviewSessionId, setInteractionMessage),
         request.buttons ? loadInlineHunks(reviewSessionId, changeEntry?.id ?? entryId, reviewSourceKind,
           changeEntry ? changeEntry.gitReviewCapabilities : entry?.gitReviewCapabilities, onReviewRefresh, changeEntry?.partlyStaged) : [],
       ])

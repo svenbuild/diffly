@@ -237,9 +237,9 @@ contextBridge.exposeInMainWorld('diffly', {
     open: (sessionId: string, entryId: string) =>
       invoke<ConflictDocument>('diffly:conflicts:open', { sessionId, entryId }),
     resolve: (request: ResolveConflictRequest) =>
-      invoke<CreateDiffSessionResponse>('diffly:conflicts:resolve', request),
+      invoke<void>('diffly:conflicts:resolve', request),
     undoResolution: (sessionId: string) =>
-      invoke<CreateDiffSessionResponse>('diffly:conflicts:undoResolution', { sessionId }),
+      invoke<void>('diffly:conflicts:undoResolution', { sessionId }),
   },
   workspaceLifecycle: {
     onCloseRequested: (callback: () => void) => {

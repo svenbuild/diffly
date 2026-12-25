@@ -14,6 +14,8 @@ export interface DifflyCommentAnnotation {
   id: string
   text: string
   draft?: boolean
+  /** Comes from the storage and was not on screen yet. */
+  restored?: boolean
   replyDraft?: string
   savedAt?: string
   threadId?: string
@@ -268,8 +270,8 @@ function buildComposer(
     })
   }
   form.append(input, cancel, submit)
-  // A box that comes back with its text does not take the focus.
-  if (!input.value) window.requestAnimationFrame(() => input.focus())
+  if (annotation.metadata.restored) annotation.metadata.restored = false
+  else window.requestAnimationFrame(() => input.focus())
   return form
 }
 

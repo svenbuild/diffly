@@ -225,7 +225,7 @@
     try {
       const [threads, drafts, hunks] = await Promise.all([
         listReviewThreads(reviewSessionId, reviewEntryId),
-        loadInlineDrafts(reviewSessionId),
+        loadInlineDrafts(reviewSessionId, setInteractionMessage),
         request.buttons ? loadInlineHunks(reviewSessionId, reviewEntryId, reviewSourceKind, null, onReviewRefresh) : [],
       ])
       // An older response may lack buttons or comments that are there now.

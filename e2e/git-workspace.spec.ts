@@ -389,6 +389,20 @@ test('opens the file again when unsaved text was discarded but the reload failed
   await expect(text).not.toContainText('unsaved')
 })
 
+test('opens the file again when unsaved text was discarded on the way to the settings', async () => {
+  await writeChangedFiles(['a.txt'])
+  await launchGitWorkspace()
+  await page.getByRole('button', { name: 'Edit', exact: true }).click()
+  const text = page.locator('.workspace-editor [contenteditable="true"]').first()
+  await text.click()
+  await page.keyboard.type('unsaved ')
+  await page.getByRole('button', { name: 'Settings', exact: true }).click()
+  await page.getByRole('dialog', { name: 'Unsaved changes' }).getByRole('button', { name: 'Discard All', exact: true }).click()
+  await page.getByRole('button', { name: 'Back', exact: true }).first().click()
+  await expect(text).toContainText('changed a.txt')
+  await expect(text).not.toContainText('unsaved')
+})
+
 test('asks before a started resolution is lost with the window', async () => {
   await createConflict(join(root, 'a.txt'))
   await launchGitWorkspace()

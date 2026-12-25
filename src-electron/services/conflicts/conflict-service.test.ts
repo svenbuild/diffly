@@ -120,6 +120,22 @@ describe('ConflictService integration', () => {
     expect((await runGit(root, ['ls-files', '--unmerged'])).stdout).toBe('')
   })
 
+  it('reports a resolution and its undo as done although the refresh after it fails', async () => {
+    const { path, session, entry } = await openConflict()
+    const service = new ConflictService(sessions!, new OperationJournal(join(root, '.journal')))
+    const conflict = await service.open(session.sessionId, entry!.id)
+    vi.spyOn(sessions!, 'refresh').mockRejectedValue(new Error('Git is busy'))
+    await service.resolve({
+      sessionId: session.sessionId,
+      entryId: entry!.id,
+      expectedRevision: conflict.revision,
+      resolution: { kind: 'side', side: 'current' },
+    })
+    expect(await readFile(path, 'utf8')).toBe('current\n')
+    await service.undoResolution(session.sessionId)
+    expect(await readFile(path, 'utf8')).toContain('<<<<<<<')
+  })
+
   it('can undo later when the file could not be written at first', async () => {
     const { path, session, entry } = await openConflict()
     const service = new ConflictService(sessions!, new OperationJournal(join(root, '.journal')))

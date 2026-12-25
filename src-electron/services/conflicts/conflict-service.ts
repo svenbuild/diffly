@@ -152,7 +152,7 @@ export class ConflictService {
       }
       const resolved = { file: resolvedFile, index: await indexVersion(undo), merge: await mergeState(undo) }
       await this.journal.complete(journalId, { ...undo, resolved } satisfies ConflictUndoData)
-      return this.sessions.refresh(request.sessionId)
+      await this.refresh(request.sessionId)
     } catch (error) {
       let restoreError: unknown = null
       // The file comes first: its text exists nowhere else, while Git still has the stages.
@@ -171,6 +171,11 @@ export class ConflictService {
       }
       throw error
     }
+  }
+
+  /** The conflict is resolved or restored already. If this fails, the reload that follows in the window shows the reason. */
+  private refresh(sessionId: string) {
+    return this.sessions.refresh(sessionId).catch(() => undefined)
   }
 
   async undoResolution(sessionId: string) {
@@ -200,7 +205,7 @@ export class ConflictService {
       throw error
     }
     await this.journal.remove(entry.id)
-    return this.sessions.refresh(sessionId)
+    await this.refresh(sessionId)
   }
 }
 

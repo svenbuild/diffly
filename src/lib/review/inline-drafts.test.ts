@@ -26,11 +26,28 @@ describe('comments beside a line', () => {
   it('come back for their file and line, but not twice', () => {
     const drafts = [stored(KEY, 'text'), stored('inline:deletions:9:other', 'x'), stored('new:a:b', 'y')]
     expect(withStoredDrafts([], drafts, 'new session', 'a:b')).toEqual([
-      { side: 'additions', lineNumber: 3, metadata: { id: KEY, text: 'text', draft: true, sessionId: 'new session', entryId: 'a:b' } },
+      { side: 'additions', lineNumber: 3, metadata: { id: KEY, text: 'text', draft: true, restored: true, sessionId: 'new session', entryId: 'a:b' } },
     ])
     const open = box('newer text')
     expect(withStoredDrafts([open], drafts, 'new session', 'a:b')).toEqual([open])
     expect(open.metadata.sessionId).toBe('new session')
+  })
+
+  it('move with their box to another tab, so that the old text does not come back', async () => {
+    const open = box('typed')
+    saveInlineDraft(open)
+    withStoredDrafts([open], [], 's', 'other tab')
+    expect(withStoredDrafts([], [stored(KEY, 'typed')], 's', 'a:b')).toEqual([])
+    await loadInlineDrafts('s')
+    expect(api.deleteReviewDraft).toHaveBeenCalledWith('s', KEY)
+    expect(api.saveReviewDraft).toHaveBeenCalledWith('s', 'inline:additions:3:other tab', 'typed')
+  })
+
+  it('leave the other comments alone when they cannot be read', async () => {
+    vi.mocked(api.listReviewDrafts).mockRejectedValueOnce(new Error('Review drafts are corrupt.'))
+    const messages: string[] = []
+    expect(await loadInlineDrafts('s', (message) => messages.push(message))).toEqual([])
+    expect(messages).toEqual(['Review drafts are corrupt.'])
   })
 
   it('are stored before their comparison is loaded again', async () => {
