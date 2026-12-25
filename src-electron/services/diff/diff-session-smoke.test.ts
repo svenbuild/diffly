@@ -243,6 +243,58 @@ describe('git compare flow', () => {
     }
   }, 15000)
 
+  it('does not discard a staged file from all when a repository has replaced it', async () => {
+    const repoPath = await createRepo()
+    await commitFile(repoPath, 'foo', 'base\n')
+    await writeFile(join(repoPath, 'foo'), 'staged\n')
+    await git(repoPath, ['add', 'foo'])
+    await rm(join(repoPath, 'foo'))
+    await mkdir(join(repoPath, 'foo'))
+    await git(join(repoPath, 'foo'), ['init'])
+    await git(join(repoPath, 'foo'), ['config', 'user.email', 'test@example.com'])
+    await git(join(repoPath, 'foo'), ['config', 'user.name', 'Test User'])
+    await commitFile(join(repoPath, 'foo'), 'bar', 'mine\n')
+
+    const service = createService()
+    const session = await service.create(gitWorkingTreeSource(repoPath), options)
+    const entry = findSessionEntry(session.entries, 'all', 'foo')
+    await expect(service.applyGitWorkingTreeAction(session.sessionId, entry.id, 'discard'))
+      .rejects.toThrow('is in its place now')
+    expect(await fileExists(join(repoPath, 'foo', 'bar'))).toBe(true)
+  }, 15000)
+
+  it('stages only the deletion from all when a folder has replaced a newly staged file', async () => {
+    const repoPath = await createRepo()
+    await commitFile(repoPath, 'other', 'base\n')
+    await writeFile(join(repoPath, 'foo'), 'staged\n')
+    await git(repoPath, ['add', 'foo'])
+    await rm(join(repoPath, 'foo'))
+    await mkdir(join(repoPath, 'foo'))
+    await writeFile(join(repoPath, 'foo', 'bar'), 'mine\n')
+
+    const service = createService()
+    const session = await service.create(gitWorkingTreeSource(repoPath), options)
+    const entry = findSessionEntry(session.entries, 'all', 'foo')
+    await service.applyGitWorkingTreeAction(session.sessionId, entry.id, 'stage')
+    expect(await gitOutput(repoPath, ['status', '--porcelain'])).toBe('?? foo/\n')
+  }, 15000)
+
+  it.each(['stage', 'discard'] as const)('can %s a further change of a renamed file from all', async (action) => {
+    const repoPath = await createRepo()
+    const text = Array.from({ length: 20 }, (_, index) => `line ${index}\n`).join('')
+    await commitFile(repoPath, 'foo', text)
+    await git(repoPath, ['mv', 'foo', 'renamed'])
+    await writeFile(join(repoPath, 'renamed'), `${text}more\n`)
+
+    const service = createService()
+    const session = await service.create(gitWorkingTreeSource(repoPath), options)
+    const entry = findSessionEntry(session.entries, 'all', 'renamed')
+    await service.applyGitWorkingTreeAction(session.sessionId, entry.id, action)
+    expect(await gitOutput(repoPath, ['status', '--porcelain'])).toBe('R  foo -> renamed\n')
+    const staged = normalizeLineEndings(await gitOutput(repoPath, ['show', ':renamed']))
+    expect(staged).toBe(action === 'stage' ? `${text}more\n` : text)
+  }, 15000)
+
   it('discards a deleted file whose folder is gone or empty', async () => {
     const repoPath = await createRepo()
     await mkdir(join(repoPath, 'dir'))

@@ -178,7 +178,11 @@ export class GitProvider implements DiffSessionProvider {
       throw new Error(STALE_GIT_REVIEW_STATE_ERROR)
     }
 
-    await applyGitWorkingTreeEntryAction(entry, action, snapshot)
+    // Stage and discard concern the change that is not staged, which "all" can hide behind a staged one.
+    const unstaged = action === 'unstage'
+      ? undefined
+      : currentData.entryData.get(gitEntryId('unstaged', entry.path, null))
+    await applyGitWorkingTreeEntryAction(unstaged?.kind === 'gitWorkingTree' ? unstaged : entry, action, snapshot)
   }
 
   dispose(session: DiffSessionRecordLike): void {

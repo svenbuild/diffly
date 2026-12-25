@@ -29,7 +29,7 @@ export class DocumentService {
     const path = this.diffSessions.resolveWatchPath(target)
     if (!path || !this.watchers) return false
     this.watchers.watch(id, documentTargetSessionId(target), path, () => {
-      // open throws at once when a refresh dropped the entry.
+      // open can throw at once instead of rejecting.
       void Promise.resolve().then(() => this.open(target))
         .then((document) => onChange({ target, revision: document.revision }))
         .catch(() => onChange({ target, revision: null }))
