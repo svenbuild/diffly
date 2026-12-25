@@ -35,12 +35,14 @@ export function relocateReviewAnchor(
     if (!contextMatches(lines, index, anchor)) continue
     if (lineHash(lines[index] ?? '') === anchor.lineHash) candidates.push(index)
   }
-  if (candidates.length !== 1) return { anchor, state: 'outdated' }
+  const original = anchor.lineNumber - 1
+  const index = candidates.length === 1 ? candidates[0]! : original
+  if (!candidates.includes(index)) return { anchor, state: 'outdated' }
   return {
     anchor: createReviewAnchor({
       contents,
       side: anchor.side,
-      lineNumber: candidates[0]! + 1,
+      lineNumber: index + 1,
       revision,
     }),
     state: 'relocated',

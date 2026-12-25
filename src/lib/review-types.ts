@@ -86,6 +86,8 @@ export interface ReviewThread {
   entryIdentity: string
   anchor: ReviewAnchor
   state: 'open' | 'resolved' | 'outdated'
+  /** The state before the thread became outdated, for when its line comes back. */
+  stateBeforeOutdated?: 'open' | 'resolved'
   comments: ReviewComment[]
   createdAt: string
   updatedAt: string

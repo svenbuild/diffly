@@ -22,7 +22,16 @@ describe('review anchor relocation', () => {
       lineNumber: 1,
       revision: 'old',
     })
-    expect(relocateReviewAnchor(anchor, 'same\nsame\n', 'new').state).toBe('outdated')
+    expect(relocateReviewAnchor({ ...anchor, lineNumber: 5 }, 'same\nsame\n', 'new').state).toBe('outdated')
     expect(relocateReviewAnchor(anchor, 'gone\n', 'new').state).toBe('outdated')
+  })
+
+  it('keeps the original line when the same lines occur more than once', () => {
+    const block = 'one\ntwo\nthree\nanchor\nfive\nsix\nseven\n'
+    const contents = block.repeat(3)
+    const anchor = createReviewAnchor({ contents, side: 'additions', lineNumber: 11, revision: 'old form' })
+    const kept = relocateReviewAnchor(anchor, contents, 'new form')
+    expect(kept).toMatchObject({ state: 'relocated', anchor: { lineNumber: 11, revision: 'new form' } })
+    expect(relocateReviewAnchor(anchor, `inserted\n${contents}`, 'new').state).toBe('outdated')
   })
 })

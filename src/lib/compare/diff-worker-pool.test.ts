@@ -46,7 +46,7 @@ const theme = (name: string) => name as unknown as AppearanceSettings
 const { pools } = library
 let open: typeof import('./diff-worker-pool').openDiffWorkerPool
 let lifetime = 0
-let tokenLimit = 0
+let sizeLimit = 0
 
 function openView(viewer: Partial<CompareViewerSettings> = {}, name = 'a') {
   return open({ ...VIEWER, ...viewer }, theme(name), () => undefined)
@@ -59,7 +59,7 @@ beforeEach(async () => {
   const module = await import('./diff-worker-pool')
   open = module.openDiffWorkerPool
   lifetime = module.IDLE_POOL_LIFETIME_MS
-  tokenLimit = module.IDLE_POOL_TOKEN_LIMIT
+  sizeLimit = module.IDLE_POOL_SIZE_LIMIT
 })
 afterEach(() => vi.useRealTimers())
 
@@ -148,7 +148,7 @@ describe('openDiffWorkerPool', () => {
 
   it('keeps only the newest colored diffs for the next view', () => {
     const view = openView()
-    const side = [{ children: Array(tokenLimit / 4 - 1).fill(null) }]
+    const side = [{ children: [{ value: 'x'.repeat(sizeLimit / 4 - 10) }] }]
     for (const key of ['old', 'newer', 'newest']) {
       pools[0]!.diffCache.set(key, { result: { code: { additionLines: side, deletionLines: side } } })
     }
@@ -156,17 +156,28 @@ describe('openDiffWorkerPool', () => {
     expect([...pools[0]!.diffCache.keys()]).toEqual(['newer', 'newest'])
   })
 
-  it('does not reuse a pool when only an older request for the same options succeeded', async () => {
+  it('does not reuse a pool after a failed change, even if a later one is reported as done', async () => {
     const error = vi.spyOn(console, 'error').mockImplementation(() => undefined)
     const view = openView()
+    for (const name of ['b', 'a']) {
+      view.setOptions(VIEWER, theme(name))
+      const change = pools[0]!.optionChanges.at(-1)!
+      if (name === 'b') change.reject(new Error('no theme'))
+      else change.resolve()
+      await vi.advanceTimersByTimeAsync(0)
+    }
+    view.release()
+    expect(openView().manager).not.toBe(view.manager)
+    error.mockRestore()
+  })
+
+  it('does not reuse a pool after changes that overlapped', async () => {
+    const view = openView()
     for (const name of ['b', 'c', 'b']) view.setOptions(VIEWER, theme(name))
-    const [firstB, , lastB] = pools[0]!.optionChanges
-    firstB!.resolve()
-    lastB!.reject(new Error('no theme'))
+    for (const { resolve } of pools[0]!.optionChanges) resolve()
     await vi.advanceTimersByTimeAsync(0)
     view.release()
     expect(openView({}, 'b').manager).not.toBe(view.manager)
-    error.mockRestore()
   })
 
   it.each([
