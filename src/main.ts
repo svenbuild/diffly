@@ -5,30 +5,19 @@ import './styles/workspace.css'
 import './styles/responsive.css'
 import App from './App.svelte'
 import { resolveVariant } from './lib/theme'
-import { normalizeAppearanceSettings, resolveThemeCssVariables } from './lib/theme/runtime'
+import { applyAppearanceToRoot } from './lib/app/theme-controller'
+import { normalizeAppearanceSettings } from './lib/theme/runtime'
 
 markStartupProfile('renderer-entry')
 
-const systemPrefersDark =
-  typeof window !== 'undefined' && typeof window.matchMedia === 'function'
-    ? window.matchMedia('(prefers-color-scheme: dark)').matches
-    : true
-const initialAppearance = normalizeAppearanceSettings(
-  undefined,
-  undefined,
-  undefined
+const systemPrefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches
+const appearance = normalizeAppearanceSettings(undefined)
+applyAppearanceToRoot(
+  document.documentElement,
+  appearance,
+  systemPrefersDark,
+  resolveVariant(appearance.mode, systemPrefersDark),
 )
-const initialThemeVariant = resolveVariant(initialAppearance.mode, systemPrefersDark)
-const root = document.documentElement
-
-root.dataset.theme = initialThemeVariant
-root.style.colorScheme = initialThemeVariant
-
-for (const [name, value] of Object.entries(
-  resolveThemeCssVariables(initialAppearance, systemPrefersDark),
-)) {
-  root.style.setProperty(name, value)
-}
 
 const app = mount(App, {
   target: document.getElementById('app')!,

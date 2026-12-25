@@ -45,10 +45,6 @@ export function subscribeCompareLoading(
 }
 
 export function compareTimingEnabled() {
-  if (typeof window === 'undefined') {
-    return false
-  }
-
   try {
     const flag = window.localStorage.getItem(STORAGE_KEY)
     return flag === '1' || flag === 'true'
@@ -197,10 +193,6 @@ function createIdleLoadingState(): CompareLoadingState {
 }
 
 function startCompareLoading(label: string) {
-  if (typeof window === 'undefined') {
-    return
-  }
-
   clearCompareLoadingTicker()
   loadingSeenStages = new Set(['compare-start'])
   loadingState = {
@@ -318,9 +310,7 @@ function timingRows(run: CompareTimingRun) {
 function clearActiveRunTimeout() {
   const run = activeRun
   if (run && run.timeout !== null) {
-    if (typeof window !== 'undefined') {
-      window.clearTimeout(run.timeout)
-    }
+    window.clearTimeout(run.timeout)
     run.timeout = null
   }
 }

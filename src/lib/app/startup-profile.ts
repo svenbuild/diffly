@@ -94,15 +94,11 @@ function getStartupProfileState() {
 }
 
 function readStartupProfileFlag() {
-  if (typeof window === 'undefined') {
-    return false
-  }
-
   return new URLSearchParams(window.location.search).get('difflyStartupProfile') === '1'
 }
 
 function publishStartupProfile() {
-  if (!startupProfileState || typeof window === 'undefined') {
+  if (!startupProfileState) {
     return
   }
 
@@ -117,7 +113,7 @@ function publishStartupProfile() {
 }
 
 function logStartupProfile() {
-  if (!startupProfileState || typeof console === 'undefined') {
+  if (!startupProfileState) {
     return
   }
 

@@ -215,10 +215,7 @@
   let recentsReloadRequestId = 0
   let viewMode: ViewMode = 'sideBySide'
   let appearanceSettings: AppearanceSettings = normalizeAppearanceSettings(undefined, undefined, undefined)
-  let systemPrefersDark =
-    typeof window !== 'undefined' && typeof window.matchMedia === 'function'
-      ? window.matchMedia('(prefers-color-scheme: dark)').matches
-      : true
+  let systemPrefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches
   let resolvedThemeMode: Exclude<ThemeMode, 'system'> = 'dark'
   let themeEditorOpen = false
   let themeEditorPreview: AppearanceSettings | null = null
@@ -516,30 +513,16 @@
   }
 
   function scheduleCompareComponentsPreload() {
-    if (typeof window === 'undefined' || compareComponentsPreloadCancel) {
-      return
-    }
-
     const preload = () => {
       compareComponentsPreloadCancel = null
       void loadCompareComponents().then(loadEditorComponents).catch(() => undefined)
     }
 
-    if ('requestIdleCallback' in window && 'cancelIdleCallback' in window) {
-      const handle = window.requestIdleCallback(preload, { timeout: 1500 })
-      compareComponentsPreloadCancel = () => window.cancelIdleCallback(handle)
-      return
-    }
-
-    const handle = globalThis.setTimeout(preload, 600)
-    compareComponentsPreloadCancel = () => globalThis.clearTimeout(handle)
+    const handle = window.requestIdleCallback(preload, { timeout: 1500 })
+    compareComponentsPreloadCancel = () => window.cancelIdleCallback(handle)
   }
 
   function pulseCompareSurface() {
-    if (typeof window === 'undefined') {
-      return
-    }
-
     if (compareSurfaceTransitionTimer !== null) {
       window.clearTimeout(compareSurfaceTransitionTimer)
     }
@@ -674,23 +657,13 @@
     const unsubscribeCompareLoading = subscribeCompareLoading((state) => {
       compareLoadingState = state
     })
-    const colorSchemeQuery =
-      typeof window !== 'undefined' && typeof window.matchMedia === 'function'
-        ? window.matchMedia('(prefers-color-scheme: dark)')
-        : null
+    const colorSchemeQuery = window.matchMedia('(prefers-color-scheme: dark)')
     const handleColorSchemeChange = (event: MediaQueryListEvent) => {
       systemPrefersDark = event.matches
     }
 
-    if (colorSchemeQuery) {
-      systemPrefersDark = colorSchemeQuery.matches
-
-      if (typeof colorSchemeQuery.addEventListener === 'function') {
-        colorSchemeQuery.addEventListener('change', handleColorSchemeChange)
-      } else {
-        colorSchemeQuery.addListener(handleColorSchemeChange)
-      }
-    }
+    systemPrefersDark = colorSchemeQuery.matches
+    colorSchemeQuery.addEventListener('change', handleColorSchemeChange)
 
     const removeLaunchContextListener = onLaunchContext((context) => {
       const openHerePath = isLaunchContext(context) ? context.openHerePath : ''
@@ -704,13 +677,7 @@
     scheduleCompareComponentsPreload()
 
     return () => {
-      if (colorSchemeQuery) {
-        if (typeof colorSchemeQuery.removeEventListener === 'function') {
-          colorSchemeQuery.removeEventListener('change', handleColorSchemeChange)
-        } else {
-          colorSchemeQuery.removeListener(handleColorSchemeChange)
-        }
-      }
+      colorSchemeQuery.removeEventListener('change', handleColorSchemeChange)
 
       if (saveSessionTimer !== null) {
         window.clearTimeout(saveSessionTimer)
@@ -1709,7 +1676,7 @@
   }
 
   function confirmResetPreferences() {
-    if (typeof window !== 'undefined' && !window.confirm('Reset saved preferences to defaults?')) {
+    if (!window.confirm('Reset saved preferences to defaults?')) {
       return
     }
 
@@ -1717,10 +1684,7 @@
   }
 
   function confirmClearRememberedSelections() {
-    if (
-      typeof window !== 'undefined' &&
-      !window.confirm('Clear remembered folders, files, and navigation history?')
-    ) {
+    if (!window.confirm('Clear remembered folders, files, and navigation history?')) {
       return
     }
 
@@ -2826,7 +2790,7 @@
     })
   }
 
-  $: if (typeof document !== 'undefined') {
+  $: {
     const root = document.documentElement
     applyAppearanceToRoot(root, effectiveAppearanceSettings, systemPrefersDark, resolvedThemeMode)
   }

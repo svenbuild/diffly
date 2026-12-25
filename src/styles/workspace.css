@@ -135,14 +135,6 @@
   direction: ltr;
 }
 
-.picker-pane-meta-row {
-  display: none;
-  align-items: center;
-  gap: 12px;
-  color: var(--text-faint);
-  font-size: 11px;
-}
-
 .picker-nav-row {
   display: grid;
   grid-template-columns: auto auto minmax(0, 1fr);

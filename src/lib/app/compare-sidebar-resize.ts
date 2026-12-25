@@ -28,10 +28,6 @@ export function createCompareSidebarResizeController(
   }
 
   const updateWidth = (clientX: number) => {
-    if (typeof window === 'undefined') {
-      return
-    }
-
     pendingWidth = clampWidth(clientX)
     if (resizeFrame !== null) {
       return
