@@ -33,6 +33,24 @@ describe('parsePatchLineScopes', () => {
     expect([...scopes.right.changed]).toEqual([21])
   })
 
+  it('counts changed lines that start with plus or minus signs', () => {
+    const scopes = parsePatchLineScopes([
+      '--- a/file.ts',
+      '+++ b/file.ts',
+      '@@ -1,3 +1,3 @@',
+      '---i',
+      '-old',
+      '+++i',
+      '+new',
+      ' tail',
+    ].join('\n'))
+
+    expect([...scopes.left.changed]).toEqual([1, 2])
+    expect([...scopes.right.changed]).toEqual([1, 2])
+    expect([...scopes.left.context]).toEqual([3])
+    expect([...scopes.right.context]).toEqual([3])
+  })
+
   it('previews, atomically applies, and safely undoes workspace replacements', async () => {
     cleanup = await mkdtemp(join(tmpdir(), 'diffly-replace-all-'))
     const left = join(cleanup, 'left.txt')

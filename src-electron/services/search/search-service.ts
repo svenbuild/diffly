@@ -330,9 +330,9 @@ export function parsePatchLineScopes(patch: string): LineScopes {
     if (!inHunk) continue
     if (line.startsWith('diff --git ')) {
       inHunk = false
-    } else if (line.startsWith('+') && !line.startsWith('+++')) {
+    } else if (line.startsWith('+')) {
       result.right.changed.add(newLine++)
-    } else if (line.startsWith('-') && !line.startsWith('---')) {
+    } else if (line.startsWith('-')) {
       result.left.changed.add(oldLine++)
     } else if (line.startsWith(' ')) {
       result.left.context.add(oldLine++)
