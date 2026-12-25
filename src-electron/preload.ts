@@ -193,9 +193,9 @@ contextBridge.exposeInMainWorld('diffly', {
     listHunks: (sessionId: string, entryId: string) =>
       invoke<ReviewHunkSummary[]>('diffly:review:listHunks', { sessionId, entryId }),
     applyPartialChange: (request: ApplyPartialChangeRequest) =>
-      invoke<CreateDiffSessionResponse>('diffly:review:applyPartialChange', request),
+      invoke<void>('diffly:review:applyPartialChange', request),
     undoOperation: (sessionId: string) =>
-      invoke<CreateDiffSessionResponse>('diffly:review:undoOperation', { sessionId }),
+      invoke<void>('diffly:review:undoOperation', { sessionId }),
     listThreads: (sessionId: string, entryId?: string) =>
       invoke<ReviewThread[]>('diffly:review:listThreads', { sessionId, entryId }),
     listThreadCounts: (sessionId: string) =>

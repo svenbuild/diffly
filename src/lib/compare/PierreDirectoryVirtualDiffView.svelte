@@ -1,5 +1,6 @@
 <script lang="ts">
   import { loadInlineHunks } from "../review/inline-hunks"
+  import { loadInlineDrafts, withStoredDrafts } from '../review/inline-drafts'
   import { onDestroy, onMount, tick } from 'svelte'
   import {
     CodeView,
@@ -440,8 +441,9 @@
     try {
       const entry = entryByPath.get(itemId)?.entry
       const changeEntry = entry?.changeEntry
-      const [threads, hunks] = await Promise.all([
+      const [threads, drafts, hunks] = await Promise.all([
         listReviewThreads(reviewSessionId, entryId),
+        loadInlineDrafts(reviewSessionId),
         request.buttons ? loadInlineHunks(reviewSessionId, changeEntry?.id ?? entryId, reviewSourceKind,
           changeEntry ? changeEntry.gitReviewCapabilities : entry?.gitReviewCapabilities, onReviewRefresh, changeEntry?.partlyStaged) : [],
       ])
@@ -449,7 +451,7 @@
       if (hydratedReviewItems.get(itemId) !== request) return
       if (comparison !== compareKey || reviewAnnotationKey(itemId, entryId) !== key) return
       const previous = annotationsFor(itemId)
-      const next = [...reviewThreadsToAnnotations(threads, reviewSessionId, entryId, previous), ...previous.filter(item => item.metadata.draft), ...hunks]
+      const next = [...reviewThreadsToAnnotations(threads, reviewSessionId, entryId, previous), ...withStoredDrafts(previous.filter(item => item.metadata.draft), drafts, reviewSessionId, entryId), ...hunks]
       if (next.length || previous.length) updateAnnotations(itemId, next)
     } catch (error) {
       if (hydratedReviewItems.get(itemId) !== request) return
@@ -485,6 +487,8 @@
         id: `comment-${commentId += 1}-${Math.random().toString(36).slice(2, 8)}`,
         text: '',
         draft: true,
+        sessionId: reviewSessionId || undefined,
+        entryId,
       },
     }))
   }

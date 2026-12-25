@@ -6,6 +6,7 @@ import type {
 import { getReviewProfile, replyReviewThread, resolveReviewThread, reopenReviewThread } from '../api'
 import { createAppIcon } from '../icons/app-icons'
 import type { ReviewAuthor, ReviewThread } from '../review-types'
+import { dropInlineDraft, saveInlineDraft } from '../review/inline-drafts'
 import { markDraftSaved, registerDraftEditor } from './comment-drafts'
 
 export interface DifflyCommentAnnotation {
@@ -210,7 +211,12 @@ function buildComposer(
   input.addEventListener('input', () => {
     input.setCustomValidity('')
     annotation.metadata.text = input.value
+    saveInlineDraft(annotation)
   })
+  const remove = () => {
+    dropInlineDraft(annotation)
+    return Promise.resolve(callbacks.onDelete(annotation))
+  }
   input.addEventListener('keydown', (event) => {
     if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
       event.preventDefault()
@@ -218,7 +224,7 @@ function buildComposer(
     }
     if (event.key === 'Escape' && !submit.disabled) {
       event.stopPropagation()
-      void Promise.resolve(callbacks.onDelete(annotation)).catch((error) => {
+      void remove().catch((error) => {
         input.setCustomValidity(error instanceof Error ? error.message : 'Unable to delete comment.')
         input.reportValidity()
       })
@@ -230,19 +236,22 @@ function buildComposer(
     if (submit.disabled) return
     const value = input.value.trim()
     if (!value) {
-      callbacks.onDelete(annotation)
+      void remove()
       return
     }
     annotation.metadata.text = value
     submit.disabled = true
     cancel.disabled = true
     input.readOnly = true
+    // Before the comments load again, or the sent text would come back with them.
+    dropInlineDraft(annotation)
     try {
       await callbacks.onSave(annotation)
       markDraftSaved(annotation)
       unregisterDraftEditor()
       onSaved()
     } catch (error) {
+      saveInlineDraft(annotation)
       input.setCustomValidity(error instanceof Error ? error.message : 'Unable to save comment.')
       input.reportValidity()
     } finally {
@@ -256,13 +265,14 @@ function buildComposer(
   cancel.type = 'button'
   cancel.textContent = 'Cancel'
   cancel.onclick = () => {
-    void Promise.resolve(callbacks.onDelete(annotation)).then(unregisterDraftEditor).catch(error => {
+    void remove().then(unregisterDraftEditor).catch(error => {
       input.setCustomValidity(error instanceof Error ? error.message : 'Unable to cancel comment.')
       input.reportValidity()
     })
   }
   form.append(input, cancel, submit)
-  window.requestAnimationFrame(() => input.focus())
+  // A box that comes back with its text does not take the focus.
+  if (!input.value) window.requestAnimationFrame(() => input.focus())
   return form
 }
 

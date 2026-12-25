@@ -276,6 +276,9 @@ export function reconstructPatchText(patch: string) {
   const lines = patch.split(/\r?\n/)
   let inHunk = false
   let wroteAnyHunk = false
+  let lastLine: string | undefined
+  let leftEnd = '\n'
+  let rightEnd = '\n'
 
   for (const line of lines) {
     if (line.startsWith('@@ ')) {
@@ -295,8 +298,11 @@ export function reconstructPatchText(patch: string) {
     }
 
     if (line.startsWith('\\ No newline')) {
+      if (lastLine !== '+') leftEnd = ''
+      if (lastLine !== '-') rightEnd = ''
       continue
     }
+    lastLine = line[0]
 
     const content = line.slice(1)
     if (line.startsWith(' ')) {
@@ -314,8 +320,8 @@ export function reconstructPatchText(patch: string) {
   }
 
   return {
-    left: left.join('\n'),
-    right: right.join('\n'),
+    left: left.join('\n') + leftEnd,
+    right: right.join('\n') + rightEnd,
     addedLines,
   }
 }

@@ -78,8 +78,7 @@ export class ThreadController {
     })
   }
 
-  saveDraft(key: string, body: string) {
-    const sessionId = get(reviewThreads).sessionId
+  saveDraft(key: string, body: string, sessionId = get(reviewThreads).sessionId) {
     if (!sessionId) return
     const pendingKey = `${sessionId}:${key}`
     this.typedDrafts.set(pendingKey, body)
@@ -119,7 +118,11 @@ export class ThreadController {
   /** Keeps the draft when more was typed while the comment was sent. */
   private deleteSentDraft(sessionId: string, key: string, body: string) {
     const pendingKey = `${sessionId}:${key}`
-    if ((this.typedDrafts.get(pendingKey) ?? body).trim() !== body) return
+    if ((this.typedDrafts.get(pendingKey) ?? body).trim() === body) this.dropDraft(sessionId, key)
+  }
+
+  dropDraft(sessionId: string, key: string) {
+    const pendingKey = `${sessionId}:${key}`
     this.typedDrafts.delete(pendingKey)
     this.cancelPendingDraft(pendingKey)
     reviewThreads.update((state) => {

@@ -1,5 +1,6 @@
 <script lang="ts">
   import { loadInlineHunks } from "../review/inline-hunks"
+  import { loadInlineDrafts, withStoredDrafts } from '../review/inline-drafts'
   import { onDestroy, onMount, tick } from 'svelte'
   import {
     FileDiff,
@@ -210,6 +211,8 @@
         id: `comment-${commentId += 1}-${Math.random().toString(36).slice(2, 8)}`,
         text: '',
         draft: true,
+        sessionId: reviewSessionId || undefined,
+        entryId: reviewEntryId,
       },
     })
   }
@@ -220,13 +223,14 @@
     const request = { buttons: reviewModeEnabled }
     newestReviewRequest = request
     try {
-      const [threads, hunks] = await Promise.all([
+      const [threads, drafts, hunks] = await Promise.all([
         listReviewThreads(reviewSessionId, reviewEntryId),
+        loadInlineDrafts(reviewSessionId),
         request.buttons ? loadInlineHunks(reviewSessionId, reviewEntryId, reviewSourceKind, null, onReviewRefresh) : [],
       ])
       // An older response may lack buttons or comments that are there now.
       if (request !== newestReviewRequest || `${reviewSessionId}:${reviewEntryId}:${textKey()}` !== key) return
-      const next = [...reviewThreadsToAnnotations(threads, reviewSessionId, reviewEntryId, commentAnnotations), ...commentAnnotations.filter(item => item.metadata.draft), ...hunks]
+      const next = [...reviewThreadsToAnnotations(threads, reviewSessionId, reviewEntryId, commentAnnotations), ...withStoredDrafts(commentAnnotations.filter(item => item.metadata.draft), drafts, reviewSessionId, reviewEntryId), ...hunks]
       if (next.length || commentAnnotations.length) commentAnnotations = next
     } catch (error) {
       if (request !== newestReviewRequest) return

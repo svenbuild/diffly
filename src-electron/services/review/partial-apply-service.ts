@@ -67,7 +67,7 @@ export class PartialApplyService {
     } else {
       throw new Error('Partial mutations are unavailable for this source.')
     }
-    return this.sessions.refresh(request.sessionId)
+    await this.refresh(request.sessionId)
   }
 
   async listHunks(sessionId: string, entryId: string) {
@@ -81,6 +81,11 @@ export class PartialApplyService {
       changeCount: changedRanges(hunk).length,
       changes: changedRanges(hunk),
     }))
+  }
+
+  /** The files are changed already. If this fails, the reload that follows in the window shows the reason. */
+  private refresh(sessionId: string) {
+    return this.sessions.refresh(sessionId).catch(() => undefined)
   }
 
   async undoLast(sessionId: string) {
@@ -129,7 +134,7 @@ export class PartialApplyService {
       })
     }
     await this.journal.remove(entry.id)
-    return this.sessions.refresh(sessionId)
+    await this.refresh(sessionId)
   }
 
   /**

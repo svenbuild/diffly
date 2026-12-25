@@ -481,23 +481,23 @@ describe('github compare flow', () => {
     const byPath = new Map(session.entries.map((entry) => [entry.path, entry]))
 
     const modified = await service.openEntry(session.sessionId, byPath.get('src/changed.ts')!.id, options)
-    expect(modified.text?.leftText).toBe('@@ -1 +1 @@\nleft')
-    expect(modified.text?.rightText).toBe('@@ -1 +1 @@\nright')
+    expect(modified.text?.leftText).toBe('@@ -1 +1 @@\nleft\n')
+    expect(modified.text?.rightText).toBe('@@ -1 +1 @@\nright\n')
 
     const added = await service.openEntry(session.sessionId, byPath.get('src/added.ts')!.id, options)
     expect(added.summary).toBe('Only the right file exists.')
-    expect(added.text?.rightText).toBe('@@ -0,0 +1 @@\nadded')
+    expect(added.text?.rightText).toBe('@@ -0,0 +1 @@\nadded\n')
 
     const removed = await service.openEntry(session.sessionId, byPath.get('src/removed.ts')!.id, options)
     expect(removed.summary).toBe('Only the left file exists.')
-    expect(removed.text?.leftText).toBe('@@ -1 +0,0 @@\nremoved')
+    expect(removed.text?.leftText).toBe('@@ -1 +0,0 @@\nremoved\n')
 
     const renamedEntry = byPath.get('src/renamed.ts')!
     expect(renamedEntry.oldPath).toBe('src/old.ts')
     expect(renamedEntry.displayPath).toBe('src/old.ts -> src/renamed.ts')
     const renamed = await service.openEntry(session.sessionId, renamedEntry.id, options)
-    expect(renamed.text?.leftText).toBe('@@ -1 +1 @@\nsame')
-    expect(renamed.text?.rightText).toBe('@@ -1 +1 @@\nsame')
+    expect(renamed.text?.leftText).toBe('@@ -1 +1 @@\nsame\n')
+    expect(renamed.text?.rightText).toBe('@@ -1 +1 @@\nsame\n')
   })
 
   it('renders binary PR files as unsupported', async () => {

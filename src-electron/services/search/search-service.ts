@@ -150,7 +150,8 @@ export class SearchService {
       await this.journal.fail(journalId).catch(() => undefined)
       throw error
     }
-    await this.sessions.refresh(request.sessionId)
+    // The files are changed already. If this fails, the reload that follows in the window shows the reason.
+    await this.sessions.refresh(request.sessionId).catch(() => undefined)
     return result
   }
 

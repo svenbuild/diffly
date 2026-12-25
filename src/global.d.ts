@@ -137,8 +137,8 @@ declare global {
       }
       review: {
         listHunks(sessionId: string, entryId: string): Promise<ReviewHunkSummary[]>
-        applyPartialChange(request: ApplyPartialChangeRequest): Promise<CreateDiffSessionResponse>
-        undoOperation(sessionId: string): Promise<CreateDiffSessionResponse>
+        applyPartialChange(request: ApplyPartialChangeRequest): Promise<void>
+        undoOperation(sessionId: string): Promise<void>
         listThreads(sessionId: string, entryId?: string): Promise<ReviewThread[]>
         listThreadCounts(sessionId: string): Promise<Record<string, ReviewThreadCount>>
         createThread(request: CreateReviewThreadRequest): Promise<ReviewThread>

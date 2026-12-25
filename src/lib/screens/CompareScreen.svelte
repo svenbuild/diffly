@@ -222,6 +222,10 @@
   $: resolutionPlace = `${$documentWorkspace.mode}:${selectedRelativePath}`
   $: resolutionPlace, resolutionError = ''
   $: editableKey = `${activeDiffSessionId}:${selectedEntryId}:${editSide}:${gitScope}`
+  // Discarding closed the document, and then the reload failed: the same file is still selected.
+  $: if (errorMessage && !loading && !editorOpenError && !$activeWorkspaceDocument && !$documentWorkspace.loading) {
+    requestedEditableKey = ''
+  }
   $: if ($documentWorkspace.mode === 'edit') {
     if (requestedEditableKey !== editableKey) {
       requestedEditableKey = editableKey

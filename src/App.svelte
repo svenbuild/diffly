@@ -569,6 +569,14 @@
     errorMessage = ''
   }
 
+  async function confirmLeavingApp() {
+    if (
+      workspaceConflictController.hasStartedResolution() &&
+      !window.confirm('The conflict has a started resolution, and it will be lost. Close Diffly anyway?')
+    ) return false
+    return requestUnsavedDecision()
+  }
+
   /** A started conflict resolution would be lost with its view, so whatever closes that has to stop. */
   function showStartedResolution() {
     if (!workspaceConflictController.hasStartedResolution()) return false
@@ -697,7 +705,7 @@
       void applyStartupOverride(openHerePath)
     })
     const removeCloseRequestListener = onWorkspaceCloseRequested(() => {
-      void requestUnsavedDecision().then((allow) => respondToWorkspaceClose(allow))
+      void confirmLeavingApp().then((allow) => respondToWorkspaceClose(allow))
     })
 
     void initializeAppStartup()
@@ -943,7 +951,7 @@
   }
 
   async function applyDownloadedUpdate() {
-    if (!(await requestUnsavedDecision())) return
+    if (!(await confirmLeavingApp())) return
     updateIndicatorState = await updateController.applyDownloadedUpdate(
       updateIndicatorState,
       updateChannel,
