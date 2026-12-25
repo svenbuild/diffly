@@ -26,7 +26,6 @@ import {
   type WorkspaceDocumentState,
 } from './document-store'
 import { DraftController } from './draft-controller'
-import { createDocumentPatch } from './patch-export'
 
 interface DocumentApi {
   open(target: DocumentTarget): Promise<EditableDocument>
@@ -219,18 +218,6 @@ export class DocumentController {
       this.patch(id, { saving: false, error: message(error) })
       throw error
     }
-  }
-
-  async exportPatch(id: string) {
-    const current = get(documentWorkspace).documents.get(id)
-    if (!current) return null
-    const contents = createDocumentPatch(current.document.name, current.document.contents, current.contents)
-    return this.api.saveAs({
-      target: current.document.target,
-      contents,
-      format: { encoding: 'utf8', lineEnding: 'lf', hasTrailingNewline: true, mode: 0o100644 },
-      suggestedName: `${current.document.name}.patch`,
-    })
   }
 
   async loadRecoveryIndex() {
