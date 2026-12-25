@@ -4,12 +4,17 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { DiffSource } from '../../../src/lib/types'
 import { DiffSessionService } from '../diff/diff-session-service'
+import { replaceFile } from '../atomic-file'
 import { runGit } from '../git/git-service'
 import { GitProvider } from '../providers/git-provider'
 import { LocalProvider } from '../providers/local-provider'
 import { OperationJournal } from '../review/operation-journal'
 import { ConflictService } from './conflict-service'
 
+vi.mock('../atomic-file', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../atomic-file')>()
+  return { ...actual, replaceFile: vi.fn(actual.replaceFile) }
+})
 const git = vi.hoisted(() => ({ calls: [] as string[][], afterRun: async (_args: string[]) => {} }))
 vi.mock('../git/git-service', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../git/git-service')>()
@@ -99,7 +104,7 @@ describe('ConflictService integration', () => {
     expect(await readFile(path, 'utf8')).toBe('newer\n')
   })
 
-  it('refuses to undo once the merge is committed', async () => {
+  it.each([['committed', ['commit', '-m', 'merge']], ['aborted', ['merge', '--abort']]])('refuses to undo once the merge is %s', async (_name, command) => {
     const { path, session, entry } = await openConflict()
     const service = new ConflictService(sessions!, new OperationJournal(join(root, '.journal')))
     const conflict = await service.open(session.sessionId, entry!.id)
@@ -109,10 +114,28 @@ describe('ConflictService integration', () => {
       expectedRevision: conflict.revision,
       resolution: { kind: 'side', side: 'current' },
     })
-    await runGit(root, ['commit', '-m', 'merge'])
-    await expect(service.undoResolution(session.sessionId)).rejects.toThrow('committed')
+    await runGit(root, command)
+    await expect(service.undoResolution(session.sessionId)).rejects.toThrow('committed or aborted')
     expect(await readFile(path, 'utf8')).toBe('current\n')
     expect((await runGit(root, ['ls-files', '--unmerged'])).stdout).toBe('')
+  })
+
+  it('can undo later when the file could not be written at first', async () => {
+    const { path, session, entry } = await openConflict()
+    const service = new ConflictService(sessions!, new OperationJournal(join(root, '.journal')))
+    const conflict = await service.open(session.sessionId, entry!.id)
+    await service.resolve({
+      sessionId: session.sessionId,
+      entryId: entry!.id,
+      expectedRevision: conflict.revision,
+      resolution: { kind: 'side', side: 'current' },
+    })
+    vi.mocked(replaceFile).mockRejectedValueOnce(new Error('folder is read-only'))
+    await expect(service.undoResolution(session.sessionId)).rejects.toThrow('read-only')
+    expect((await runGit(root, ['ls-files', '--unmerged'])).stdout).toBe('')
+    await service.undoResolution(session.sessionId)
+    expect((await runGit(root, ['ls-files', '--unmerged'])).stdout).not.toBe('')
+    expect(await readFile(path, 'utf8')).toContain('<<<<<<<')
   })
 
   it.each(['staged later', 'saved while Git ran'])('refuses to undo when a newer version was %s', async (kind) => {

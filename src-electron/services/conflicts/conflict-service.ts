@@ -27,7 +27,7 @@ interface ConflictUndoData {
   stages: UnmergedStage[]
   working: { exists: boolean; bytes: string; mode: number | null }
   /** What the resolution wrote. Undo must not overwrite anything newer. */
-  resolved?: { file: string; index: string; head: string }
+  resolved?: { file: string; index: string; merge: string }
   repositoryRoot: string
   path: string
 }
@@ -150,7 +150,7 @@ export class ConflictService {
       if ((await readUnmergedStages(entry.repositoryRoot, entry.path)).length > 0) {
         throw new Error('Git still reports the file as unmerged.')
       }
-      const resolved = { file: resolvedFile, index: await indexVersion(undo), head: await headCommit(undo) }
+      const resolved = { file: resolvedFile, index: await indexVersion(undo), merge: await mergeState(undo) }
       await this.journal.complete(journalId, { ...undo, resolved } satisfies ConflictUndoData)
       return this.sessions.refresh(request.sessionId)
     } catch (error) {
@@ -181,8 +181,8 @@ export class ConflictService {
       throw new Error('Conflict operation journal is invalid.')
     }
     const { repositoryRoot, path, resolved } = payload.data
-    if (resolved && await headCommit(payload.data) !== resolved.head) {
-      throw new Error('The resolution is already committed, so it cannot be undone here.')
+    if (resolved && await mergeState(payload.data) !== resolved.merge) {
+      throw new Error('The merge is already committed or aborted, so this cannot be undone here.')
     }
     if (resolved && (
       await fileVersion(repositoryPath(repositoryRoot, path)) !== resolved.file ||
@@ -192,7 +192,13 @@ export class ConflictService {
     }
     // The index comes first: if it is locked, the file must stay as it is.
     await restoreIndex(payload.data)
-    await restoreWorkingFile(payload.data)
+    try {
+      await restoreWorkingFile(payload.data)
+    } catch (error) {
+      // Back to the resolution, or the next try would find an index that it does not know.
+      if (resolved) await writeIndex(payload.data, resolved.index).catch(() => undefined)
+      throw error
+    }
     await this.journal.remove(entry.id)
     return this.sessions.refresh(sessionId)
   }
@@ -254,8 +260,12 @@ async function indexVersion({ repositoryRoot, path }: ConflictUndoData) {
   return (await runGit(repositoryRoot, ['ls-files', '--stage', '-z', '--', path])).stdout
 }
 
-async function headCommit({ repositoryRoot }: ConflictUndoData) {
-  return (await runGit(repositoryRoot, ['rev-parse', 'HEAD'])).stdout.trim()
+/** Changes when the merge, rebase, cherry-pick or revert is committed or aborted. */
+async function mergeState({ repositoryRoot }: ConflictUndoData) {
+  const refs = ['HEAD', 'MERGE_HEAD', 'REBASE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD']
+  const commits = await Promise.all(refs.map((ref) =>
+    runGit(repositoryRoot, ['rev-parse', '--quiet', '--verify', ref], { allowNonZeroExit: true })))
+  return commits.map(({ stdout }) => stdout.trim()).join(' ')
 }
 
 async function restoreWorkingFile(data: ConflictUndoData) {
@@ -267,14 +277,18 @@ async function restoreWorkingFile(data: ConflictUndoData) {
   }
 }
 
-async function restoreIndex(data: ConflictUndoData) {
+function restoreIndex(data: ConflictUndoData) {
+  return writeIndex(data, data.stages.map((stage) =>
+    `${stage.mode.toString(8)} ${stage.oid} ${stage.stage}\t${data.path}\0`
+  ).join(''))
+}
+
+/** `entries` as in the output of `git ls-files --stage -z`. */
+async function writeIndex(data: ConflictUndoData, entries: string) {
   // Mode 0 removes the resolved entry. One call, so a lock cannot come in between.
   // With -z Git takes the path as it is, also with quotes in it.
   const removal = `0 ${'0'.repeat(data.stages[0]?.oid.length ?? 40)}\t${data.path}\0`
-  const indexInfo = removal + data.stages.map((stage) =>
-    `${stage.mode.toString(8)} ${stage.oid} ${stage.stage}\t${data.path}\0`
-  ).join('')
-  await runGit(data.repositoryRoot, ['update-index', '-z', '--index-info'], { stdin: indexInfo })
+  await runGit(data.repositoryRoot, ['update-index', '-z', '--index-info'], { stdin: removal + entries })
 }
 
 function errorText(error: unknown) {
