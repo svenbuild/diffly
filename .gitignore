@@ -13,7 +13,6 @@ node_modules
 # Build output
 dist
 dist-debug
-dist-ssr
 out
 release
 src-tauri/
@@ -26,7 +25,6 @@ src-tauri/
 
 # Tool caches and reports
 .vite/
-.svelte-kit/
 coverage/
 test-results/
 playwright-report/
@@ -49,4 +47,3 @@ themes.txt
 *.njsproj
 *.sln
 *.sw?
-MERGE_MODE_UX_REPORT.md
