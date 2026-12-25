@@ -36,7 +36,3 @@ export const visibleReviewThreads = derived(reviewThreads, ($state) =>
     ? $state.threads
     : $state.threads.filter((thread) => thread.state === $state.filter),
 )
-
-export function resetReviewThreads() {
-  reviewThreads.set({ ...initialState, drafts: new Map() })
-}

@@ -812,10 +812,7 @@
         entryId={selectedEntryId}
         entryPath={selectedRelativePath || activeDiff?.rightLabel || activeDiff?.leftLabel || ''}
         hunkEntryId={hunkEntryId ?? selectedEntryId}
-        gitCapabilities={selectedEntry?.gitReviewCapabilities ?? null}
         sourceKind={hunkReviewSourceKind}
-        {gitScope}
-        onApplied={() => refreshSession(selectedRelativePath)}
         onNavigateThread={navigateToReviewThread}
       />
     {/if}

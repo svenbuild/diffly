@@ -18,7 +18,7 @@
   let hydratedFor = ''
 
   $: newDraftKey = `new:${entryId}`
-  $: hydrationKey = `${sessionId}:${entryId}:${$reviewThreads.loading ? 'loading' : 'ready'}`
+  $: hydrationKey = `${sessionId}:${entryId}`
   $: if (!$reviewThreads.loading && hydratedFor !== hydrationKey) {
     newBody = $reviewThreads.drafts.get(newDraftKey)?.body ?? ''
     const recoveredReplies: Record<string, string> = {}
