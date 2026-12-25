@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -83,4 +83,36 @@ describe('parsePatchLineScopes', () => {
     await new PartialApplyService(sessions, journal).undoLast(session.sessionId)
     expect(await readFile(right, 'utf8')).toBe('auth right\nauth again\n')
   })
+
+  it('changes no file when Undo cannot keep the whole Replace All', async () => {
+    cleanup = await mkdtemp(join(tmpdir(), 'diffly-replace-all-'))
+    // A quote takes two bytes in the journal, so 70 files of 1 MB need more than 128 MB.
+    const text = `auth\n${`${'"'.repeat(1023)}\n`.repeat(1000)}`
+    const paths = []
+    for (const side of ['left', 'right']) {
+      await mkdir(join(cleanup, side))
+      for (let index = 0; index < 35; index += 1) {
+        const path = join(cleanup, side, `${index}.txt`)
+        await writeFile(path, `${side} ${text}`)
+        paths.push(path)
+      }
+    }
+    const sessions = new DiffSessionService({ localProvider: new LocalProvider() })
+    const { sessionId } = await sessions.create({
+      kind: 'local', compareMode: 'directory', leftPath: join(cleanup, 'left'), rightPath: join(cleanup, 'right'),
+    }, { ignoreCase: false, ignoreWhitespace: false })
+    const search = new SearchService(sessions, new DocumentService(sessions), new OperationJournal(join(cleanup, 'journal')))
+    const request = {
+      sessionId,
+      query: { text: 'auth', caseSensitive: false, wholeWord: false, regex: false, scope: 'all' as const, pathFilter: '' },
+      replacement: 'login',
+    }
+    const { files } = await search.previewReplace(request)
+    expect(files).toHaveLength(70)
+
+    await expect(search.replaceAll({
+      ...request, documents: files.map((file) => ({ target: file.target, expectedRevision: file.revision })),
+    })).rejects.toThrow('Nothing was changed.')
+    for (const path of paths) expect((await readFile(path, 'utf8')).slice(0, 12)).toContain('auth')
+  }, 30_000)
 })

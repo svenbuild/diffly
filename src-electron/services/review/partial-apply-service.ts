@@ -47,6 +47,7 @@ interface DocumentsUndoData {
 export class PartialApplyService {
   private readonly sessions: DiffSessionService
   private readonly journal: OperationJournal
+  private readonly indexTurns = new Map<string, Promise<unknown>>()
 
   constructor(sessions: DiffSessionService, journal: OperationJournal) {
     this.sessions = sessions
@@ -58,24 +59,14 @@ export class PartialApplyService {
     const patch = reviewPatch(diff.text)
     if (!patch) throw new Error('PATCH_DOES_NOT_APPLY')
     const entry = this.sessions.getProviderEntry(request.sessionId, request.entryId)
-    const journalId = await this.journal.start({
-      kind: 'partialChange',
-      sessionId: request.sessionId,
-      entryId: request.entryId,
-    })
-    try {
-      if (entry.kind === 'localFile' || entry.kind === 'localDirectory') {
-        await this.applyLocal(request, patch, journalId)
-      } else if (entry.kind === 'gitWorkingTree') {
-        await this.applyGit(request, patch, entry, journalId)
-      } else {
-        throw new Error('Partial mutations are unavailable for this source.')
-      }
-      return await this.sessions.refresh(request.sessionId)
-    } catch (error) {
-      await this.journal.fail(journalId).catch(() => undefined)
-      throw error
+    if (entry.kind === 'localFile' || entry.kind === 'localDirectory') {
+      await this.applyLocal(request, patch)
+    } else if (entry.kind === 'gitWorkingTree') {
+      await this.applyGit(request, patch, entry)
+    } else {
+      throw new Error('Partial mutations are unavailable for this source.')
     }
+    return this.sessions.refresh(request.sessionId)
   }
 
   async listHunks(sessionId: string, entryId: string) {
@@ -122,26 +113,49 @@ export class PartialApplyService {
         format: data.format,
       })
     } else {
-      const current = await readIndexEntry(data.repositoryRoot, data.path)
-      if ((current?.oid ?? null) !== data.afterOid) {
-        throw new Error('The Git index changed after the operation and cannot be undone safely.')
-      }
-      if (data.before) {
-        await runGit(data.repositoryRoot, [
-          'update-index', '--add', '--cacheinfo', data.before.mode.toString(8), data.before.oid, data.path,
-        ], GIT_OPTIONS)
-      } else {
-        await runGit(data.repositoryRoot, ['rm', '--cached', '--force', '--ignore-unmatch', '--', data.path], GIT_OPTIONS)
-      }
+      await this.inIndexTurn(data.repositoryRoot, async () => {
+        const current = await readIndexEntry(data.repositoryRoot, data.path)
+        if ((current?.oid ?? null) !== data.afterOid) {
+          throw new Error('The Git index changed after the operation and cannot be undone safely.')
+        }
+        if (data.before) {
+          await runGit(data.repositoryRoot, [
+            'update-index', '--add', '--cacheinfo', data.before.mode.toString(8), data.before.oid, data.path,
+          ], GIT_OPTIONS)
+        } else {
+          await runGit(data.repositoryRoot, ['rm', '--cached', '--force', '--ignore-unmatch', '--', data.path], GIT_OPTIONS)
+        }
+      })
     }
     await this.journal.remove(entry.id)
     return this.sessions.refresh(sessionId)
   }
 
+  /**
+   * The undo data is stored before `change` touches anything. That can take long,
+   * so `change` checks that nothing is newer, and completes the journal entry at the end.
+   */
+  private async withUndo(
+    request: ApplyPartialChangeRequest,
+    undo: Omit<FileUndoData, 'afterRevision'> | Omit<IndexUndoData, 'afterOid'>,
+    change: (journalId: string) => Promise<void>,
+  ) {
+    const journalId = await this.journal.start({
+      kind: 'partialChange',
+      sessionId: request.sessionId,
+      entryId: request.entryId,
+    }, undo)
+    try {
+      await change(journalId)
+    } catch (error) {
+      await this.journal.fail(journalId).catch(() => undefined)
+      throw error
+    }
+  }
+
   private async applyLocal(
     request: ApplyPartialChangeRequest,
     patch: string,
-    journalId: string,
   ) {
     if (!request.operation.startsWith('apply')) {
       throw new Error('Invalid local partial change operation.')
@@ -168,25 +182,29 @@ export class PartialApplyService {
           request.selections,
           request.operation === 'applyRightToLeft' ? 'forward' : 'reverse',
         )
-    const saved = await this.sessions.saveDocument({
-      target,
-      contents,
-      expectedRevision: original.revision,
+    await this.saveWithUndo(request, original, contents, source)
+  }
+
+  private saveWithUndo(
+    request: ApplyPartialChangeRequest,
+    original: EditableDocument,
+    contents: string,
+    source?: EditableDocument,
+  ) {
+    const undo = fileUndo(original)
+    return this.withUndo(request, undo, async (journalId) => {
+      if (source) await this.assertUnchanged(source)
+      const saved = await this.sessions.saveDocument({
+        target: original.target, contents, expectedRevision: original.revision,
+      })
+      await this.journal.complete(journalId, { ...undo, afterRevision: saved.revision } satisfies FileUndoData)
     })
-    await this.journal.complete(journalId, {
-      type: 'file',
-      target,
-      contents: original.contents,
-      format: original.format,
-      afterRevision: saved.revision,
-    } satisfies FileUndoData)
   }
 
   private async applyGit(
     request: ApplyPartialChangeRequest,
     patch: string,
     entry: Extract<ReturnType<DiffSessionService['getProviderEntry']>, { kind: 'gitWorkingTree' }>,
-    journalId: string,
   ) {
     if (request.operation === 'discard') {
       const target: DocumentTarget = {
@@ -195,14 +213,11 @@ export class PartialApplyService {
       const original = await this.sessions.openDocument(target)
       assertRevision(original, request.rightRevision)
       if (entry.status === 'untracked') {
-        await this.discardUntracked(request, patch, entry, original, journalId)
+        await this.discardUntracked(request, patch, entry, original)
         return
       }
       const contents = applySelectedHunks(original.contents, patch, request.selections, 'reverse')
-      const saved = await this.sessions.saveDocument({ target, contents, expectedRevision: original.revision })
-      await this.journal.complete(journalId, {
-        type: 'file', target, contents: original.contents, format: original.format, afterRevision: saved.revision,
-      } satisfies FileUndoData)
+      await this.saveWithUndo(request, original, contents)
       return
     }
     if (request.operation !== 'stage' && request.operation !== 'unstage') {
@@ -211,23 +226,17 @@ export class PartialApplyService {
     if (entry.scope === 'all') {
       throw new Error('Choose Staged or Unstaged scope before applying partial Git changes.')
     }
-    if (request.operation === 'stage') {
-      const right: DocumentTarget = {
-        kind: 'gitWorktree', sessionId: request.sessionId, entryId: request.entryId,
-      }
-      assertRevision(await this.sessions.openDocument(right), request.rightRevision)
-    } else {
-      const right: DocumentTarget = {
-        kind: 'gitIndex', sessionId: request.sessionId, entryId: request.entryId,
-      }
-      assertRevision(await this.sessions.openDocument(right), request.rightRevision)
-    }
+    const right = await this.sessions.openDocument({
+      kind: request.operation === 'stage' ? 'gitWorktree' : 'gitIndex',
+      sessionId: request.sessionId,
+      entryId: request.entryId,
+    })
+    assertRevision(right, request.rightRevision)
     const selectedPatch = buildSelectedPatch(patch, request.selections, request.operation === 'unstage' ? 'reverse' : 'forward')
     const before = await readIndexEntry(entry.repositoryRoot, entry.path)
     if (entry.status === 'untracked') {
       // The whole file is the change, and Git has no patch for it.
-      await runGit(entry.repositoryRoot, ['add', '--', entry.path], GIT_OPTIONS)
-      await this.completeIndexChange(journalId, entry, before)
+      await this.changeIndex(request, entry, before, ['add', '--', entry.path], GIT_OPTIONS, right)
       return
     }
     const args = [
@@ -243,8 +252,7 @@ export class PartialApplyService {
       stdin: selectedPatch,
     })
     if (check.exitCode !== 0) throw new Error('PATCH_DOES_NOT_APPLY')
-    await runGit(entry.repositoryRoot, args, { ...GIT_OPTIONS, stdin: selectedPatch })
-    await this.completeIndexChange(journalId, entry, before)
+    await this.changeIndex(request, entry, before, args, { ...GIT_OPTIONS, stdin: selectedPatch })
   }
 
   private async discardUntracked(
@@ -252,7 +260,6 @@ export class PartialApplyService {
     patch: string,
     entry: { repositoryRoot: string; path: string },
     original: EditableDocument,
-    journalId: string,
   ) {
     // Throws if the file is not the one that the user saw.
     buildSelectedPatch(patch, request.selections, 'reverse')
@@ -261,32 +268,52 @@ export class PartialApplyService {
       throw new Error('This file could not be restored exactly by Undo. Delete it outside Diffly instead.')
     }
     const { gitOid, indexOid } = original.revision
-    // Before the file goes, so that it is never lost without undo data.
-    await this.journal.complete(journalId, {
-      type: 'file', target: original.target, contents: original.contents, format: original.format,
-      afterRevision: createDocumentRevision({ bytes: new Uint8Array(), gitOid, indexOid }),
-    } satisfies FileUndoData)
-    // Another program can have saved the file meanwhile.
-    assertRevision(await this.sessions.openDocument(original.target), original.revision)
-    await unlink(this.sessions.resolveWatchPath(original.target)!)
+    const undo = fileUndo(original)
+    await this.withUndo(request, undo, async (journalId) => {
+      await this.assertUnchanged(original)
+      await unlink(this.sessions.resolveWatchPath(original.target)!)
+      await this.journal.complete(journalId, {
+        ...undo, afterRevision: createDocumentRevision({ bytes: new Uint8Array(), gitOid, indexOid }),
+      } satisfies FileUndoData)
+    })
   }
 
-  private async completeIndexChange(
-    journalId: string,
-    entry: { repositoryRoot: string; path: string },
+  private async assertUnchanged(document: EditableDocument) {
+    assertRevision(await this.sessions.openDocument(document.target), document.revision)
+  }
+
+  /** Two quick clicks must not both pass the check before one of them changes the index. */
+  private inIndexTurn<T>(repositoryRoot: string, operation: () => Promise<T>) {
+    const result = (this.indexTurns.get(repositoryRoot) ?? Promise.resolve()).then(operation)
+    this.indexTurns.set(repositoryRoot, result.catch(() => undefined))
+    return result
+  }
+
+  private changeIndex(
+    request: ApplyPartialChangeRequest,
+    { repositoryRoot, path }: { repositoryRoot: string; path: string },
     before: IndexUndoData['before'],
+    args: string[],
+    options: Parameters<typeof runGit>[2],
+    added?: EditableDocument,
   ) {
-    const after = await readIndexEntry(entry.repositoryRoot, entry.path)
-    await this.journal.complete(journalId, {
-      type: 'index',
-      repositoryRoot: entry.repositoryRoot,
-      path: entry.path,
-      before,
-      afterOid: after?.oid ?? null,
-    } satisfies IndexUndoData)
+    const undo = { type: 'index' as const, repositoryRoot, path, before }
+    return this.withUndo(request, undo, async (journalId) => {
+      const after = await this.inIndexTurn(repositoryRoot, async () => {
+        if (added) await this.assertUnchanged(added)
+        const current = await readIndexEntry(repositoryRoot, path)
+        if (current?.oid !== before?.oid || current?.mode !== before?.mode) throw new Error('STALE_DOCUMENT')
+        await runGit(repositoryRoot, args, options)
+        return readIndexEntry(repositoryRoot, path)
+      })
+      await this.journal.complete(journalId, { ...undo, afterOid: after?.oid ?? null } satisfies IndexUndoData)
+    })
   }
 }
 
+function fileUndo({ target, contents, format }: EditableDocument) {
+  return { type: 'file' as const, target, contents, format }
+}
 
 function canWriteAgain(document: EditableDocument) {
   try {

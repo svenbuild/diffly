@@ -117,9 +117,10 @@ export class SearchService {
     }
     const journalId = await this.journal.start({
       kind: 'replaceAll', sessionId: request.sessionId, entryId: null,
-    })
+    }, { type: 'documents', documents: files.map(({ target, before, format }) => ({ target, contents: before, format })) })
+    let result: Awaited<ReturnType<DocumentService['saveAll']>>
     try {
-      const result = await this.documents.saveAll({
+      result = await this.documents.saveAll({
         documents: files.map((file) => ({
           target: file.target, contents: file.after, expectedRevision: file.revision,
         })),
@@ -138,12 +139,12 @@ export class SearchService {
         return { target: file.target, contents: file.before, format: file.format, afterRevision: { ...revision, indexOid } }
       })
       await this.journal.complete(journalId, { type: 'documents', documents })
-      await this.sessions.refresh(request.sessionId)
-      return result
     } catch (error) {
       await this.journal.fail(journalId).catch(() => undefined)
       throw error
     }
+    await this.sessions.refresh(request.sessionId)
+    return result
   }
 
   private async run(

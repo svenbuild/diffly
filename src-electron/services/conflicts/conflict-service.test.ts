@@ -85,6 +85,26 @@ describe('ConflictService integration', () => {
     expect(await readFile(path, 'utf8')).toBe('current\nincoming\n')
   })
 
+  it('resolves and undoes a conflict with a full journal', async () => {
+    const { path, session, entry } = await openConflict()
+    const journal = new OperationJournal(join(root, '.journal'))
+    const other = await journal.start({ kind: 'partialChange', sessionId: 'other', entryId: 'entry' }, null)
+    await journal.complete(other, { type: 'file', contents: 'x'.repeat(128 * 1024 * 1024 - 400) })
+    const service = new ConflictService(sessions!, journal)
+    const conflict = await service.open(session.sessionId, entry!.id)
+
+    await service.resolve({
+      sessionId: session.sessionId,
+      entryId: entry!.id,
+      expectedRevision: conflict.revision,
+      resolution: { kind: 'side', side: 'current' },
+    })
+    expect(await readFile(path, 'utf8')).toBe('current\n')
+    await service.undoResolution(session.sessionId)
+    expect((await runGit(root, ['ls-files', '--unmerged'])).stdout).not.toBe('')
+    expect(await readFile(path, 'utf8')).toContain('<<<<<<<')
+  })
+
   it('keeps the merged text of the user when resolving fails', async () => {
     const { path, session, entry } = await openConflict()
     await writeFile(path, 'merged by hand\n')
@@ -101,6 +121,33 @@ describe('ConflictService integration', () => {
     })).rejects.not.toThrow('could not be restored')
 
     expect(await readFile(path, 'utf8')).toBe('merged by hand\n')
+  })
+
+  it.each(['text', 'binary', 'staged'])('keeps a newer version that came during the journal write (%s)', async (kind) => {
+    const { path, session, entry } = await openConflict()
+    const binary = Buffer.from([0, 1, 2])
+    if (kind === 'binary') await writeFile(path, binary)
+    const newer = kind === 'binary' ? Buffer.from([0, 9, 9]) : Buffer.from('newer\n')
+    const journal = new OperationJournal(join(root, '.journal'))
+    const start = journal.start.bind(journal)
+    journal.start = async (...args) => {
+      const id = await start(...args)
+      await writeFile(path, newer)
+      if (kind === 'staged') await runGit(root, ['add', '--', entry!.path])
+      return id
+    }
+    const service = new ConflictService(sessions!, journal)
+    const conflict = await service.open(session.sessionId, entry!.id)
+
+    await expect(service.resolve({
+      sessionId: session.sessionId,
+      entryId: entry!.id,
+      expectedRevision: conflict.revision,
+      resolution: { kind: 'side', side: 'current' },
+    })).rejects.toThrow(/STALE_DOCUMENT|NO_LONGER_CONFLICTED/)
+    expect(await readFile(path)).toEqual(newer)
+    expect((await runGit(root, ['ls-files', '--unmerged'])).stdout === '').toBe(kind === 'staged')
+    await expect(service.undoResolution(session.sessionId)).rejects.toThrow('no conflict resolution')
   })
 
   it('says so when the conflict cannot be put back', async () => {

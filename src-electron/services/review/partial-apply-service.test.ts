@@ -1,14 +1,17 @@
-import { chmod, mkdtemp, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { DiffSource } from '../../../src/lib/types'
+import * as atomicFile from '../atomic-file'
 import { DiffSessionService } from '../diff/diff-session-service'
 import { runGit } from '../git/git-service'
 import { GitProvider } from '../providers/git-provider'
 import { LocalProvider } from '../providers/local-provider'
 import { OperationJournal } from './operation-journal'
 import { PartialApplyService } from './partial-apply-service'
+
+vi.mock('../atomic-file', { spy: true })
 
 describe('PartialApplyService integration', () => {
   let root: string
@@ -23,6 +26,7 @@ describe('PartialApplyService integration', () => {
   })
 
   afterEach(async () => {
+    vi.restoreAllMocks()
     if (sessions && sessionId) {
       sessions.dispose(sessionId)
     }
@@ -58,6 +62,297 @@ describe('PartialApplyService integration', () => {
     expect(await readFile(right, 'utf8')).toContain('second change')
     await service.undoLast(sessionId)
     expect(await readFile(right, 'utf8')).toBe(changed.join('\n') + '\n')
+  })
+
+  it.each(['an earlier run', 'this run'])('discards and undoes with a journal that is full from %s', async (origin) => {
+    const path = join(root, 'file.txt')
+    await writeFile(path, 'one\n')
+    await runGit(root, ['add', '--', 'file.txt'])
+    await runGit(root, ['commit', '-m', 'initial'])
+    await writeFile(path, 'changed\n')
+    const directory = join(root, '.git', 'journal')
+    const full = new OperationJournal(directory)
+    const other = await full.start({ kind: 'partialChange', sessionId: 'other', entryId: 'entry' }, null)
+    await full.complete(other, { type: 'file', contents: 'x'.repeat(128 * 1024 * 1024 - 400) })
+
+    sessions = new DiffSessionService({ localProvider: new LocalProvider(), gitProvider: new GitProvider() })
+    const session = await sessions.create({
+      kind: 'git', repoPath: root, repositoryRoot: root, selection: { kind: 'workingTree', initialScope: 'unstaged' },
+    }, { ignoreCase: false, ignoreWhitespace: false })
+    sessionId = session.sessionId
+    const entryId = session.entries.find((item) => item.scope === 'unstaged')!.id
+    const service = new PartialApplyService(sessions, origin === 'this run' ? full : new OperationJournal(directory))
+    const [hunk] = await service.listHunks(sessionId, entryId)
+    const { revision } = await sessions.openDocument({ kind: 'gitWorktree', sessionId, entryId })
+
+    await service.apply({
+      sessionId, entryId, operation: 'discard', selections: [{ fingerprint: hunk!.fingerprint }],
+      leftRevision: null, rightRevision: revision,
+    })
+    expect(await readFile(path, 'utf8')).toBe('one\n')
+    await service.undoLast(sessionId)
+    expect(await readFile(path, 'utf8')).toBe('changed\n')
+  })
+
+  it('stores the undo data before it changes the file, and undoes also when the journal cannot be saved after', async () => {
+    const path = join(root, 'file.txt')
+    await writeFile(path, 'one\n')
+    await runGit(root, ['add', '--', 'file.txt'])
+    await runGit(root, ['commit', '-m', 'initial'])
+    await writeFile(path, 'changed\n')
+    sessions = new DiffSessionService({ localProvider: new LocalProvider(), gitProvider: new GitProvider() })
+    const session = await sessions.create({
+      kind: 'git', repoPath: root, repositoryRoot: root, selection: { kind: 'workingTree', initialScope: 'unstaged' },
+    }, { ignoreCase: false, ignoreWhitespace: false })
+    const id = sessionId = session.sessionId
+    const entryId = session.entries.find((item) => item.scope === 'unstaged')!.id
+    const directory = join(root, '.git', 'journal')
+    const service = new PartialApplyService(sessions, new OperationJournal(directory))
+    const [hunk] = await service.listHunks(id, entryId)
+    const { revision } = await sessions.openDocument({ kind: 'gitWorktree', sessionId: id, entryId })
+    const discard = () => service.apply({
+      sessionId: id, entryId, operation: 'discard', selections: [{ fingerprint: hunk!.fingerprint }],
+      leftRevision: null, rightRevision: revision,
+    })
+    const diskFull = () => vi.spyOn(atomicFile, 'replaceFile').mockRejectedValue(new Error('disk full'))
+
+    let full = diskFull()
+    await expect(discard()).rejects.toThrow('disk full')
+    expect(await readFile(path, 'utf8')).toBe('changed\n')
+    full.mockRestore()
+
+    const save = sessions.saveDocument.bind(sessions)
+    vi.spyOn(sessions, 'saveDocument').mockImplementationOnce(async (request) => {
+      expect(await readFile(join(directory, 'operations.json'), 'utf8')).toContain('"contents":"changed\\n"')
+      const saved = await save(request)
+      full = diskFull()
+      return saved
+    })
+    await discard()
+    full.mockRestore()
+    expect(await readFile(path, 'utf8')).toBe('one\n')
+    await service.undoLast(id)
+    expect(await readFile(path, 'utf8')).toBe('changed\n')
+  })
+
+  /** Runs `change` after the journal was written and before the operation goes on. */
+  function changeAfterJournalWrite(change: () => Promise<unknown>) {
+    const start = OperationJournal.prototype.start
+    vi.spyOn(OperationJournal.prototype, 'start').mockImplementationOnce(async function (this: OperationJournal, ...args) {
+      const id = await start.apply(this, args)
+      await change()
+      return id
+    })
+  }
+
+  async function openWorkingTree(name: string, scope: string) {
+    sessions = new DiffSessionService({ localProvider: new LocalProvider(), gitProvider: new GitProvider() })
+    const session = await sessions.create({
+      kind: 'git', repoPath: root, repositoryRoot: root, selection: { kind: 'workingTree', initialScope: 'all' },
+    }, { ignoreCase: false, ignoreWhitespace: false })
+    const id = sessionId = session.sessionId
+    const entryId = session.entries.find((item) => item.scope === scope && item.path === name)!.id
+    const journal = new OperationJournal(join(root, '.git', 'journal'))
+    const service = new PartialApplyService(sessions, journal)
+    const hunks = await service.listHunks(id, entryId)
+    const target = { kind: scope === 'staged' ? 'gitIndex' as const : 'gitWorktree' as const, sessionId: id, entryId }
+    const { revision } = await sessions.openDocument(target)
+    const apply = (operation: 'stage' | 'unstage' | 'discard', hunk = 0) => service.apply({
+      sessionId: id, entryId, operation, selections: [{ fingerprint: hunks[hunk]!.fingerprint }],
+      leftRevision: null, rightRevision: revision,
+    })
+    return { apply, undo: () => service.undoLast(id), journal, service, id, entryId }
+  }
+
+  const lines = (first: string, last: string) =>
+    [first, ...Array.from({ length: 20 }, (_, index) => `line ${index}`), last, ''].join('\n')
+
+  async function commitLines(name: string) {
+    await writeFile(join(root, name), lines('one', 'two'))
+    await runGit(root, ['add', '--', name])
+    await runGit(root, ['commit', '-m', 'initial'])
+  }
+
+  it.each(['stage', 'unstage'] as const)('does not %s when another program staged during the journal write', async (operation) => {
+    const path = join(root, 'file.txt')
+    await commitLines('file.txt')
+    await writeFile(path, lines('ONE', 'two'))
+    if (operation === 'unstage') await runGit(root, ['add', '--', 'file.txt'])
+    const { apply, undo } = await openWorkingTree('file.txt', operation === 'stage' ? 'unstaged' : 'staged')
+    changeAfterJournalWrite(async () => {
+      await writeFile(path, lines('ONE', 'newer'))
+      await runGit(root, ['add', '--', 'file.txt'])
+    })
+
+    await expect(apply(operation)).rejects.toThrow('STALE_DOCUMENT')
+    await expect(undo()).rejects.toThrow('no operation to undo')
+    expect((await runGit(root, ['show', ':file.txt'])).stdout).toBe(lines('ONE', 'newer'))
+  })
+
+  it('does not stage an untracked file that changed during the journal write', async () => {
+    const path = join(root, 'new.txt')
+    await writeFile(path, 'one\n')
+    const { apply } = await openWorkingTree('new.txt', 'untracked')
+    changeAfterJournalWrite(() => writeFile(path, 'newer\n'))
+
+    await expect(apply('stage')).rejects.toThrow('STALE_DOCUMENT')
+    expect((await runGit(root, ['ls-files'])).stdout).toBe('')
+  })
+
+  async function openTwoChanges() {
+    await commitLines('file.txt')
+    await writeFile(join(root, 'file.txt'), lines('ONE', 'TWO'))
+    const staged = async () => (await runGit(root, ['show', ':file.txt'])).stdout
+    return { ...await openWorkingTree('file.txt', 'unstaged'), staged }
+  }
+
+  it('refuses a stage click that read the index before the click ahead of it staged', async () => {
+    const { apply, undo, journal, staged } = await openTwoChanges()
+    // The second click has read the index when it writes the journal. It goes on after the first one is done.
+    const start = journal.start.bind(journal)
+    let first: Promise<unknown> | undefined
+    let second: Promise<unknown> | undefined
+    let releaseFirst = () => {}
+    await new Promise<void>((secondWaits) => {
+      vi.spyOn(journal, 'start').mockImplementation(async (...args) => {
+        const id = await start(...args)
+        if (!second) {
+          second = apply('stage', 1)
+          second.catch(() => undefined)
+          await new Promise<void>((resolve) => { releaseFirst = resolve })
+        } else {
+          secondWaits()
+          releaseFirst()
+          await first
+        }
+        return id
+      })
+      first = apply('stage', 0)
+    })
+
+    await first
+    await expect(second).rejects.toThrow('STALE_DOCUMENT')
+    expect(await staged()).toBe(lines('ONE', 'two'))
+    await undo()
+    expect(await staged()).toBe(lines('one', 'two'))
+  })
+
+  it('accepts only one of two stage clicks that go on at the same moment', async () => {
+    const { apply, undo, journal, staged } = await openTwoChanges()
+    const start = journal.start.bind(journal)
+    let waiting = 0
+    let release = () => {}
+    const both = new Promise<void>((resolve) => { release = resolve })
+    vi.spyOn(journal, 'start').mockImplementation(async (...args) => {
+      const id = await start(...args)
+      if ((waiting += 1) === 2) release()
+      await both
+      return id
+    })
+
+    const results = await Promise.allSettled([apply('stage', 0), apply('stage', 1)])
+    expect(results.map((result) => result.status === 'rejected' ? result.reason.message : 'staged').sort())
+      .toEqual(['STALE_DOCUMENT', 'staged'])
+    await undo()
+    expect(await staged()).toBe(lines('one', 'two'))
+  })
+
+  it('undoes two stage clicks one by one when the second starts after the first', async () => {
+    const { service, id, entryId, undo, staged } = await openTwoChanges()
+    for (const expected of [lines('ONE', 'two'), lines('ONE', 'TWO')]) {
+      const [hunk] = await service.listHunks(id, entryId)
+      const { revision } = await sessions!.openDocument({ kind: 'gitWorktree', sessionId: id, entryId })
+      await service.apply({
+        sessionId: id, entryId, operation: 'stage', selections: [{ fingerprint: hunk!.fingerprint }],
+        leftRevision: null, rightRevision: revision,
+      })
+      expect(await staged()).toBe(expected)
+    }
+
+    await undo()
+    expect(await staged()).toBe(lines('ONE', 'two'))
+    await undo()
+    expect(await staged()).toBe(lines('one', 'two'))
+  })
+
+  it('does not wait for a comparison that hangs', async () => {
+    await writeFile(join(root, 'new.txt'), 'one\n')
+    const { apply, undo, service } = await openWorkingTree('new.txt', 'untracked')
+    const open = sessions!.openEntryForSearch.bind(sessions)
+    let release = () => {}
+    vi.spyOn(sessions!, 'openEntryForSearch').mockImplementationOnce(async (...args) => {
+      await new Promise<void>((resolve) => { release = resolve })
+      return open(...args)
+    })
+    const hanging = service.apply({
+      sessionId: 'dead network drive', entryId: 'entry', operation: 'stage', selections: [], leftRevision: null, rightRevision: null,
+    })
+
+    await apply('stage')
+    await undo()
+    release()
+    await expect(hanging).rejects.toThrow()
+  })
+
+  it.each(['once', 'from then on'])('undoes a discarded untracked file when the journal cannot be read %s', async (duration) => {
+    const path = join(root, 'new.txt')
+    const journalPath = join(root, '.git', 'journal', 'operations.json')
+    await writeFile(path, 'only copy\n')
+    const { apply, undo, journal } = await openWorkingTree('new.txt', 'untracked')
+    const complete = journal.complete.bind(journal)
+    vi.spyOn(journal, 'complete').mockImplementationOnce(async (...args) => {
+      const contents = await readFile(journalPath)
+      await rm(journalPath)
+      await mkdir(journalPath)
+      await complete(...args)
+      if (duration === 'once') {
+        await rm(journalPath, { recursive: true })
+        await writeFile(journalPath, contents)
+      }
+    })
+
+    await apply('discard')
+    await expect(readFile(path)).rejects.toThrow('ENOENT')
+    await undo()
+    expect(await readFile(path, 'utf8')).toBe('only copy\n')
+    await expect(undo()).rejects.toThrow(duration === 'once' ? 'no operation to undo' : /EISDIR|EPERM|EACCES/)
+  })
+
+  it('does not copy a change whose source changed during the journal write', async () => {
+    const [left, right] = [join(root, 'left.txt'), join(root, 'right.txt')]
+    await writeFile(left, 'left\n')
+    await writeFile(right, 'right\n')
+    sessions = new DiffSessionService({ localProvider: new LocalProvider() })
+    const session = await sessions.create({ kind: 'local', compareMode: 'file', leftPath: left, rightPath: right }, { ignoreCase: false, ignoreWhitespace: false })
+    const id = sessionId = session.sessionId
+    const entryId = session.entries[0]!.id
+    const service = new PartialApplyService(sessions, new OperationJournal(join(root, '.journal')))
+    const [hunk] = await service.listHunks(id, entryId)
+    const revision = async (side: 'left' | 'right') =>
+      (await sessions!.openDocument({ kind: 'local', sessionId: id, entryId, side })).revision
+    const request = {
+      sessionId: id, entryId, operation: 'applyLeftToRight' as const, selections: [{ fingerprint: hunk!.fingerprint }],
+      leftRevision: await revision('left'), rightRevision: await revision('right'),
+    }
+    changeAfterJournalWrite(() => writeFile(left, 'newer\n'))
+
+    await expect(service.apply(request)).rejects.toThrow('STALE_DOCUMENT')
+    expect(await readFile(right, 'utf8')).toBe('right\n')
+  })
+
+  it('keeps the undo of other comparisons when an untracked file cannot be discarded', async () => {
+    const path = join(root, 'new.txt')
+    await writeFile(path, 'one\n')
+    const { apply } = await openWorkingTree('new.txt', 'untracked')
+    const complete = vi.spyOn(OperationJournal.prototype, 'complete')
+    complete.mockClear()
+    changeAfterJournalWrite(() => writeFile(path, 'newer\n'))
+
+    await expect(apply('discard')).rejects.toThrow('STALE_DOCUMENT')
+    // Only complete() drops old entries.
+    expect(complete).not.toHaveBeenCalled()
+    complete.mockRestore()
+    expect(await readFile(path, 'utf8')).toBe('newer\n')
   })
 
   it('stages and discards an untracked file and undoes both', async () => {
@@ -128,9 +423,9 @@ describe('PartialApplyService integration', () => {
     await runGit(root, ['rm', '--cached', '-q', '--', 'new.txt'])
 
     // Without undo data the file must stay.
-    const complete = vi.spyOn(OperationJournal.prototype, 'complete').mockRejectedValueOnce(new Error('disk full'))
+    const start = vi.spyOn(OperationJournal.prototype, 'start').mockRejectedValueOnce(new Error('disk full'))
     await expect(apply('discard')).rejects.toThrow('disk full')
-    complete.mockRestore()
+    start.mockRestore()
     expect(await readFile(path, 'utf8')).toBe('one\n')
   })
 

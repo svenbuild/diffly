@@ -96,7 +96,20 @@ export class ConflictService {
       kind: 'conflictResolution',
       sessionId: request.sessionId,
       entryId: request.entryId,
-    })
+    }, undo)
+    try {
+      // The journal write can take long. Restoring below must not overwrite anything newer.
+      const current = await this.open(request.sessionId, request.entryId)
+      if (
+        !conflictRevisionsEqual(current.revision, request.expectedRevision) ||
+        JSON.stringify(await readWorkingSnapshot(path)) !== JSON.stringify(undo.working)
+      ) {
+        throw new Error('STALE_DOCUMENT')
+      }
+    } catch (error) {
+      await this.journal.fail(journalId).catch(() => undefined)
+      throw error
+    }
 
     try {
       const chosen = request.resolution.kind === 'side'
