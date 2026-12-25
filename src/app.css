@@ -311,8 +311,7 @@ button,
 input,
 select,
 .settings-screen-body,
-.setup-body,
-.file-browser {
+.setup-body {
   font-family: var(--ui-font, var(--font-ui));
 }
 
@@ -501,8 +500,6 @@ h2 {
 .app-bar-actions,
 .compare-actions,
 .compare-action-group,
-.inline-actions,
-.compare-options-anchor,
 .segmented-control,
 .nav-buttons,
 .picker-action-row {
@@ -553,14 +550,7 @@ h2 {
   border-left: 1px solid var(--toolbar-divider);
 }
 
-.app-identity,
-.compare-summary,
-.browser-title,
-.target-summary,
-.picker-pane-title,
-.pane-source,
-.viewer-source,
-.context-card {
+.app-identity {
   display: flex;
   flex-direction: column;
   gap: 3px;
@@ -669,27 +659,6 @@ button.window-control-close:active:not(:disabled) {
   justify-content: center;
 }
 
-.update-indicator.has-update {
-  border-color: var(--active-border);
-  background: var(--active-surface);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--active-border) 36%, transparent);
-  color: var(--active-text);
-}
-
-.update-indicator.error-state {
-  border-color: var(--danger-border);
-  background: var(--danger-bg);
-  color: var(--danger-text);
-}
-
-.update-indicator-badge {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 48px;
-  line-height: 1;
-}
-
 .settings-view {
   position: absolute;
   inset: 0;
@@ -732,13 +701,6 @@ button.window-control-close:active:not(:disabled) {
   height: 14px;
 }
 
-.review-mode-button[aria-pressed='true'] {
-  border-color: var(--active-border);
-  background: var(--active-surface);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--active-border) 36%, transparent);
-  color: var(--active-text);
-}
-
 .toolbar-svg-icon {
   display: block;
   flex: 0 0 auto;
@@ -754,28 +716,14 @@ button.window-control-close:active:not(:disabled) {
   height: 15px;
 }
 
-.review-mode-button,
 .settings-button {
   min-width: var(--control-height-md);
   padding: 0;
 }
 
 .toolbar-button,
-.toolbar-button-icon,
 .toolbar-back-button {
   flex: 0 0 auto;
-}
-
-.sr-only {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  padding: 0;
-  margin: -1px;
-  overflow: hidden;
-  clip: rect(0, 0, 0, 0);
-  white-space: nowrap;
-  border: 0;
 }
 
 .segmented-control {
@@ -792,8 +740,7 @@ button.window-control-close:active:not(:disabled) {
 }
 
 .secondary,
-.primary,
-.inline-actions button {
+.primary {
   min-height: var(--control-height-md);
   padding: 0 10px;
   font-size: 12px;
@@ -874,20 +821,14 @@ button.window-control-close:active:not(:disabled) {
 
 .error-banner,
 .pane-error,
-.message-card,
-.sidebar-panel,
-.picker-pane,
-.file-browser,
-.viewer,
-.context-card {
+.picker-pane {
   border: 1px solid var(--border);
   border-radius: 6px;
   background: var(--surface);
 }
 
 .error-banner,
-.pane-error,
-.message-card {
+.pane-error {
   padding: 12px 14px;
 }
 
@@ -899,22 +840,7 @@ button.window-control-close:active:not(:disabled) {
   border-color: var(--danger-border);
 }
 
-.picker-pane-title strong,
-.target-summary strong,
-.context-card strong,
-.pane-source strong,
-.viewer-source strong {
-  color: var(--panel-title);
-}
-
-.target-summary span,
-.context-card span,
-.pane-path {
-  color: var(--panel-meta);
-}
-
-.setup-body,
-.compare-context {
+.setup-body {
   padding: 6px 8px 0;
 }
 
@@ -973,14 +899,6 @@ button.window-control-close:active:not(:disabled) {
   font-size: 12px;
 }
 
-.setup-launcher-actions {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 10px;
-  min-width: 0;
-}
-
 .setup-compare-button {
   min-width: 104px;
 }
@@ -992,21 +910,4 @@ button.window-control-close:active:not(:disabled) {
 
 .setup-warning {
   color: var(--warning);
-}
-
-.setup-topbar-warning {
-  min-width: 0;
-  max-width: min(520px, 100%);
-  margin: 0;
-  padding: 5px 9px;
-  overflow: hidden;
-  border: 1px solid color-mix(in srgb, var(--warning) 72%, var(--border-strong));
-  border-radius: 7px;
-  background: color-mix(in srgb, var(--warning-bg) 76%, var(--surface));
-  color: color-mix(in srgb, var(--warning) 34%, var(--title));
-  font-size: 12px;
-  font-weight: 650;
-  line-height: 1.15;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
