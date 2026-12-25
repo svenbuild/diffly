@@ -196,3 +196,7 @@ function decodeRef(value: string) {
     return ''
   }
 }
+
+export function notationDots(notation: 'twoDot' | 'threeDot'): string {
+  return notation === 'threeDot' ? '...' : '..'
+}
