@@ -1,6 +1,7 @@
 import { watch, type FSWatcher } from 'node:fs'
 
 const WATCH_DEBOUNCE_MS = 120
+const MISSING_FILE_RETRY_MS = 1000
 
 interface WatchRecord {
   sessionId: string
@@ -26,16 +27,21 @@ export class DocumentWatchService {
       watcher.on('error', () => watcher.close())
       return watcher
     }
-    // A save replaces the file, and on Linux the watcher stays with the old one.
-    const renew = () => {
+    // A save replaces the file, and outside Windows the watcher stays with the old one.
+    const renew = (): boolean => {
       const previous = record.watcher
       try {
         record.watcher = start()
       } catch {
-        // The file is gone. The old watcher may still see it come back.
-        return
+        // The file is gone. Look for it until it comes back.
+        record.timeout = setTimeout(() => {
+          record.timeout = null
+          if (renew()) onChange()
+        }, MISSING_FILE_RETRY_MS)
+        return false
       }
       previous.close()
+      return true
     }
     const record: WatchRecord = { sessionId, watcher: start(), timeout: null }
     this.watches.set(id, record)

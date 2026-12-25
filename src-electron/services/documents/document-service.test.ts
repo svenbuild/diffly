@@ -236,6 +236,20 @@ describe('DocumentService watches', () => {
     documents.disposeSession(sessionId)
   })
 
+  it('reports changes again when a deleted file comes back later', async () => {
+    const { documents, changes, sessionId, path } = await watchedFile()
+    await rm(path)
+    await settle()
+    changes.length = 0
+    for (const text of ['back\n', 'changed after that\n']) {
+      await writeFile(path, text)
+      await expect.poll(() => changes.length, { timeout: 3000 }).toBeGreaterThan(0)
+      await settle()
+      changes.length = 0
+    }
+    documents.disposeSession(sessionId)
+  })
+
   it('does not call a file saved that another program overwrote at once', async () => {
     const { documents, sessionId, target, path } = await watchedFile()
     const { revision } = await documents.open(target)
