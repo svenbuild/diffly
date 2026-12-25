@@ -7,6 +7,7 @@
   import type { AppearanceSettings } from '../theme'
   import { buildPierreDiffUnsafeCss, resolvePierreDiffTheme } from '../theme/pierre'
   import { workspaceDocumentController } from './document-controller'
+  import { editorBaseline } from './editor-baseline'
   import type { WorkspaceDocumentState } from './document-store'
 
   export let state: WorkspaceDocumentState
@@ -146,7 +147,9 @@
       const editingLeft = state.document.target.kind === 'local' && state.document.target.side === 'left'
       baseline = {
         name: editingLeft ? diff.rightLabel : diff.leftLabel,
-        contents: editingLeft ? diff.text.rightText : diff.text.leftText,
+        contents: editingLeft
+          ? diff.text.rightText
+          : editorBaseline(diff.text, state.document.contents, state.document.target.kind === 'gitWorktree'),
         cacheKey: `${state.id}:comparison:${request}`,
         lang: documentLanguage(),
       }
