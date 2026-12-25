@@ -108,10 +108,13 @@ export class DocumentController {
     documentWorkspace.update((state) => {
       const current = state.documents.get(id)
       if (!current) return state
+      // The writer follows the format, so it must know about an added or removed last line break.
+      const format = { ...current.format, hasTrailingNewline: /[\r\n]$/.test(contents) }
       updated = {
         ...current,
         contents,
-        dirty: contents !== current.document.contents || !formatsEqual(current.format, current.document.format),
+        format,
+        dirty: contents !== current.document.contents || !formatsEqual(format, current.document.format),
         error: null,
         selections: editorState?.selections ?? current.selections,
         scrollTop: editorState?.scrollTop ?? current.scrollTop,

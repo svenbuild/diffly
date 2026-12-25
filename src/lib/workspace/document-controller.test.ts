@@ -69,6 +69,29 @@ describe('document switching', () => {
     })
     controller.dispose()
   })
+  it('saves a last line break that was added or removed', async () => {
+    vi.stubGlobal('window', { setTimeout, clearTimeout })
+    const formats: unknown[] = []
+    const api = {
+      open: async (item: DocumentTarget) => documentFor(item),
+      save: async (request: { format: { hasTrailingNewline: boolean } }) => {
+        formats.push(request.format.hasTrailingNewline)
+        return { ok: false, error: { code: 'READ_ONLY_SOURCE' } }
+      },
+      saveDraft: async () => {}, deleteDraft: async () => {},
+    } as unknown as ConstructorParameters<typeof DocumentController>[0]
+    const controller = new DocumentController(api)
+    const { id } = await controller.open(target('first'))
+    for (const contents of ['original\n', 'changed']) {
+      controller.updateContents(id, contents)
+      await controller.save(id)
+    }
+    controller.updateContents(id, 'original')
+
+    expect(formats).toEqual([true, false])
+    expect(get(documentWorkspace).documents.get(id)?.dirty).toBe(false)
+    controller.dispose()
+  })
   it('ends the saving state of every copy when saving one of them throws', async () => {
     vi.stubGlobal('window', { setTimeout, clearTimeout })
     const api = {
