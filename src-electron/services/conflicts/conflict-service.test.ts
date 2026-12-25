@@ -73,9 +73,45 @@ describe('ConflictService integration', () => {
       entryId: entry!.id,
       expectedRevision: conflict.revision,
       resolution: { kind: 'side', side: 'current' },
-    })).rejects.toThrow('could not be restored')
+    })).rejects.not.toThrow('could not be restored')
 
     expect(await readFile(path, 'utf8')).toBe('merged by hand\n')
+  })
+
+  it('says so when the conflict cannot be put back', async () => {
+    const { session, entry } = await openConflict()
+    const journal = new OperationJournal(join(root, '.journal'))
+    journal.complete = async () => {
+      await writeFile(join(root, '.git', 'index.lock'), '')
+      throw new Error('disk full')
+    }
+    const service = new ConflictService(sessions!, journal)
+    const conflict = await service.open(session.sessionId, entry!.id)
+
+    await expect(service.resolve({
+      sessionId: session.sessionId,
+      entryId: entry!.id,
+      expectedRevision: conflict.revision,
+      resolution: { kind: 'side', side: 'current' },
+    })).rejects.toThrow(/disk full.*could not be restored/s)
+  })
+
+  it('leaves later edits alone when undoing a resolution fails', async () => {
+    const { path, session, entry } = await openConflict()
+    const service = new ConflictService(sessions!, new OperationJournal(join(root, '.journal')))
+    const conflict = await service.open(session.sessionId, entry!.id)
+    await service.resolve({
+      sessionId: session.sessionId,
+      entryId: entry!.id,
+      expectedRevision: conflict.revision,
+      resolution: { kind: 'side', side: 'current' },
+    })
+    await writeFile(path, 'edited after resolving\n')
+    await writeFile(join(root, '.git', 'index.lock'), '')
+
+    await expect(service.undoResolution(session.sessionId)).rejects.toThrow()
+
+    expect(await readFile(path, 'utf8')).toBe('edited after resolving\n')
   })
 
   async function openConflict() {

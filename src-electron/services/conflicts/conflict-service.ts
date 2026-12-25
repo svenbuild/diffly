@@ -132,7 +132,13 @@ export class ConflictService {
       return this.sessions.refresh(request.sessionId)
     } catch (error) {
       let restoreError: unknown = null
-      await restoreConflict(undo).catch((reason: unknown) => { restoreError = reason })
+      // The file comes first: its text exists nowhere else, while Git still has the stages.
+      await restoreWorkingFile(undo).catch((reason: unknown) => { restoreError = reason })
+      await restoreIndex(undo).catch(async (reason: unknown) => {
+        // A locked index often refused the resolution too, then nothing is missing.
+        const current = await readUnmergedStages(undo.repositoryRoot, undo.path).catch(() => null)
+        if (JSON.stringify(current) !== JSON.stringify(undo.stages)) restoreError ??= reason
+      })
       await this.journal.fail(journalId).catch(() => undefined)
       if (restoreError) {
         throw new Error(
@@ -151,7 +157,9 @@ export class ConflictService {
     if (payload.state !== 'complete' || !isConflictUndoData(payload.data)) {
       throw new Error('Conflict operation journal is invalid.')
     }
-    await restoreConflict(payload.data)
+    // The index comes first: if it is locked, the file must stay as it is.
+    await restoreIndex(payload.data)
+    await restoreWorkingFile(payload.data)
     await this.journal.remove(entry.id)
     return this.sessions.refresh(sessionId)
   }
@@ -205,14 +213,16 @@ async function readWorkingSnapshot(path: string): Promise<ConflictUndoData['work
   }
 }
 
-async function restoreConflict(data: ConflictUndoData) {
-  // The file comes first: its text exists nowhere else, while Git still has the stages.
+async function restoreWorkingFile(data: ConflictUndoData) {
   const path = repositoryPath(data.repositoryRoot, data.path)
   if (data.working.exists) {
     await writeAtomic(path, Buffer.from(data.working.bytes, 'base64'), data.working.mode ?? 0o100644)
   } else {
     await rm(path, { force: true })
   }
+}
+
+async function restoreIndex(data: ConflictUndoData) {
   await runGit(data.repositoryRoot, ['update-index', '--force-remove', '--', data.path], { allowNonZeroExit: true })
   const indexInfo = data.stages.map((stage) =>
     `${stage.mode.toString(8)} ${stage.oid} ${stage.stage}\t${data.path}\n`
