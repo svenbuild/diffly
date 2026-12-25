@@ -601,6 +601,8 @@ test('creates, replies to, resolves, and reopens a persistent review thread', as
   await review.getByRole('button', { name: 'Resolve', exact: true }).click()
   await review.getByRole('combobox', { name: 'Filter review threads' }).selectOption('resolved')
   await review.getByRole('button', { name: 'Reopen', exact: true }).click()
+  // The thread leaves this list once it is saved as open.
+  await expect(review.getByText('No resolved threads.')).toBeVisible()
 
   await page.evaluate(() => window.diffly.workspaceLifecycle.respondToClose(true)).catch(() => undefined)
   await app.close().catch(() => undefined)

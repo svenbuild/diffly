@@ -13,14 +13,14 @@ concurrency:
   group: ci-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: true
 
+defaults:
+  run:
+    shell: bash
+
 jobs:
-  test:
-    name: Test (${{ matrix.os }})
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
-    runs-on: ${{ matrix.os }}
+  test-linux:
+    name: Test (ubuntu-latest)
+    runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
@@ -29,43 +29,111 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      - run: npm test
+      - name: Check, build and unit tests
+        run: node scripts/run-parallel.mjs check build test:unit
       - name: Ensure Electron binary
         run: node scripts/ensure-electron.mjs
-      - name: Electron E2E (Linux)
-        if: runner.os == 'Linux'
-        run: xvfb-run --auto-servernum npm run test:e2e
       - name: Electron E2E
-        if: runner.os != 'Linux'
-        run: npm run test:e2e
+        run: xvfb-run --auto-servernum npx playwright test --workers=3
 
+  # Only one job on Apple silicon: these runners are scarce, and each job waits in the queue by itself.
+  test-macos:
+    name: Test (macos-latest)
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Check, build and unit tests
+        run: node scripts/run-parallel.mjs check build test:unit
+      - name: Ensure Electron binary
+        run: node scripts/ensure-electron.mjs
+      - name: Electron E2E
+        run: npx playwright test
+
+  # Packages the Apple silicon app on an Intel runner, which has its own queue.
+  package-mac:
+    name: Package macOS app
+    runs-on: macos-15-intel
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - name: Package macOS app
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: false
+          # Ad hoc signing uses no secrets, so it is safe to run for pull requests.
+          CSC_FOR_PULL_REQUEST: true
+        run: npx electron-builder --mac dir --arm64 --publish never --config.npmRebuild=false
+      - name: Verify macOS code signature
+        run: |
+          for app in release/mac*/Diffly.app; do
+            codesign --verify --deep --strict --verbose=2 "$app"
+            codesign -dv "$app"
+          done
+
+  unit-windows:
+    name: Unit tests (windows-latest)
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Check and unit tests
+        run: node scripts/run-parallel.mjs check test:unit
+
+  # Split over machines: with two tests at a time on one Windows or macOS machine, some fail now and then.
+  e2e-windows:
+    name: Electron E2E (windows-latest, ${{ matrix.shard }}/3)
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Build and ensure Electron binary
+        run: |
+          npm run build & build=$!
+          node scripts/ensure-electron.mjs
+          wait $build
+      - name: Electron E2E
+        run: npx playwright test --shard=${{ matrix.shard }}/3
+
+  # The unit job already runs the type check on Windows.
   build:
     name: Build Electron app
     runs-on: windows-latest
     timeout-minutes: 20
-
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Setup Node
-        uses: actions/setup-node@v4
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
-
-      - name: Install dependencies
-        run: npm ci
-
-      - name: Check
-        run: npm run check
-
-      - name: Build
-        run: npm run build
-
+      - run: npm ci
+      - run: npm run build
       - name: Package Windows app
         run: node scripts/build-windows.mjs
-
       - name: Upload installer
         uses: actions/upload-artifact@v4
         with:
@@ -75,38 +143,3 @@ jobs:
             release/*.blockmap
             release/latest.yml
           retention-days: 7
-
-  package-mac:
-    name: Package macOS app
-    runs-on: macos-latest
-    timeout-minutes: 20
-
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Setup Node
-        uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-
-      - name: Install dependencies
-        run: npm ci
-
-      - name: Build
-        run: npm run build
-
-      - name: Package macOS app
-        env:
-          CSC_IDENTITY_AUTO_DISCOVERY: false
-          # Ad hoc signing uses no secrets, so it is safe to run for pull requests.
-          CSC_FOR_PULL_REQUEST: true
-        run: npx electron-builder --mac dir --publish never --config.npmRebuild=false
-
-      - name: Verify macOS code signature
-        run: |
-          for app in release/mac*/Diffly.app; do
-            codesign --verify --deep --strict --verbose=2 "$app"
-            codesign -dv "$app"
-          done
