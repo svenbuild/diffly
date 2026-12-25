@@ -1,9 +1,9 @@
-import { execFile } from 'node:child_process'
-import { mkdir, mkdtemp, open, readFile, rm, symlink, writeFile } from 'node:fs/promises'
+import { execFile, spawn } from 'node:child_process'
+import { mkdir, mkdtemp, open, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ComparisonSearchQuery, SearchMatch } from '../../../src/lib/search-types'
 import type { DiffSource } from '../../../src/lib/types'
 import { DiffSessionService } from '../diff/diff-session-service'
@@ -13,6 +13,11 @@ import { LocalProvider } from '../providers/local-provider'
 import { OperationJournal } from '../review/operation-journal'
 import { PartialApplyService } from '../review/partial-apply-service'
 import { SearchService } from './search-service'
+
+vi.mock('node:child_process', async (importActual) => {
+  const actual = await importActual<typeof import('node:child_process')>()
+  return { ...actual, spawn: vi.fn(actual.spawn) }
+})
 
 const git = promisify(execFile)
 const OPTIONS = { ignoreCase: false, ignoreWhitespace: false }
@@ -168,6 +173,95 @@ describe('searching a git working tree', () => {
     // Every preview equals the document that opening the match would show.
     expect(matches.map((match) => match.preview)).toEqual(contents)
     expect(new Set(contents)).toEqual(new Set(['token head', 'token index', 'token worktree', 'token new']))
+    sessions.dispose(sessionId)
+  })
+})
+
+describe('searching the changed lines of a git working tree', () => {
+  const git_ = (...args: string[]) => git('git', args, { cwd: root, windowsHide: true })
+  const write = (files: Record<string, string | Buffer>) =>
+    Promise.all(Object.entries(files).map(([name, contents]) => writeFile(join(root, name), contents)))
+
+  async function openChanges(head: Record<string, string | Buffer>, change: () => Promise<unknown>) {
+    await git_('init', '-q')
+    await git_('config', 'user.name', 'Test')
+    await git_('config', 'user.email', 'test@example.com')
+    await git_('config', 'core.autocrlf', 'false')
+    await write(head)
+    await git_('add', '.')
+    await git_('commit', '-q', '-m', 'first')
+    await change()
+    const sessions = new DiffSessionService({ localProvider: new LocalProvider(), gitProvider: new GitProvider() })
+    const { sessionId } = await sessions.create({
+      kind: 'git', repoPath: root, repositoryRoot: root, selection: { kind: 'workingTree', initialScope: 'all' },
+    }, OPTIONS)
+    return { sessions, sessionId, search: new SearchService(sessions) }
+  }
+
+  it('finds the same with and without the check that skips files without the text', async () => {
+    const lines = 'same\n'.repeat(20)
+    const utf16 = (text: string) => Buffer.from(`\ufeff${text}`, 'utf16le')
+    const { sessions, sessionId, search } = await openChanges({
+      'both.txt': 'word\nword head\n',
+      'crlf.txt': 'word\r\nb\r\n',
+      'data.bin': Buffer.from('word\0one'),
+      'deleted.txt': 'word deleted\n',
+      'none.txt': 'x\n',
+      'old-name.txt': `${lines}word old\n`,
+      'old-side.txt': 'word gone\nkeep\n',
+      'utf16.txt': utf16('word\nx\n'),
+    }, async () => {
+      await rename(join(root, 'old-name.txt'), join(root, 'new-name.txt'))
+      await write({ 'new-name.txt': `${lines}Word new\n`, 'both.txt': 'word\nword index\n' })
+      await git_('add', '-A')
+      await write({
+        'both.txt': 'word\nword worktree\n',
+        'crlf.txt': 'word\r\nswordfish\r\n',
+        'data.bin': Buffer.from('word\0two'),
+        'none.txt': 'y\n',
+        'old-side.txt': 'keep\n',
+        'untracked.txt': 'word untracked\n',
+        'utf16.txt': utf16('word\nword y\n'),
+      })
+      await rm(join(root, 'deleted.txt'))
+      if (process.platform !== 'win32') await symlink('word', join(root, 'link'))
+    })
+    // Git is asked about every file for a regular expression, so it shows what must be found.
+    const both = async (scope: ComparisonSearchQuery['scope'], options: Partial<ComparisonSearchQuery> = {}) => {
+      const [plain, regex] = await Promise.all([false, true].map((regex) =>
+        poll(search, sessionId, query('word', { ...options, scope, regex }))))
+      expect(plain).toEqual(regex)
+      return summarize(plain!.matches)
+    }
+    for (const scope of ['all', 'changed', 'added', 'deleted', 'context'] as const) {
+      for (const options of [{ caseSensitive: true }, { wholeWord: true }, { caseSensitive: true, wholeWord: true }]) {
+        await both(scope, options)
+      }
+    }
+
+    await both('all')
+    expect(new Set(await both('added'))).toEqual(new Set([
+      'both.txt right 2:0-4', 'crlf.txt right 2:1-5', 'new-name.txt right 21:0-4',
+    ]))
+    expect(new Set(await both('deleted'))).toEqual(new Set([
+      'both.txt left 2:0-4', 'deleted.txt left 1:0-4', 'old-name.txt left 21:0-4', 'old-side.txt left 1:0-4',
+    ]))
+    expect(new Set(await both('changed'))).toEqual(new Set([...await both('added'), ...await both('deleted')]))
+    expect(await both('context')).toContain('crlf.txt right 1:0-4')
+    sessions.dispose(sessionId)
+  })
+
+  it('asks Git only for the changed lines of files with the text', async () => {
+    const names = Array.from({ length: 12 }, (_, index) => `${index}.txt`)
+    const all = (text: string) => Object.fromEntries(names.map((name) => [name, `${text}\n`]))
+    const { sessions, sessionId, search } = await openChanges(all('old'), () =>
+      write({ ...all('new'), '3.txt': 'rare\n' }))
+    vi.mocked(spawn).mockClear()
+
+    // Every file is listed twice, in "all" and in "unstaged".
+    expect(summarize(await run(search, sessionId, query('rare', { scope: 'changed' }))))
+      .toEqual(['3.txt right 1:0-4', '3.txt right 1:0-4'])
+    expect(vi.mocked(spawn).mock.calls.filter(([, args]) => args.includes('diff'))).toHaveLength(2)
     sessions.dispose(sessionId)
   })
 })
@@ -388,16 +482,21 @@ function summarize(matches: SearchMatch[]) {
 }
 
 async function run(search: SearchService, sessionId: string, searchQuery: ComparisonSearchQuery) {
+  const { matches, error } = await poll(search, sessionId, searchQuery)
+  expect(error).toBeNull()
+  return matches
+}
+
+async function poll(search: SearchService, sessionId: string, searchQuery: ComparisonSearchQuery) {
   const { jobId } = search.start({ sessionId, query: searchQuery })
   const matches: SearchMatch[] = []
   while (true) {
     const batch = search.poll(jobId)
-    expect(batch.error).toBeNull()
     matches.push(...batch.matches)
     if (batch.done) {
       expect(batch.scannedDocuments).toBe(batch.totalDocuments)
       expect(batch.totalMatches).toBe(matches.length)
-      return matches
+      return { matches, error: batch.error }
     }
     await new Promise((resolve) => setTimeout(resolve, 2))
   }

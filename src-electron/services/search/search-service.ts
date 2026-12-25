@@ -160,6 +160,8 @@ export class SearchService {
       const load = async (descriptor: SearchDocumentDescriptor) => {
         try {
           const contents = await readText(descriptor.target)
+          // Asking Git for the changed lines costs far more than this check.
+          if (!mayMatch(contents)) return null
           const allowed = query.scope === 'all'
             ? null
             : await getLineScopes(this.sessions, lineScopes, sessionId, descriptor.entryId)
@@ -171,9 +173,9 @@ export class SearchService {
 
       for await (const [descriptor, loaded] of this.loadInOrder(documents, load)) {
         if (job.cancelled) return
-        if (loaded.error !== undefined) {
+        if (loaded?.error !== undefined) {
           job.error ??= loaded.error
-        } else if (mayMatch(loaded.contents)) {
+        } else if (loaded) {
           await this.collectMatches(job, query, descriptor, loaded.contents, loaded.allowed, matcher)
         }
         job.scannedDocuments += 1
