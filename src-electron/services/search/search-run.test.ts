@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process'
-import { mkdir, mkdtemp, open, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, open, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
@@ -296,6 +296,15 @@ describe('searching and replacing', () => {
     expect(await texts()).toEqual({ 'a.txt': ['x\n', 'prefix\n'] })
     await undo()
     expect(await texts()).toEqual({ 'a.txt': ['x\n', 'prefix\ncat'] })
+    sessions.dispose(sessionId)
+  })
+
+  it.skipIf(process.platform === 'win32')('replaces in ordinary files next to a link', async () => {
+    const { sessions, sessionId, replaceAll, texts } = await openWorkingTree({ 'a.txt': ['x\n', 'x\n', 'cat\n'] })
+    await symlink('a.txt', join(root, 'link'))
+    await sessions.refresh(sessionId)
+    expect(await replaceAll(query('cat'), 'owl')).toMatchObject({ ok: true })
+    expect(await texts()).toEqual({ 'a.txt': ['x\n', 'owl\n'] })
     sessions.dispose(sessionId)
   })
 

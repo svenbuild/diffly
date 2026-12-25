@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { stat } from 'node:fs/promises'
+import { lstat, stat } from 'node:fs/promises'
 import type {
   ApplyComparisonReplaceRequest,
   ComparisonSearchQuery,
@@ -73,10 +73,9 @@ export class SearchService {
     })
     for await (const [descriptor, needsDocument] of mayChange) {
       if (!needsDocument) continue
+      if (descriptor.target.kind === 'gitWorktree' && !await this.isFile(descriptor.target)) continue
       const document = await this.sessions.openDocument(descriptor.target)
       if (document.readOnly && descriptor.target.kind !== 'scratch') continue
-      // The file is missing on disk, and a replace must not create it.
-      if (descriptor.target.kind === 'gitWorktree' && document.revision.modifiedNs === null) continue
       const allowed = request.query.scope === 'all'
         ? null
         : await Promise.all(descriptor.entryIds.map((entryId) =>
@@ -214,6 +213,12 @@ export class SearchService {
       heldBytes -= size
       resume()
     }
+  }
+
+  /** False for a missing file, a link or a submodule. A replace leaves all of them alone. */
+  private async isFile(target: SearchDocumentDescriptor['target']) {
+    const path = this.sessions.resolveWatchPath(target)
+    return path !== null && (await lstat(path).catch(() => null))?.isFile() === true
   }
 
   private async documentBytes(target: SearchDocumentDescriptor['target']) {
