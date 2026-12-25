@@ -2332,6 +2332,11 @@
         entries: session.entries.length,
         sessionId: session.sessionId,
       })
+      // The editors belong to the old session, so text typed meanwhile would be lost with it.
+      if (hasUnsavedDocuments()) {
+        disposeDiffSessionQuietly(session.sessionId)
+        throw new Error('New unsaved changes were made. Reload again to continue.')
+      }
       const entries = session.entries
       const mappedSessionEntries = mapSessionDiffEntries(entries)
       const mappedEntries = (
@@ -2339,6 +2344,9 @@
           ? mappedSessionEntries
           : mappedSessionEntries.filter((entry) => entry.diffEntryScope === targetScope)
       )
+      // Only a reload passes the source that is already on screen. Read after the
+      // wait, so that a file selected in the meantime counts.
+      const keptPath = activeDiffSource === source ? selectedRelativePath : ''
       compareRevision += 1
       activeCompareOptions = { ...options }
       compareDirtyReason = null
@@ -2366,10 +2374,13 @@
       pulseCompareSurface()
       disposeDiffSessionQuietly(previousSessionId)
 
-      const nextEntry = defaultDirectoryEntry(directoryEntries)
-      if (nextEntry && isDiffableDirectoryEntry(nextEntry)) {
+      const keptEntry = directoryEntries.find((entry) => entry.relativePath === keptPath)
+      const nextEntry = keptEntry ?? defaultDirectoryEntry(directoryEntries)
+      const nextIsDiffable = isDiffableDirectoryEntry(nextEntry)
+      if (nextEntry && (keptEntry || nextIsDiffable)) {
         void selectEntry(nextEntry, compareRevision)
-      } else {
+      }
+      if (!nextIsDiffable) {
         finishCompareTiming('compare-ready-empty', {
           entries: mappedEntries.length,
           scope: targetScope ?? 'none',

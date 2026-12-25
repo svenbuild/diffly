@@ -97,6 +97,7 @@
     diffCache: 0,
   }
 
+  const firstRevision = revision
   let entriesSignature = ''
   let resolvedEntryStateRevision = -1
   let loadGeneration = 0
@@ -1080,6 +1081,14 @@
     finishCompareTimingOnNextFrame('directory-list-ready-empty', {
       entries: directoryEntries.length,
     })
+  }
+  // A reload does not have to redraw anything, so there it is enough that the selected
+  // file is loaded. The first comparison waits until its diff is drawn.
+  $: if (!loading && detailLoader.kind === 'diffSession' && revision !== firstRevision) {
+    const selectedEntry = entryByPath.get(selectedRelativePath)
+    if (selectedEntry && entryStateIsResolved(selectedEntry, entryStates.get(selectedRelativePath))) {
+      finishCompareTimingOnNextFrame('selected-entry-ready', { path: selectedRelativePath })
+    }
   }
   $: if (collapseAllRevision !== handledCollapseAllRevision) {
     handledCollapseAllRevision = collapseAllRevision

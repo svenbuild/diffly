@@ -31,7 +31,7 @@
   } from '../types'
   import type { SettingsSection, Side } from '../ui-types'
   import type { UpdateIndicatorState } from '../app/update-controller'
-  import type { CompareLoadingState } from '../app/compare-timing'
+  import { finishCompareTimingOnNextFrame, type CompareLoadingState } from '../app/compare-timing'
   import { createCodeZoomGestureState, resolveCodeZoomStep } from '../app/code-font-zoom'
   import UpdateIndicator from './UpdateIndicator.svelte'
   import {
@@ -148,6 +148,7 @@
   let editSurface: 'diff' | 'file' = 'diff'
   let editorOpenError = ''
   let requestedEditableKey = ''
+  let settledEditableKey = ''
   let reviewThreadCounts: Record<string, ReviewThreadCount> = {}
   let reviewThreadCountsSession = ''
   let reviewThreadCountsGeneration = 0
@@ -210,18 +211,31 @@
       void openSelectedDocument(editSide)
     }
   } else requestedEditableKey = ''
+  // The diff list ends the loading state, but it is not on screen in these modes.
+  $: if (
+    compareLoadingState.active &&
+    !loading &&
+    ($documentWorkspace.mode === 'resolve' ||
+      ($documentWorkspace.mode === 'edit' && settledEditableKey === editableKey))
+  ) finishCompareTimingOnNextFrame('editor-ready')
 
   async function openSelectedDocument(side: 'left' | 'right' = editSide) {
     const requestKey = requestedEditableKey
     const target = selectedDocumentTarget(side)
     editorOpenError = ''
-    if (!target) { editorOpenError = 'Select a text file to edit.'; return }
+    if (!target) {
+      editorOpenError = 'Select a text file to edit.'
+      settledEditableKey = requestKey
+      return
+    }
     try {
       await workspaceDocumentController.open(target)
     } catch (error) {
       if (requestKey === requestedEditableKey && $documentWorkspace.mode === 'edit') {
         editorOpenError = error instanceof Error ? error.message : 'Unable to open this file for editing.'
       }
+    } finally {
+      if (requestKey === requestedEditableKey) settledEditableKey = requestKey
     }
   }
 
@@ -694,6 +708,7 @@
     class:review-panel-open={showHunkReviewPanel}
     class:inline-review-active={reviewPanelOpen}
     class="compare-layout"
+    inert={compareLoadingState.active && $documentWorkspace.mode === 'edit'}
     on:wheel|nonpassive={handleCompareWheel}
     style:--compare-sidebar-width={mode === 'directory' ? `${compareSidebarWidth}px` : undefined}
     use:fileDropZone={{

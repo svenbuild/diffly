@@ -158,6 +158,158 @@ function selectedPath() {
   }).__difflyE2E.getState().selectedRelativePath)
 }
 
+test('keeps the selected file when the comparison is reloaded twice', async () => {
+  await writeChangedFiles(['a.txt', 'b.txt', 'c.txt'])
+  await launchGitWorkspace()
+  await selectFile('c.txt')
+
+  await reloadComparison()
+  expect(await selectedPath()).toBe('c.txt')
+  await reloadComparison()
+  expect(await selectedPath()).toBe('c.txt')
+  await selectFile('b.txt')
+})
+
+test('ends loading after a reload with the editor open and keeps unsaved text', async () => {
+  await writeChangedFiles(['a.txt', 'b.txt', 'c.txt'])
+  await launchGitWorkspace()
+  await selectFile('c.txt')
+  await page.getByRole('button', { name: 'Edit', exact: true }).click()
+  const editor = page.getByRole('region', { name: /Editing.*c.txt/ })
+  const text = editor.locator('[contenteditable="true"]').first()
+  await expect(text).toBeVisible()
+
+  await reloadComparison()
+  expect(await selectedPath()).toBe('c.txt')
+  await expect(text).toContainText('changed c.txt')
+
+  await text.click()
+  await page.keyboard.type('unsaved ')
+  await page.keyboard.press('F5')
+  const dialog = page.getByRole('dialog', { name: /Unsaved changes/ })
+  await dialog.getByRole('button', { name: 'Cancel', exact: true }).click()
+  await expect(text).toContainText('unsaved ')
+  expect(await readFile(join(root, 'c.txt'), 'utf8')).not.toContain('unsaved ')
+
+  await reloadComparison(async () => {
+    await page.keyboard.press('F5')
+    await dialog.getByRole('button', { name: 'Save All', exact: true }).click()
+  })
+  expect(await selectedPath()).toBe('c.txt')
+  await expect(text).toContainText('unsaved ')
+  expect(await readFile(join(root, 'c.txt'), 'utf8')).toContain('unsaved ')
+})
+
+test('accepts no text in the editor while the comparison reloads', async () => {
+  await writeChangedFiles(['a.txt', 'b.txt', 'c.txt'])
+  await launchGitWorkspace()
+  await selectFile('c.txt')
+  await page.getByRole('button', { name: 'Edit', exact: true }).click()
+  const text = page.getByRole('region', { name: /Editing.*c.txt/ }).locator('[contenteditable="true"]').first()
+  await text.click()
+
+  await reloadComparison(async () => {
+    await page.keyboard.press('F5')
+    await page.keyboard.insertText('typed too late')
+  })
+  await expect(text).toContainText('changed c.txt')
+  const dirty = () => page.evaluate(() =>
+    (window as unknown as { __difflyE2E: { getState(): { activeDocumentDirty: boolean } } }).__difflyE2E.getState().activeDocumentDirty)
+  expect(await dirty()).toBe(false)
+  await expect(page.getByRole('button', { name: /Save All/ })).toHaveCount(0)
+  await text.click()
+  await page.keyboard.type('typed after ')
+  expect(await dirty()).toBe(true)
+})
+
+test('keeps a staged and unstaged file in the Staged tab on reload', async () => {
+  await writeChangedFiles(['a.txt', 'b.txt', 'c.txt'])
+  await git(['add', '.'])
+  await writeFile(join(root, 'c.txt'), 'changed again\n')
+  await launchGitWorkspace()
+  const staged = page.getByRole('group', { name: 'Git scope' }).getByRole('button', { name: /^Staged/ })
+  await staged.click()
+  await selectFile('c.txt')
+
+  await reloadComparison()
+  expect(await selectedPath()).toBe('c.txt')
+  await expect(staged).toHaveAttribute('aria-pressed', 'true')
+})
+
+test('selects the first file on reload when the selected one has no changes any more', async () => {
+  await writeChangedFiles(['a.txt', 'b.txt', 'c.txt'])
+  await launchGitWorkspace()
+  await selectFile('b.txt')
+  await git(['checkout', '--', 'b.txt'])
+
+  await reloadComparison()
+  expect(await selectedPath()).toBe('a.txt')
+  await expect(page.getByRole('treeitem', { name: /b.txt/ })).toHaveCount(0)
+})
+
+test('ends loading after a reload when the selected file can no longer be shown as text', async () => {
+  await writeFile(join(root, 'a.txt'), 'new file\n')
+  await launchGitWorkspace()
+  await expect(page.locator('.compare-loading-overlay')).toHaveCount(0)
+  await writeFile(join(root, 'a.txt'), Buffer.from([0, 1, 2, 0, 255, 0]))
+
+  await reloadComparison()
+  expect(await selectedPath()).toBe('a.txt')
+  await expect(page.getByText('No text diff is available for this file.')).toBeVisible()
+})
+
+test('keeps the selected file of a commit on reload but not when it is opened again', async () => {
+  await writeChangedFiles(['a.txt', 'b.txt', 'c.txt'])
+  await git(['commit', '-am', 'change'])
+  await writeFile(join(root, 'c.txt'), 'working tree\n')
+  await launchGitWorkspace()
+  await page.getByRole('button', { name: 'Back', exact: true }).click()
+  await page.getByRole('button', { name: 'Advanced compare…' }).click()
+  await page.locator('.repository-input-row input').fill(root)
+  await page.locator('.repository-input-row input').press('Enter')
+  await page.getByRole('radio', { name: 'Single commit' }).check()
+  await page.getByRole('combobox', { name: 'Commit', exact: true }).fill('HEAD')
+  await page.getByRole('combobox', { name: 'Commit', exact: true }).press('Escape')
+  await page.getByRole('button', { name: 'Open diff', exact: true }).click()
+  await selectFile('c.txt')
+
+  await reloadComparison()
+  expect(await selectedPath()).toBe('c.txt')
+
+  await page.getByRole('button', { name: 'Back', exact: true }).click()
+  await page.getByRole('button', { name: 'Open diff', exact: true }).click()
+  await expect.poll(selectedPath).toBe('a.txt')
+})
+
+async function writeChangedFiles(names: string[]) {
+  for (const name of names) await writeFile(join(root, name), `base ${name}\n`)
+  await git(['add', '.'])
+  await git(['commit', '-m', 'base'])
+  for (const name of names) await writeFile(join(root, name), `changed ${name}\n`)
+}
+
+async function selectFile(name: string) {
+  await page.getByRole('treeitem', { name: new RegExp(name) }).click()
+  await expect.poll(selectedPath).toBe(name)
+}
+
+async function reloadComparison(reload = () => page.keyboard.press('F5')) {
+  // Watched in the page, because the loading screen of a small repository is gone at once.
+  await page.evaluate(() => {
+    const state = window as unknown as { loadingShown: boolean }
+    state.loadingShown = false
+    const observer = new MutationObserver(() => {
+      if (!document.querySelector('.compare-loading-overlay')) return
+      state.loadingShown = true
+      observer.disconnect()
+    })
+    observer.observe(document.body, { childList: true, subtree: true })
+  })
+  await reload()
+  await page.waitForFunction(() => (window as unknown as { loadingShown: boolean }).loadingShown)
+  await expect(page.locator('.compare-loading-overlay')).toHaveCount(0)
+}
+
 async function launchGitWorkspace() {
   const environment = { ...process.env }
   delete environment.ELECTRON_RUN_AS_NODE
