@@ -341,7 +341,8 @@ export class DocumentController {
     // A save ended during the read, so the read may hold the text from before it.
     if (latest.document !== current.document) return this.handleExternalChange(target)
     if (externalDocument && revisionsEqual(externalDocument.revision, latest.document.revision)) {
-      if (latest.externalChanged) this.patch(id, { externalChanged: false, externalDocument: null })
+      // A restored draft is offered the version that it is compared with.
+      if (latest.externalChanged && latest.externalDocument !== latest.document) this.patch(id, { externalChanged: false, externalDocument: null })
       return
     }
     if (externalDocument && !latest.dirty && !latest.saving) this.replaceExternal(id, externalDocument)

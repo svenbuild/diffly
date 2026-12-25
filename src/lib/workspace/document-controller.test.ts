@@ -364,6 +364,23 @@ describe('changes by other programs', () => {
     expect(state()).toMatchObject({ contents: 'typed', dirty: true, externalChanged: false, externalDocument: null })
     controller.dispose()
   })
+  it('are still reported for a restored draft when the file only got new permissions', async () => {
+    vi.stubGlobal('window', { setTimeout, clearTimeout })
+    const document = documentFor(target('first'))
+    const api = {
+      open: async () => ({ ...document, contents: 'foreign' }),
+      loadDraft: async () => ({
+        id: 'draft', target: document.target, contents: 'typed', format: document.format,
+        originalRevision: { ...document.revision, sha256: 'older' }, selections: [], scrollTop: 0,
+      }),
+      saveDraft: async () => ({ id: 'draft' }), deleteDraft: async () => {},
+    } as unknown as ConstructorParameters<typeof DocumentController>[0]
+    const controller = new DocumentController(api)
+    const restored = await controller.restoreDraft('draft', 'test')
+    await controller.handleExternalChange(target('first'))
+    expect(get(documentWorkspace).documents.get(restored!.id)).toMatchObject({ contents: 'typed', externalChanged: true })
+    controller.dispose()
+  })
   it('are still reported when Save All ends after them', async () => {
     vi.stubGlobal('window', { setTimeout, clearTimeout })
     let file = documentFor(target('first'))
