@@ -56,7 +56,7 @@ export function diffLineTokens(
   const ids = new Map<string, number>()
   const oldIds = toIds(oldLines, ids)
   const newIds = toIds(newLines, ids)
-  const steps = findSteps(oldIds, newIds, Date.now() + timeoutMs)
+  const steps = continueStepSearch(startStepSearch(oldIds, newIds), Date.now() + timeoutMs)
   if (steps === 'tooManySteps') {
     return originalDiff.call(lineDiff, oldLines, newLines, {})
   }
@@ -77,44 +77,63 @@ function toIds(lines: string[], ids: Map<string, number>) {
   return result
 }
 
-/** Returns the insertions (1) and deletions (0) of the chosen path in order. */
-function findSteps(
-  oldIds: Int32Array,
-  newIds: Int32Array,
-  abortAfter: number,
+/** Everything the walk needs to go on after a pause. */
+export function startStepSearch(oldIds: Int32Array, newIds: Int32Array, maxSteps = MAX_STEPS) {
+  const origin = oldIds.length + newIds.length + 1
+  return {
+    oldIds,
+    newIds,
+    maxSteps,
+    editLength: 0,
+    // Furthest old position per diagonal, like `bestPath` in the original.
+    furthest: new Int32Array(origin * 2 + 1).fill(NO_PATH),
+    // One bit per visited step, enough to walk back from the end of the path.
+    choices: new Uint8Array(1024),
+    choiceCount: 0,
+    rowOffsets: [0],
+    rowStarts: [0],
+    minDiagonal: -(oldIds.length + newIds.length),
+    maxDiagonal: oldIds.length + newIds.length,
+  }
+}
+
+/**
+ * Returns the insertions (1) and deletions (0) of the chosen path in order, or
+ * undefined at the time `pauseAt`. Another call then goes on from there.
+ */
+export function continueStepSearch(
+  search: ReturnType<typeof startStepSearch>,
+  pauseAt: number,
 ): Uint8Array | 'tooManySteps' | undefined {
+  const { oldIds, newIds, furthest, rowOffsets, rowStarts } = search
+  let { choices, choiceCount, minDiagonal, maxDiagonal } = search
   const oldLength = oldIds.length
   const newLength = newIds.length
   const origin = oldLength + newLength + 1
-  // Furthest old position per diagonal, like `bestPath` in the original.
-  const furthest = new Int32Array(origin * 2 + 1).fill(NO_PATH)
 
   let oldIndex = 0
-  while (oldIndex < oldLength && oldIndex < newLength && oldIds[oldIndex] === newIds[oldIndex]) {
-    oldIndex += 1
+  if (search.editLength === 0) {
+    while (oldIndex < oldLength && oldIndex < newLength && oldIds[oldIndex] === newIds[oldIndex]) {
+      oldIndex += 1
+    }
+    if (oldIndex >= oldLength && oldIndex >= newLength) {
+      return new Uint8Array(0)
+    }
+    furthest[origin] = oldIndex - 1
+    search.editLength = 1
   }
-  if (oldIndex >= oldLength && oldIndex >= newLength) {
-    return new Uint8Array(0)
-  }
-  furthest[origin] = oldIndex - 1
 
-  // One bit per visited step, enough to walk back from the end of the path.
-  let choices = new Uint8Array(1024)
-  let choiceCount = 0
-  const rowOffsets = [0]
-  const rowStarts = [0]
-  let minDiagonal = -(oldLength + newLength)
-  let maxDiagonal = oldLength + newLength
-
-  for (let editLength = 1; editLength <= oldLength + newLength; editLength += 1) {
-    if (Date.now() > abortAfter) {
+  for (let editLength = search.editLength; editLength <= oldLength + newLength; editLength += 1) {
+    // At least one row per call, however slow the clock makes it look.
+    if (editLength > search.editLength && Date.now() > pauseAt) {
+      Object.assign(search, { editLength, choices, choiceCount, minDiagonal, maxDiagonal })
       return undefined
     }
     const firstDiagonal = Math.max(minDiagonal, -editLength)
     let lastDiagonal = Math.min(maxDiagonal, editLength)
     rowOffsets.push(choiceCount)
     rowStarts.push(firstDiagonal)
-    if (choiceCount + editLength >= MAX_STEPS) {
+    if (choiceCount + editLength >= search.maxSteps) {
       return 'tooManySteps'
     }
     const neededBytes = ((choiceCount + editLength) >>> 3) + 1

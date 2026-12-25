@@ -268,9 +268,11 @@ function displayPath(path: string, oldPath: string | null, status: DiffEntryStat
   return path
 }
 
-function reconstructPatchText(patch: string): { left: string; right: string } | null {
+/** `addedLines` are the numbers of the lines that are not from the file. */
+export function reconstructPatchText(patch: string) {
   const left: string[] = []
   const right: string[] = []
+  const addedLines = { left: [] as number[], right: [] as number[] }
   const lines = patch.split(/\r?\n/)
   let inHunk = false
   let wroteAnyHunk = false
@@ -278,11 +280,11 @@ function reconstructPatchText(patch: string): { left: string; right: string } | 
   for (const line of lines) {
     if (line.startsWith('@@ ')) {
       if (wroteAnyHunk) {
-        left.push('')
-        right.push('')
+        addedLines.left.push(left.push(''))
+        addedLines.right.push(right.push(''))
       }
-      left.push(line)
-      right.push(line)
+      addedLines.left.push(left.push(line))
+      addedLines.right.push(right.push(line))
       inHunk = true
       wroteAnyHunk = true
       continue
@@ -314,6 +316,7 @@ function reconstructPatchText(patch: string): { left: string; right: string } | 
   return {
     left: left.join('\n'),
     right: right.join('\n'),
+    addedLines,
   }
 }
 

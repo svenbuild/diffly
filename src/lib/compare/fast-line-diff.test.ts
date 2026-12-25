@@ -1,6 +1,6 @@
 import { createTwoFilesPatch, diffLines, lineDiff } from 'diff'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { diffLineTokens, installFastLineDiff } from './fast-line-diff'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+import { continueStepSearch, diffLineTokens, installFastLineDiff, startStepSearch } from './fast-line-diff'
 
 const target = lineDiff as unknown as { diffWithOptionsObj: typeof original }
 const original = (lineDiff as unknown as {
@@ -70,6 +70,28 @@ describe('diffLineTokens', () => {
       expect(diffLineTokens(oldLines, newLines)).toEqual(originalChanges(oldLines, newLines))
     }
   })
+})
+
+it('finds the same steps when it pauses after every row', () => {
+  const random = createRandom(7)
+  const ids = () => Int32Array.from({ length: 200 }, () => Math.floor(random() * 20))
+  const [oldIds, newIds] = [ids(), ids()]
+  const now = vi.spyOn(Date, 'now')
+  try {
+    const search = startStepSearch(oldIds, newIds)
+    let pauses = 0
+    let steps: ReturnType<typeof continueStepSearch>
+    do {
+      now.mockReturnValueOnce(0).mockReturnValue(2)
+      steps = continueStepSearch(search, 1)
+      pauses += 1
+    } while (!steps)
+    now.mockReturnValue(0)
+    expect(pauses).toBeGreaterThan(50)
+    expect(steps).toEqual(continueStepSearch(startStepSearch(oldIds, newIds), 1))
+  } finally {
+    now.mockRestore()
+  }
 })
 
 describe('installFastLineDiff', () => {

@@ -26,6 +26,8 @@ export interface SearchMatch {
   startColumn: number
   endColumn: number
   preview: string
+  /** Found in the changed lines of an entry without a patch from Git. Replace All leaves it alone. */
+  withoutGitPatch?: true
 }
 
 export interface SearchBatch {

@@ -14,6 +14,7 @@ import type { DocumentService } from '../documents/document-service'
 import { NotARegularFileError } from '../documents/document-reader'
 import { revisionsEqual } from '../documents/document-revision'
 import type { OperationJournal } from '../review/operation-journal'
+import { createPatchlessLines, hasGitPatch, type SearchLines } from './patchless-lines'
 import { SearchJobStore, type SearchJob } from './search-job-store'
 import { createSearchMatcher, createTextFilter, pathMatchesFilter, replaceSearchMatches } from '../../../src/lib/search/search-matcher'
 
@@ -158,17 +159,23 @@ export class SearchService {
       const readText = this.sessions.createSearchReader(sessionId)
       const mayMatch = createTextFilter(query)
       const lineScopes = new Map<string, Promise<LineScopes>>()
+      const patchlessLines = createPatchlessLines(this.sessions, sessionId, documents, () => job.cancelled)
+      const unsearchedPaths = new Map<string, string>()
       const load = async (descriptor: SearchDocumentDescriptor) => {
         try {
           const contents = await readText(descriptor.target)
           // Asking Git for the changed lines costs far more than this check.
           if (!mayMatch(contents)) return null
-          const allowed = query.scope === 'all'
-            ? null
-            : await getLineScopes(this.sessions, lineScopes, sessionId, descriptor.entryId)
-          return { contents, allowed }
+          if (query.scope === 'all') return { contents, allowed: null }
+          if (hasGitPatch(this.sessions.getProviderEntry(sessionId, descriptor.entryId))) {
+            return { contents, allowed: await getLineScopes(this.sessions, lineScopes, sessionId, descriptor.entryId) }
+          }
+          const allowed = await patchlessLines.find(descriptor, contents)
+          return { contents, allowed, withoutGitPatch: true as const }
         } catch (error) {
           return { error: error instanceof Error ? error.message : String(error) }
+        } finally {
+          patchlessLines.release(descriptor.entryId)
         }
       }
 
@@ -176,11 +183,14 @@ export class SearchService {
         if (job.cancelled) return
         if (loaded?.error !== undefined) {
           job.error ??= loaded.error
+        } else if (loaded?.withoutGitPatch && !loaded.allowed) {
+          if (hasMatch(loaded.contents, matcher)) unsearchedPaths.set(descriptor.entryId, descriptor.path)
         } else if (loaded) {
-          await this.collectMatches(job, query, descriptor, loaded.contents, loaded.allowed, matcher)
+          await this.collectMatches(job, query, descriptor, loaded.contents, loaded.allowed, matcher, loaded.withoutGitPatch)
         }
         job.scannedDocuments += 1
       }
+      job.error = [job.error, unsearchedMessage(unsearchedPaths)].filter(Boolean).join(' ') || null
     } catch (error) {
       job.error ??= error instanceof Error ? error.message : String(error)
     } finally {
@@ -241,8 +251,9 @@ export class SearchService {
     query: ComparisonSearchQuery,
     descriptor: SearchDocumentDescriptor,
     contents: string,
-    allowed: LineScopes | null,
+    allowed: SearchLines | null,
     matcher: ReturnType<typeof createSearchMatcher>,
+    withoutGitPatch?: true,
   ) {
     for (const line of iterateLines(contents)) {
       if (job.cancelled) return
@@ -258,6 +269,7 @@ export class SearchService {
           startColumn: match.startColumn,
           endColumn: match.endColumn,
           preview: line.text.slice(0, 1000),
+          ...(withoutGitPatch && { withoutGitPatch }),
         }
         job.matches.push(result)
         job.totalMatches += 1
@@ -265,6 +277,23 @@ export class SearchService {
       }
     }
   }
+}
+
+function hasMatch(contents: string, matcher: ReturnType<typeof createSearchMatcher>) {
+  for (const line of iterateLines(contents)) {
+    if (matcher(line.text).length > 0) return true
+  }
+  return false
+}
+
+/** `pathsByEntry` has one path per entry, although the sides of a renamed file have two. */
+function unsearchedMessage(pathsByEntry: Map<string, string>) {
+  // An untracked file has one entry per tab.
+  const paths = new Set(pathsByEntry.values())
+  const [first] = paths
+  if (first === undefined) return null
+  const others = paths.size === 1 ? '' : ` and ${paths.size - 1} more ${paths.size === 2 ? 'file' : 'files'}`
+  return `${first}${others} could not be searched in this scope.`
 }
 
 /** Every document that a replace can write, once, with the ids of all entries that show it. */
@@ -365,7 +394,7 @@ export function parsePatchLineScopes(patch: string): LineScopes {
 }
 
 function lineAllowed(
-  scopes: LineScopes,
+  scopes: SearchLines,
   side: 'left' | 'right',
   line: number,
   scope: ComparisonSearchQuery['scope'],

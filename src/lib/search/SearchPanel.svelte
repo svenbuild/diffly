@@ -198,6 +198,7 @@
   {#if replaceError}<p class="workspace-search-error">{replaceError}</p>{/if}
   {#if replacePreview}
     <div class="replace-preview">
+      {#if $comparisonSearch.results.some((match) => match.withoutGitPatch)}<p>Replace All in this scope works only for tracked Git files.</p>{/if}
       <header><strong>{replacePreview.totalMatches} replacements in {replacePreview.files.length} files</strong></header>
       <div class="replace-files">
         {#each replacePreview.files as file (targetKey(file.target))}
@@ -234,7 +235,7 @@
 </aside>
 
 <style>
-  .workspace-search-panel { grid-row: 1; min-width: 0; min-height: 0; display: grid; grid-template-rows: auto auto auto auto minmax(0, 1fr); border-left: 1px solid var(--border-color); background: var(--panel-surface); }
+  .workspace-search-panel { grid-row: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; border-left: 1px solid var(--border-color); background: var(--panel-surface); }
   header, .workspace-search-input-row, .workspace-search-options { display: flex; align-items: center; gap: 6px; }
   header { justify-content: space-between; padding: 7px 10px; border-bottom: 1px solid var(--border-color); }
   header button { min-height: 24px; padding: 1px 8px; }
@@ -244,10 +245,11 @@
   .workspace-search-options { flex-wrap: wrap; color: var(--muted-text); font-size: 11px; }
   .workspace-search-summary, .workspace-search-error { margin: 0; padding: 5px 10px; color: var(--muted-text); font-size: 11px; }
   .workspace-search-error { color: var(--danger); }
-  .workspace-search-results { min-height: 0; overflow: auto; }
+  .workspace-search-results { flex: 1 1 0; min-height: 0; overflow: auto; }
   .workspace-search-results-spacer { position: relative; min-width: 0; }
   .workspace-search-results-window { position: absolute; inset: 0 0 auto; }
-  .replace-preview { display: grid; gap: 6px; max-height: 42%; padding: 8px; border-block: 1px solid var(--border-color); overflow: auto; }
+  .replace-preview { display: grid; gap: 6px; flex: none; max-height: 42%; padding: 8px; border-block: 1px solid var(--border-color); overflow: auto; }
+  .replace-preview p { margin: 0; color: var(--muted-text); font-size: 11px; }
   .replace-preview header { padding: 0; border: 0; }
   .replace-files { display: grid; gap: 4px; }
   .replace-files label { display: flex; align-items: flex-start; gap: 6px; }

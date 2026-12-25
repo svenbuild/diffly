@@ -8,10 +8,12 @@ import type { ComparisonSearchQuery, SearchMatch } from '../../../src/lib/search
 import type { DiffSource } from '../../../src/lib/types'
 import { DiffSessionService } from '../diff/diff-session-service'
 import { DocumentService } from '../documents/document-service'
+import { GithubProvider } from '../providers/github-provider'
 import { GitProvider } from '../providers/git-provider'
 import { LocalProvider } from '../providers/local-provider'
 import { OperationJournal } from '../review/operation-journal'
 import { PartialApplyService } from '../review/partial-apply-service'
+import { createPatchlessLines } from './patchless-lines'
 import { SearchService } from './search-service'
 
 vi.mock('node:child_process', async (importActual) => {
@@ -233,20 +235,21 @@ describe('searching the changed lines of a git working tree', () => {
       expect(plain).toEqual(regex)
       return summarize(plain!.matches)
     }
-    for (const scope of ['all', 'changed', 'added', 'deleted', 'context'] as const) {
-      for (const options of [{ caseSensitive: true }, { wholeWord: true }, { caseSensitive: true, wholeWord: true }]) {
-        await both(scope, options)
-      }
+    // Only the other scopes ask Git, twice per file. "changed" looks at both sides.
+    for (const options of [{ caseSensitive: true }, { wholeWord: true }, { caseSensitive: true, wholeWord: true }]) {
+      await both('all', options)
+      await both('changed', options)
     }
 
     await both('all')
-    expect(new Set(await both('added'))).toEqual(new Set([
-      'both.txt right 2:0-4', 'crlf.txt right 2:1-5', 'new-name.txt right 21:0-4',
+    const [added, deleted] = [await both('added'), await both('deleted')]
+    expect(new Set(added)).toEqual(new Set([
+      'both.txt right 2:0-4', 'crlf.txt right 2:1-5', 'new-name.txt right 21:0-4', 'untracked.txt right 1:0-4',
     ]))
-    expect(new Set(await both('deleted'))).toEqual(new Set([
+    expect(new Set(deleted)).toEqual(new Set([
       'both.txt left 2:0-4', 'deleted.txt left 1:0-4', 'old-name.txt left 21:0-4', 'old-side.txt left 1:0-4',
     ]))
-    expect(new Set(await both('changed'))).toEqual(new Set([...await both('added'), ...await both('deleted')]))
+    expect(new Set(await both('changed'))).toEqual(new Set([...added, ...deleted]))
     expect(await both('context')).toContain('crlf.txt right 1:0-4')
     sessions.dispose(sessionId)
   })
@@ -264,6 +267,166 @@ describe('searching the changed lines of a git working tree', () => {
     expect(vi.mocked(spawn).mock.calls.filter(([, args]) => args.includes('diff'))).toHaveLength(2)
     sessions.dispose(sessionId)
   })
+})
+
+describe('searching the changed lines without a patch from Git', () => {
+  const SCOPES = ['changed', 'added', 'deleted', 'context'] as const
+  const summarizeScopes = async (search: SearchService, sessionId: string, options: Partial<ComparisonSearchQuery> = {}) =>
+    Object.fromEntries(await Promise.all(SCOPES.map(async (scope) =>
+      [scope, summarize(await run(search, sessionId, query('word', { ...options, scope })))])))
+
+  async function openFolders(files: Record<string, [left: string | Buffer | null, right: string | Buffer | null]>) {
+    for (const [index, side] of ['left', 'right'].entries()) {
+      await mkdir(join(root, side))
+      for (const [name, texts] of Object.entries(files)) {
+        if (texts[index] !== null) await writeFile(join(root, side, name), texts[index]!)
+      }
+    }
+    const sessions = new DiffSessionService({ localProvider: new LocalProvider() })
+    const { sessionId } = await sessions.create({
+      kind: 'local', compareMode: 'directory', leftPath: join(root, 'left'), rightPath: join(root, 'right'),
+    }, OPTIONS)
+    return { sessions, sessionId, search: new SearchService(sessions) }
+  }
+
+  const FOLDER_FILES: Parameters<typeof openFolders>[0] = {
+    'both.txt': ['word same\nword left\n', 'word same\nword right\n'],
+    'left-only.txt': ['word\n', null],
+    'right-only.txt': [null, 'x\nword'],
+  }
+
+  it('finds them in a folder compare, on both sides and in files of one side', async () => {
+    const { search, sessionId } = await openFolders(FOLDER_FILES)
+    expect(await summarizeScopes(search, sessionId)).toEqual({
+      changed: ['both.txt left 2:0-4', 'both.txt right 2:0-4', 'left-only.txt left 1:0-4', 'right-only.txt right 2:0-4'],
+      added: ['both.txt right 2:0-4', 'right-only.txt right 2:0-4'],
+      deleted: ['both.txt left 2:0-4', 'left-only.txt left 1:0-4'],
+      context: ['both.txt left 1:0-4', 'both.txt right 1:0-4'],
+    })
+  })
+
+  it('offers nothing to replace in them, and marks them for the message', async () => {
+    const { search, sessionId } = await openFolders(FOLDER_FILES)
+    for (const scope of SCOPES) {
+      const matches = await run(search, sessionId, query('word', { scope }))
+      expect(matches.every((match) => match.withoutGitPatch)).toBe(true)
+      expect(await search.previewReplace({ sessionId, query: query('word', { scope }), replacement: 'owl' }))
+        .toEqual({ files: [], totalMatches: 0 })
+    }
+    expect((await run(search, sessionId, query('word'))).some((match) => match.withoutGitPatch)).toBe(false)
+  })
+
+  it('finds them in a GitHub compare with several hunks', async () => {
+    vi.stubGlobal('fetch', async () => new Response([
+      'diff --git a/file.txt b/file.txt',
+      '--- a/file.txt',
+      '+++ b/file.txt',
+      '@@ -10,3 +10,3 @@',
+      ' word same',
+      '-word old',
+      '+word new',
+      ' tail',
+      '@@ -50,2 +50,3 @@',
+      ' head',
+      '+word added',
+      ' tail',
+      'diff --git a/new.txt b/new.txt',
+      'new file mode 100644',
+      '--- /dev/null',
+      '+++ b/new.txt',
+      '@@ -0,0 +1 @@',
+      '+word',
+      '',
+    ].join('\n')))
+    try {
+      const sessions = new DiffSessionService({ localProvider: new LocalProvider(), githubProvider: new GithubProvider() })
+      const { sessionId } = await sessions.create({
+        kind: 'githubCompare', owner: 'o', repo: 'r', baseRef: 'a', headRef: 'b', notation: 'threeDot',
+        url: 'https://github.com/o/r/compare/a...b',
+      }, OPTIONS)
+      // The text holds the hunk headers too, so the line numbers are not those of the file.
+      expect(await summarizeScopes(new SearchService(sessions), sessionId)).toEqual({
+        changed: ['file.txt left 3:0-4', 'file.txt right 3:0-4', 'file.txt right 8:0-4', 'new.txt right 2:0-4'],
+        added: ['file.txt right 3:0-4', 'file.txt right 8:0-4', 'new.txt right 2:0-4'],
+        deleted: ['file.txt left 3:0-4'],
+        context: ['file.txt left 2:0-4', 'file.txt right 2:0-4'],
+      })
+      // Neither the headers nor the empty lines between two hunks are lines of the file.
+      for (const scope of SCOPES) {
+        expect(await run(new SearchService(sessions), sessionId, query('^@@|^$', { regex: true, scope }))).toEqual([])
+      }
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('names the files that are too big or too complex, or have single CR line breaks', async () => {
+    const lines = (prefix: string, count: number) =>
+      Array.from({ length: count }, (_, index) => `${prefix}${index}\n`).join('')
+    const { search, sessionId } = await openFolders({
+      // The search leaves out files over 1 MB that are on both sides, whatever the scope.
+      'big.txt': [`word\n${lines('left', 150_000)}`, null],
+      'complex.txt': [`word\n${lines('a', 60_000)}`, `word\n${lines('b', 60_000)}`],
+      'cr.txt': ['word\ra\n', 'word\rb\n'],
+      'other-big.txt': [null, lines('right', 150_000)],
+      'small.txt': ['word\n', 'x\n'],
+    })
+    const { matches, error } = await poll(search, sessionId, query('word', { scope: 'changed' }))
+    expect(summarize(matches)).toEqual(['small.txt left 1:0-4'])
+    expect(error).toBe('big.txt and 2 more files could not be searched in this scope.')
+  }, 60_000)
+
+  it('counts a renamed file once in the message', async () => {
+    vi.stubGlobal('fetch', async () => new Response([
+      'diff --git a/old.txt b/new.txt', 'similarity index 60%', 'rename from old.txt', 'rename to new.txt',
+      '--- a/old.txt', '+++ b/new.txt', '@@ -1,2 +1,2 @@', ' word\rsame', '-word a', '+word b', '',
+    ].join('\n')))
+    try {
+      const sessions = new DiffSessionService({ localProvider: new LocalProvider(), githubProvider: new GithubProvider() })
+      const { sessionId } = await sessions.create({
+        kind: 'githubCommit', owner: 'o', repo: 'r', commitRef: 'a', url: 'https://github.com/o/r/commit/a',
+      }, OPTIONS)
+      expect(await poll(new SearchService(sessions), sessionId, query('word', { scope: 'changed' })))
+        .toEqual({ matches: [], error: 'new.txt could not be searched in this scope.' })
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('does not use lines of another version of the file', async () => {
+    const { sessions, search, sessionId } = await openFolders({ 'a.txt': ['word\nx\n', 'word\ny\n'] })
+    const open = sessions.openEntryForSearch.bind(sessions)
+    vi.spyOn(sessions, 'openEntryForSearch').mockImplementation(async (...args) => {
+      const diff = await open(...args)
+      return { ...diff, text: { ...diff.text!, rightText: `new line\n${diff.text!.rightText}` } }
+    })
+    expect(await poll(search, sessionId, query('word', { scope: 'context' }))).toMatchObject({
+      matches: [{ side: 'left' }], error: 'a.txt could not be searched in this scope.',
+    })
+  })
+
+  it('frees the lines of a file after its last document, and lets a small search pass a slow one', async () => {
+    const slow = (prefix: string) => `word\n${Array.from({ length: 60_000 }, (_, index) => `${prefix}${index}\n`).join('')}`
+    const { search, sessionId, sessions } = await openFolders({
+      'slow.txt': [slow('a'), slow('b')],
+      'tiny.txt': ['word\n', 'x\n'],
+    })
+    const changed = query('word', { scope: 'changed' })
+    const { jobId } = search.start({ sessionId, query: { ...changed, pathFilter: 'slow.txt' } })
+    expect(await run(search, sessionId, { ...changed, pathFilter: 'tiny.txt' })).toHaveLength(1)
+    expect(search.poll(jobId).done).toBe(false)
+    search.cancel(jobId)
+
+    const entryId = sessions.listEntries(sessionId).find((entry) => entry.path === 'tiny.txt')!.id
+    const documents = sessions.listSearchDocuments(sessionId).filter((document) => document.entryId === entryId)
+    const open = vi.spyOn(sessions, 'openEntryForSearch')
+    const lines = createPatchlessLines(sessions, sessionId, documents, () => false)
+    for (const [document, calls] of [[documents[0]!, 1], [documents[1]!, 1], [documents[0]!, 2]] as const) {
+      await lines.find(document, 'word\n')
+      lines.release(entryId)
+      expect(open).toHaveBeenCalledTimes(calls)
+    }
+  }, 30_000)
 })
 
 describe('searching and replacing', () => {
@@ -360,7 +523,7 @@ describe('searching and replacing', () => {
       'both.txt': ['owl index\n', 'owl worktree\n'],
       'staged.txt': ['owl staged\n', 'owl staged\n'],
       'unstaged.txt': ['cat head\n', 'owl unstaged\n'],
-      // An untracked file has no patch and so no changed lines.
+      // A replace in changed lines needs a patch from Git.
       'new.txt': [null, scope === 'all' ? 'owl new\n' : 'cat new\n'],
     })
     await undo()
@@ -455,6 +618,19 @@ describe('searching and replacing', () => {
       await undo()
       expect(await texts()).toEqual(before)
     }
+    sessions.dispose(sessionId)
+  })
+
+  it('leaves a tracked file alone in which Git sees no difference', async () => {
+    const { sessions, sessionId, replaceAll, search, texts } = await openWorkingTree({
+      'a.txt': ['cat 1\ncat 2\n', 'cat 1\ncat 2\n', 'cat 1\r\ncat 2\r\n'],
+      'b.txt': ['cat\n', 'cat\n', 'cat b\n'],
+    })
+    await git_('config', 'core.autocrlf', 'true')
+    const changed = query('cat', { scope: 'changed' })
+    expect((await run(search, sessionId, changed)).filter((match) => match.path === 'a.txt')).toEqual([])
+    expect(await replaceAll(changed, 'owl')).toMatchObject({ ok: true })
+    expect(await texts()).toMatchObject({ 'a.txt': [expect.anything(), 'cat 1\r\ncat 2\r\n'], 'b.txt': ['cat\n', 'owl b\n'] })
     sessions.dispose(sessionId)
   })
 
