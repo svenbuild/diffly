@@ -1,4 +1,4 @@
-import { lstat, unlink } from 'node:fs/promises'
+import { lstat, readdir, unlink } from 'node:fs/promises'
 import { isAbsolute, relative, resolve, sep } from 'node:path'
 import type {
   CompareOptions,
@@ -598,6 +598,11 @@ async function stageGitWorkingTreeEntry(
   entry: Extract<ProviderEntryData, { kind: 'gitWorkingTree' }>,
 ) {
   const pathspecs = gitActionPathspecs(entry)
+  if (entry.status === 'deleted') {
+    // "git add" would also stage what is in a folder that has replaced the file.
+    await runGit(entry.repositoryRoot, ['update-index', '--force-remove', '--', ...pathspecs], GIT_ENTRY_OPTIONS)
+    return
+  }
   await runGit(entry.repositoryRoot, ['add', '--', ...pathspecs], GIT_ENTRY_OPTIONS)
 }
 
@@ -633,7 +638,27 @@ async function discardGitWorkingTreeEntry(
   }
 
   const pathspecs = gitActionPathspecs(entry)
+  if (entry.status !== 'modified') {
+    for (const path of pathspecs) await assertNothingInPlaceOf(entry.repositoryRoot, path)
+  }
   await runGit(entry.repositoryRoot, ['restore', '--worktree', '--', ...pathspecs], GIT_ENTRY_OPTIONS)
+}
+
+/** Git deletes without a warning whatever stands where it restores a deleted file. */
+async function assertNothingInPlaceOf(repositoryRoot: string, gitPath: string) {
+  const parts = gitPath.split('/')
+  for (let length = 1; length <= parts.length; length += 1) {
+    const path = parts.slice(0, length).join('/')
+    const absolutePath = resolveRepositoryRelativePath(repositoryRoot, path)
+    const info = await lstat(absolutePath).catch(() => null)
+    if (!info) return
+    const inPlace = length < parts.length
+      ? !info.isDirectory()
+      : info.isDirectory() && (await readdir(absolutePath)).length > 0
+    if (inPlace) {
+      throw new Error(`"${gitPath}" cannot be restored, because "${path}" is in its place now. Move that away first.`)
+    }
+  }
 }
 
 function gitActionPathspecs(entry: { path: string; oldPath: string | null }) {

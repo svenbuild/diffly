@@ -219,6 +219,64 @@ describe('git compare flow', () => {
     expect(await readFile(join(repoPath, 'i.ts'), 'utf8')).toBe('other work\n')
   }, 15000)
 
+  it.each([
+    ['a folder with a new file', 'foo', 'foo/bar'],
+    ['a folder with an ignored file', 'foo', 'foo/ignored'],
+    ['a folder with another repository', 'foo', 'foo/.git/config'],
+    ['a file in place of its folder', 'dir/foo', 'dir'],
+  ])('does not discard a deleted file when that would delete %s', async (_name, path, untracked) => {
+    const repoPath = await createRepo()
+    await mkdir(join(repoPath, 'dir'))
+    await commitFile(repoPath, '.gitignore', 'ignored\n')
+    await commitFile(repoPath, path, 'base\n')
+    await rm(join(repoPath, path.split('/')[0]!), { recursive: true })
+    await mkdir(join(repoPath, untracked, '..'), { recursive: true })
+    await writeFile(join(repoPath, untracked), 'mine\n')
+
+    const service = createService()
+    for (const scope of ['all', 'unstaged'] as const) {
+      const session = await service.create(gitWorkingTreeSource(repoPath), options)
+      const entry = findSessionEntry(session.entries, scope, path)
+      await expect(service.applyGitWorkingTreeAction(session.sessionId, entry.id, 'discard'))
+        .rejects.toThrow('is in its place now')
+      expect(await readFile(join(repoPath, untracked), 'utf8')).toBe('mine\n')
+    }
+  }, 15000)
+
+  it('discards a deleted file whose folder is gone or empty', async () => {
+    const repoPath = await createRepo()
+    await mkdir(join(repoPath, 'dir'))
+    for (const path of ['dir/one', 'two']) {
+      await commitFile(repoPath, path, 'base\n')
+      await rm(join(repoPath, path))
+    }
+    await rm(join(repoPath, 'dir'), { recursive: true })
+    await mkdir(join(repoPath, 'two'))
+
+    const service = createService()
+    for (const path of ['dir/one', 'two']) {
+      const session = await service.create(gitWorkingTreeSource(repoPath), options)
+      const entry = findSessionEntry(session.entries, 'unstaged', path)
+      await service.applyGitWorkingTreeAction(session.sessionId, entry.id, 'discard')
+      expect(normalizeLineEndings(await readFile(join(repoPath, path), 'utf8'))).toBe('base\n')
+    }
+  }, 15000)
+
+  it('stages only the deletion when a folder has replaced the file', async () => {
+    const repoPath = await createRepo()
+    await commitFile(repoPath, 'foo', 'base\n')
+    await rm(join(repoPath, 'foo'))
+    await mkdir(join(repoPath, 'foo'))
+    await writeFile(join(repoPath, 'foo', 'bar'), 'mine\n')
+
+    const service = createService()
+    const session = await service.create(gitWorkingTreeSource(repoPath), options)
+    const entry = findSessionEntry(session.entries, 'unstaged', 'foo')
+    await service.applyGitWorkingTreeAction(session.sessionId, entry.id, 'stage')
+
+    expect(await gitOutput(repoPath, ['status', '--porcelain'])).toBe('D  foo\n?? foo/\n')
+  }, 15000)
+
   it('discards untracked files without cleaning directories', async () => {
     const repoPath = await createRepo()
     await writeFile(join(repoPath, 'new.txt'), 'untracked\n')
