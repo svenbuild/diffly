@@ -3,6 +3,9 @@ import { openConflict, resolveConflict, saveDocumentDraft, undoConflictResolutio
 import type { ConflictDocument } from '../conflict-types'
 import { conflictStore, emptyConflictState } from './conflict-store'
 
+export const STARTED_RESOLUTION_MESSAGE =
+  'The conflict has a started resolution. Finish it or press Reset first.'
+
 export class ConflictController {
   private openGeneration = 0
 

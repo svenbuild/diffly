@@ -9,7 +9,8 @@
   import ConflictManualEditor from './ConflictManualEditor.svelte'
 
   export let sessionId: string
-  export let entryId: string
+  /** Null while a file without a conflict is selected and a started resolution stays open. */
+  export let entryId: string | null
   export let selectedPath: string
   export let appearanceSettings: AppearanceSettings
   export let resolvedThemeMode: 'light' | 'dark'
@@ -32,7 +33,7 @@
   // A started resolution stays on screen until it is resolved or reset, also when another
   // conflict is selected.
   $: started = Boolean($conflictStore) && workspaceConflictController.hasStartedResolution()
-  $: if (!started && (sessionId !== openedSessionId || entryId !== openedEntryId)) {
+  $: if (!started && entryId && (sessionId !== openedSessionId || entryId !== openedEntryId)) {
     void openConflict(sessionId, entryId)
   }
 

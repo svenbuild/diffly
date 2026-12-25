@@ -45,7 +45,8 @@
   import { comparisonSearch, type SearchResult } from '../search/search-store'
   import { matchInEntries, workspaceSearchController } from '../search/search-controller'
   import ReviewWorkspacePanel from '../review/ReviewWorkspacePanel.svelte'
-  import { workspaceConflictController } from '../conflicts/conflict-controller'
+  import { STARTED_RESOLUTION_MESSAGE, workspaceConflictController } from '../conflicts/conflict-controller'
+  import { conflictStore } from '../conflicts/conflict-store'
   import { listReviewThreadCounts, undoWorkspaceOperation } from '../api'
   import { fileDropZone } from '../app/file-drop'
   import type { ReviewThreadCount } from '../review-types'
@@ -197,7 +198,15 @@
       ? 'git' as const
       : 'readOnly' as const
 
+  // The conflict view stays on screen while it holds a started resolution, or that would be lost.
+  $: selectedConflictId = selectedEntry?.diffEntryStatus === 'conflicted' ? selectedEntryId : null
+  $: conflictStarted = Boolean($conflictStore) && workspaceConflictController.hasStartedResolution()
+
   function selectWorkspaceMode(nextMode: 'review' | 'edit' | 'resolve') {
+    if ($documentWorkspace.mode === 'resolve' && nextMode !== 'resolve' && conflictStarted) {
+      resolutionError = STARTED_RESOLUTION_MESSAGE
+      return
+    }
     if (nextMode !== 'edit') workspaceDocumentController.cancelPendingOpen()
     setWorkspaceMode(nextMode)
     if (nextMode !== 'review') reviewPanelOpen = false
@@ -768,12 +777,12 @@
       />
     {:else if $documentWorkspace.mode === 'edit'}
       <section class="compare-viewer"><div class="compare-viewer-state">Opening editable diff…</div></section>
-    {:else if $documentWorkspace.mode === 'resolve' && activeDiffSessionId && selectedEntryId && selectedEntry?.diffEntryStatus === 'conflicted'}
+    {:else if $documentWorkspace.mode === 'resolve' && activeDiffSessionId && (selectedConflictId || conflictStarted)}
       {#if MergeConflictViewerComponent}
         <svelte:component
           this={MergeConflictViewerComponent}
           sessionId={activeDiffSessionId}
-          entryId={selectedEntryId}
+          entryId={selectedConflictId}
           selectedPath={selectedRelativePath}
           {appearanceSettings}
           {resolvedThemeMode}

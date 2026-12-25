@@ -439,7 +439,7 @@ test('keeps a started resolution while another conflict is selected', async () =
   await expect(viewer.getByText('0 of 1 conflicts resolved')).toBeVisible()
 })
 
-test('keeps a started resolution while a file without a conflict or another mode is selected', async () => {
+test('keeps a started resolution while a file without a conflict, another mode or Back is clicked', async () => {
   await createConflict(join(root, 'a.txt'))
   await writeFile(join(root, 'new.txt'), 'new\n')
   await launchGitWorkspace()
@@ -453,6 +453,8 @@ test('keeps a started resolution while a file without a conflict or another mode
   await expect(viewer.getByText('Finish or reset this conflict to open new.txt')).toBeVisible()
   await page.getByRole('button', { name: 'Edit', exact: true }).click()
   await expect(page.locator('.error-banner')).toContainText('started resolution')
+  await page.getByRole('button', { name: 'Back', exact: true }).click()
+  await expect(page.locator('.error-banner')).toContainText('started resolution')
   await selectFile('a.txt')
   await expect(viewer.getByText('1 of 1 conflicts resolved')).toBeVisible()
 
@@ -464,7 +466,7 @@ test('keeps a started resolution while a file without a conflict or another mode
   await expect(viewer.getByText('0 of 1 conflicts resolved')).toBeVisible()
 })
 
-test('keeps a review comment that was typed right before a reload or Back', async () => {
+test('keeps a review comment that was typed right before a reload', async () => {
   await writeChangedFiles(['a.txt'])
   await launchGitWorkspace()
   const openComments = async () => {
