@@ -1,4 +1,4 @@
-import type { ComparisonSearchQuery } from '../../../src/lib/search-types'
+import type { ComparisonSearchQuery } from '../search-types'
 
 const MAX_REGEX_LENGTH = 256
 const MAX_MATCHES_PER_LINE = 10_000

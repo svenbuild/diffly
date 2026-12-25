@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import type { ComparisonSearchQuery } from '../../../src/lib/search-types'
+import type { ComparisonSearchQuery } from '../search-types'
 import { createSearchMatcher, pathMatchesFilter, replaceSearchMatches, validateSafeRegex } from './search-matcher'
 
 const query: ComparisonSearchQuery = {

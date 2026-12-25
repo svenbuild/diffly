@@ -13,7 +13,7 @@ import type { DocumentService } from '../documents/document-service'
 import { revisionsEqual } from '../documents/document-revision'
 import type { OperationJournal } from '../review/operation-journal'
 import { SearchJobStore, type SearchJob } from './search-job-store'
-import { createSearchMatcher, createTextFilter, pathMatchesFilter, replaceSearchMatches } from './search-matcher'
+import { createSearchMatcher, createTextFilter, pathMatchesFilter, replaceSearchMatches } from '../../../src/lib/search/search-matcher'
 
 const READ_AHEAD_DOCUMENTS = 16
 const READ_AHEAD_BYTES = 64 * 1024 * 1024
