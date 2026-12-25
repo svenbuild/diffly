@@ -1,3 +1,4 @@
+import { clamp, mixHex, parseHexColor, rgbToHex, scaleByContrast } from './color'
 import {
   applyOverrides,
   createThemeTokens,
@@ -355,55 +356,18 @@ function normalizeThemeOverrides(input: ThemeOverrides | null | undefined): Them
   return sanitizeOverrideEntries({ ...(input ?? {}) })
 }
 
+const COLOR_OVERRIDE_KEYS = [
+  'accent', 'surface', 'ink', 'diffAdded',
+  'diffRemoved', 'skill', 'background', 'raisedSurface',
+  'overlay', 'mutedText', 'border', 'input',
+] as const
+
 function sanitizeOverrideEntries(input: ThemeOverrides): ThemeOverrides {
   const next: ThemeOverrides = {}
 
-  if (isHexColor(input.accent)) {
-    next.accent = normalizeHexColor(input.accent)
-  }
-
-  if (isHexColor(input.surface)) {
-    next.surface = normalizeHexColor(input.surface)
-  }
-
-  if (isHexColor(input.ink)) {
-    next.ink = normalizeHexColor(input.ink)
-  }
-
-  if (isHexColor(input.diffAdded)) {
-    next.diffAdded = normalizeHexColor(input.diffAdded)
-  }
-
-  if (isHexColor(input.diffRemoved)) {
-    next.diffRemoved = normalizeHexColor(input.diffRemoved)
-  }
-
-  if (isHexColor(input.skill)) {
-    next.skill = normalizeHexColor(input.skill)
-  }
-
-  if (isHexColor(input.background)) {
-    next.background = normalizeHexColor(input.background)
-  }
-
-  if (isHexColor(input.raisedSurface)) {
-    next.raisedSurface = normalizeHexColor(input.raisedSurface)
-  }
-
-  if (isHexColor(input.overlay)) {
-    next.overlay = normalizeHexColor(input.overlay)
-  }
-
-  if (isHexColor(input.mutedText)) {
-    next.mutedText = normalizeHexColor(input.mutedText)
-  }
-
-  if (isHexColor(input.border)) {
-    next.border = normalizeHexColor(input.border)
-  }
-
-  if (isHexColor(input.input)) {
-    next.input = normalizeHexColor(input.input)
+  for (const key of COLOR_OVERRIDE_KEYS) {
+    const color = input[key]
+    if (isHexColor(color)) next[key] = normalizeHexColor(color)
   }
 
   if (typeof input.contrast === 'number' && Number.isFinite(input.contrast)) {
@@ -600,47 +564,6 @@ function relativeLuminance(value: { r: number; g: number; b: number }): number {
   }
 
   return 0.2126 * toLinear(value.r) + 0.7152 * toLinear(value.g) + 0.0722 * toLinear(value.b)
-}
-
-function mixHex(left: string, right: string, amount: number): string {
-  const clamped = clamp(amount, 0, 1)
-  const leftRgb = parseHexColor(left)
-  const rightRgb = parseHexColor(right)
-
-  return rgbToHex({
-    r: Math.round(leftRgb.r + (rightRgb.r - leftRgb.r) * clamped),
-    g: Math.round(leftRgb.g + (rightRgb.g - leftRgb.g) * clamped),
-    b: Math.round(leftRgb.b + (rightRgb.b - leftRgb.b) * clamped),
-  })
-}
-
-function parseHexColor(value: string): { r: number; g: number; b: number } {
-  const normalized = value.trim().replace(/^#/, '')
-  if (normalized.length !== 6) {
-    throw new Error(`Expected a 6-digit hex color, received "${value}"`)
-  }
-
-  return {
-    r: Number.parseInt(normalized.slice(0, 2), 16),
-    g: Number.parseInt(normalized.slice(2, 4), 16),
-    b: Number.parseInt(normalized.slice(4, 6), 16),
-  }
-}
-
-function rgbToHex(value: { r: number; g: number; b: number }): string {
-  return `#${toHex(value.r)}${toHex(value.g)}${toHex(value.b)}`
-}
-
-function toHex(value: number): string {
-  return value.toString(16).padStart(2, '0')
-}
-
-function clamp(value: number, min: number, max: number): number {
-  return Math.min(max, Math.max(min, value))
-}
-
-function scaleByContrast(contrastScale: number, low: number, high: number): number {
-  return low + (high - low) * clamp(contrastScale, 0, 1)
 }
 
 function normalizeCustomThemes(input: ThemeDefinition[] | undefined): ThemeDefinition[] {
