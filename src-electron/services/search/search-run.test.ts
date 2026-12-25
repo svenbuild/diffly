@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process'
-import { mkdir, mkdtemp, open, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, open, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
@@ -7,8 +7,11 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { ComparisonSearchQuery, SearchMatch } from '../../../src/lib/search-types'
 import type { DiffSource } from '../../../src/lib/types'
 import { DiffSessionService } from '../diff/diff-session-service'
+import { DocumentService } from '../documents/document-service'
 import { GitProvider } from '../providers/git-provider'
 import { LocalProvider } from '../providers/local-provider'
+import { OperationJournal } from '../review/operation-journal'
+import { PartialApplyService } from '../review/partial-apply-service'
 import { SearchService } from './search-service'
 
 const git = promisify(execFile)
@@ -213,6 +216,52 @@ describe('searching and replacing', () => {
     expect(await preview({ caseSensitive: true })).toEqual([['a.txt', 1, 'owl\n'], ['b.txt', 1, 'Cat owl\n']])
     expect(await preview({ text: '^c.t$', regex: true })).toEqual([['a.txt', 1, 'owl\n']])
     expect(await preview({ text: 'missing' })).toEqual([])
+  })
+
+  it.each(['all', 'changed'] as const)('replaces in every kind of working tree file, writes each once and undoes it (%s)', async (scope) => {
+    await git_('init', '-q')
+    await git_('config', 'user.name', 'Test')
+    await git_('config', 'user.email', 'test@example.com')
+    await git_('config', 'core.autocrlf', 'false')
+    const names = ['both.txt', 'staged.txt', 'unstaged.txt']
+    for (const name of names) await writeFile(join(root, name), 'cat head\n')
+    await git_('add', '.')
+    await git_('commit', '-q', '-m', 'first')
+    await writeFile(join(root, 'both.txt'), 'cat index\n')
+    await writeFile(join(root, 'staged.txt'), 'cat staged\n')
+    await git_('add', '.')
+    await writeFile(join(root, 'both.txt'), 'cat worktree\n')
+    await writeFile(join(root, 'unstaged.txt'), 'cat unstaged\n')
+    await writeFile(join(root, 'new.txt'), 'cat new\n')
+    const texts = async () => ({
+      worktree: await Promise.all([...names, 'new.txt'].map((name) => readFile(join(root, name), 'utf8'))),
+      index: await Promise.all(names.map(async (name) => (await git_('show', `:${name}`)).stdout)),
+    })
+    const before = await texts()
+
+    const sessions = new DiffSessionService({ localProvider: new LocalProvider(), gitProvider: new GitProvider() })
+    const { sessionId } = await sessions.create({
+      kind: 'git', repoPath: root, repositoryRoot: root, selection: { kind: 'workingTree', initialScope: 'all' },
+    }, OPTIONS)
+    const journal = new OperationJournal(await mkdtemp(join(root, '.git', 'journal-')))
+    const search = new SearchService(sessions, new DocumentService(sessions), journal)
+    const request = { sessionId, query: query('cat', { scope }), replacement: 'owl' }
+    // The panel only sends the files that can be written.
+    const files = (await search.previewReplace(request)).files.filter((file) => file.target.kind !== 'scratch')
+    const result = await search.replaceAll({
+      ...request, documents: files.map((file) => ({ target: file.target, expectedRevision: file.revision })),
+    })
+
+    expect(result).toMatchObject({ ok: true })
+    // An untracked file has no patch and so no changed lines.
+    const untracked = scope === 'all' ? 'owl new\n' : 'cat new\n'
+    expect(await texts()).toEqual({
+      worktree: ['owl worktree\n', 'owl staged\n', 'owl unstaged\n', untracked],
+      index: ['owl index\n', 'owl staged\n', 'cat head\n'],
+    })
+    await new PartialApplyService(sessions, journal).undoLast(sessionId)
+    expect(await texts()).toEqual(before)
+    sessions.dispose(sessionId)
   })
 })
 

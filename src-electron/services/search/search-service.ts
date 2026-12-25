@@ -116,15 +116,17 @@ export class SearchService {
         await this.journal.fail(journalId)
         return result
       }
-      await this.journal.complete(journalId, {
-        type: 'documents',
-        documents: files.map((file, index) => ({
-          target: file.target,
-          contents: file.before,
-          format: result.value[index]!.format,
-          afterRevision: result.value[index]!.revision,
-        })),
-      })
+      const indexPaths = new Set(files.filter((file) => file.target.kind === 'gitIndex').map((file) => file.path))
+      const documents = []
+      for (const [index, file] of files.entries()) {
+        const { format, revision: afterRevision } = result.value[index]!
+        if (file.target.kind === 'gitWorktree' && indexPaths.has(file.path)) {
+          // The staged version was written later, and undo compares it too.
+          afterRevision.indexOid = (await this.sessions.openDocument(file.target)).revision.indexOid
+        }
+        documents.push({ target: file.target, contents: file.before, format, afterRevision })
+      }
+      await this.journal.complete(journalId, { type: 'documents', documents })
       await this.sessions.refresh(request.sessionId)
       return result
     } catch (error) {
@@ -257,7 +259,8 @@ function writableSearchDocuments(sessions: DiffSessionService, request: PreviewC
     .filter((document) => pathMatchesFilter(document.path, request.query.pathFilter))
     .filter((document) => sideMatchesScope(document.side, request.query.scope))
     .filter((document) => {
-      const key = targetKey(document.target)
+      // A working tree file is in the scope "all" and in "unstaged" or "untracked".
+      const key = document.target.kind === 'gitWorktree' ? `worktree:${document.path}` : targetKey(document.target)
       if (seen.has(key)) return false
       seen.add(key)
       return true
