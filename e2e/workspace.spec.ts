@@ -605,8 +605,9 @@ test('keeps the editor usable after a quick switch to another file and back', as
     return save.isEnabled()
   }).toBe(true)
   await expect(editor.getByText('// first')).toBeVisible()
-  await editor.getByRole('button', { name: 'Undo', exact: true }).click()
+  await editor.getByRole('button', { name: 'Reset', exact: true }).click()
   await expect(editor.getByText('// first')).toHaveCount(0)
+  await expect(save).toBeDisabled()
 })
 
 test('shows a file whose diff cannot be read', async () => {
