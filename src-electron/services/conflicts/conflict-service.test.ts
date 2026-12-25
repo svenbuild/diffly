@@ -91,11 +91,28 @@ describe('ConflictService integration', () => {
       await service.undoResolution(session.sessionId)
       expect(await readFile(path, 'utf8')).toContain('<<<<<<<')
       failing.mockRestore()
+      expect(await journal.latest(session.sessionId)).toBeNull()
     }
     await writeFile(path, 'newer\n')
 
     await expect(service.undoResolution(session.sessionId)).rejects.toThrow()
     expect(await readFile(path, 'utf8')).toBe('newer\n')
+  })
+
+  it('refuses to undo once the merge is committed', async () => {
+    const { path, session, entry } = await openConflict()
+    const service = new ConflictService(sessions!, new OperationJournal(join(root, '.journal')))
+    const conflict = await service.open(session.sessionId, entry!.id)
+    await service.resolve({
+      sessionId: session.sessionId,
+      entryId: entry!.id,
+      expectedRevision: conflict.revision,
+      resolution: { kind: 'side', side: 'current' },
+    })
+    await runGit(root, ['commit', '-m', 'merge'])
+    await expect(service.undoResolution(session.sessionId)).rejects.toThrow('committed')
+    expect(await readFile(path, 'utf8')).toBe('current\n')
+    expect((await runGit(root, ['ls-files', '--unmerged'])).stdout).toBe('')
   })
 
   it.each(['staged later', 'saved while Git ran'])('refuses to undo when a newer version was %s', async (kind) => {

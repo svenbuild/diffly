@@ -27,7 +27,7 @@ interface ConflictUndoData {
   stages: UnmergedStage[]
   working: { exists: boolean; bytes: string; mode: number | null }
   /** What the resolution wrote. Undo must not overwrite anything newer. */
-  resolved?: { file: string; index: string }
+  resolved?: { file: string; index: string; head: string }
   repositoryRoot: string
   path: string
 }
@@ -150,7 +150,7 @@ export class ConflictService {
       if ((await readUnmergedStages(entry.repositoryRoot, entry.path)).length > 0) {
         throw new Error('Git still reports the file as unmerged.')
       }
-      const resolved = { file: resolvedFile, index: await indexVersion(undo) }
+      const resolved = { file: resolvedFile, index: await indexVersion(undo), head: await headCommit(undo) }
       await this.journal.complete(journalId, { ...undo, resolved } satisfies ConflictUndoData)
       return this.sessions.refresh(request.sessionId)
     } catch (error) {
@@ -181,6 +181,9 @@ export class ConflictService {
       throw new Error('Conflict operation journal is invalid.')
     }
     const { repositoryRoot, path, resolved } = payload.data
+    if (resolved && await headCommit(payload.data) !== resolved.head) {
+      throw new Error('The resolution is already committed, so it cannot be undone here.')
+    }
     if (resolved && (
       await fileVersion(repositoryPath(repositoryRoot, path)) !== resolved.file ||
       await indexVersion(payload.data) !== resolved.index
@@ -249,6 +252,10 @@ async function fileVersion(path: string) {
 
 async function indexVersion({ repositoryRoot, path }: ConflictUndoData) {
   return (await runGit(repositoryRoot, ['ls-files', '--stage', '-z', '--', path])).stdout
+}
+
+async function headCommit({ repositoryRoot }: ConflictUndoData) {
+  return (await runGit(repositoryRoot, ['rev-parse', 'HEAD'])).stdout.trim()
 }
 
 async function restoreWorkingFile(data: ConflictUndoData) {
