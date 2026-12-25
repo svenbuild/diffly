@@ -245,8 +245,40 @@ h2 {
   box-shadow: none;
 }
 
+/* When one row is too narrow, the actions wrap and the bar grows. */
 .compare-screen .app-bar {
-  grid-template-columns: max-content minmax(0, 1fr) auto;
+  position: relative;
+  display: flex;
+  gap: 4px 12px;
+  height: auto;
+  padding-block: 4px;
+}
+
+/* The Git tabs leave too little room beside them, so there the actions get a row of their own. */
+.compare-screen .app-bar:has(.git-scope-tabs) {
+  flex-wrap: wrap;
+}
+
+.compare-screen .app-bar-main {
+  flex: none;
+}
+
+.compare-screen .app-bar-context {
+  flex: 1 1 0;
+}
+
+.compare-screen .app-bar-actions {
+  margin-left: auto;
+}
+
+.compare-screen .compare-actions {
+  flex-wrap: wrap;
+}
+
+.compare-screen .window-title-bar-controls {
+  position: absolute;
+  top: 0;
+  right: 0;
 }
 
 .compare-screen {
@@ -259,12 +291,16 @@ h2 {
 }
 
 .app-bar.has-window-controls,
-.compare-screen .app-bar.has-window-controls,
 .settings-view .app-bar.has-window-controls {
   grid-template-columns: max-content minmax(0, 1fr) auto auto;
   padding-right: 0;
   user-select: none;
   -webkit-app-region: drag;
+}
+
+/* On the right three window controls of 46px and the usual gap. */
+.compare-screen .app-bar.has-window-controls {
+  padding: 4.5px 150px 3.5px 12px;
 }
 
 .app-bar.has-window-controls .window-title-bar-controls,

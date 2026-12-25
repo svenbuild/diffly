@@ -143,6 +143,24 @@ for (const opened of ['after', 'during'] as const) test(`refreshes the buttons w
   await expect(unstage).toHaveCount(0)
 })
 
+test('keeps every top bar button clickable in a narrow window after a change was staged', async () => {
+  await writeFile(join(root, 'file.txt'), 'base\n')
+  await git(['add', '.'])
+  await git(['commit', '-m', 'base'])
+  await writeFile(join(root, 'file.txt'), 'changed\n')
+
+  await launchGitWorkspace()
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.setContentSize(1120, 720))
+  await expect.poll(() => page.evaluate(() => Math.abs(window.innerWidth - 1120))).toBeLessThan(5)
+  await page.getByRole('button', { name: 'Review', exact: true }).click()
+  await page.getByRole('button', { name: 'Stage change', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Undo last change', exact: true })).toBeEnabled()
+
+  for (const button of await page.locator('.app-top-bar button:enabled').all()) await button.click({ trial: true })
+  await page.getByRole('button', { name: 'Search', exact: true }).click()
+  await expect(page.getByPlaceholder('Search comparison')).toBeVisible()
+})
+
 test('resolves a merge conflict with Current and stages the result', async () => {
   const path = join(root, 'file.txt')
   await createConflict(path)

@@ -1180,3 +1180,14 @@
 .diffly-change-scope { color: var(--muted); margin-right: 4px; }
 .diffly-hunk-actions { flex-wrap: wrap; border-top: 1px solid var(--border-subtle); }
 @media (max-width: 1100px) { .toolbar-review-hint { display: none; } }
+
+/* The Git tabs leave the least room: drop the hint and use smaller gaps before a second row is needed. */
+@media (max-width: 1419px) { .has-window-controls:has(.git-scope-tabs) .toolbar-review-hint { display: none; } }
+@media (max-width: 1279px) {
+  .app-bar:has(.git-scope-tabs) .toolbar-review-hint { display: none; }
+  .compare-screen .app-bar:has(.git-scope-tabs) { column-gap: 8px; padding-left: 8px; }
+  .app-bar:has(.git-scope-tabs) .compare-actions { gap: 6px; }
+  .app-bar:has(.git-scope-tabs) .compare-action-group + .compare-action-group { padding-left: 6px; }
+  .app-bar:has(.git-scope-tabs) .toolbar-button:not(.icon-button) { padding-inline: 7px; }
+  .app-bar .git-scope-tabs button { padding-inline: 4px; }
+}
