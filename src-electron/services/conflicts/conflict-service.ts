@@ -224,11 +224,12 @@ async function restoreWorkingFile(data: ConflictUndoData) {
 
 async function restoreIndex(data: ConflictUndoData) {
   // Mode 0 removes the resolved entry. One call, so a lock cannot come in between.
-  const removal = `0 ${'0'.repeat(data.stages[0]?.oid.length ?? 40)}\t${data.path}\n`
+  // With -z Git takes the path as it is, also with quotes in it.
+  const removal = `0 ${'0'.repeat(data.stages[0]?.oid.length ?? 40)}\t${data.path}\0`
   const indexInfo = removal + data.stages.map((stage) =>
-    `${stage.mode.toString(8)} ${stage.oid} ${stage.stage}\t${data.path}\n`
+    `${stage.mode.toString(8)} ${stage.oid} ${stage.stage}\t${data.path}\0`
   ).join('')
-  await runGit(data.repositoryRoot, ['update-index', '--index-info'], { stdin: indexInfo })
+  await runGit(data.repositoryRoot, ['update-index', '-z', '--index-info'], { stdin: indexInfo })
 }
 
 function errorText(error: unknown) {

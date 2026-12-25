@@ -145,10 +145,30 @@ describe('ConflictService integration', () => {
     expect((await runGit(root, ['ls-files', '--unmerged'])).stdout.trim().split('\n')).toHaveLength(3)
   })
 
-  async function openConflict() {
-    const path = join(root, 'file.txt')
+  // Windows does not allow quotes in file names.
+  it.skipIf(process.platform === 'win32')('restores a file with quotes in its name and no other', async () => {
+    const { session, entry } = await openConflict('"victim.txt"')
+    await writeFile(join(root, 'victim.txt'), 'staged\n')
+    await runGit(root, ['add', '--', 'victim.txt'])
+    const service = new ConflictService(sessions!, new OperationJournal(join(root, '.journal')))
+    const conflict = await service.open(session.sessionId, entry!.id)
+    await service.resolve({
+      sessionId: session.sessionId,
+      entryId: entry!.id,
+      expectedRevision: conflict.revision,
+      resolution: { kind: 'side', side: 'current' },
+    })
+
+    await service.undoResolution(session.sessionId)
+
+    expect((await runGit(root, ['show', ':victim.txt'])).stdout).toBe('staged\n')
+    expect((await runGit(root, ['ls-files', '-z', '--unmerged'])).stdout.match(/"victim\.txt"/g)).toHaveLength(3)
+  })
+
+  async function openConflict(name = 'file.txt') {
+    const path = join(root, name)
     await writeFile(path, 'base\n')
-    await runGit(root, ['add', '--', 'file.txt'])
+    await runGit(root, ['add', '--', name])
     await runGit(root, ['commit', '-m', 'base'])
     const mainBranch = (await runGit(root, ['branch', '--show-current'])).stdout.trim()
     await runGit(root, ['checkout', '-b', 'incoming'])
