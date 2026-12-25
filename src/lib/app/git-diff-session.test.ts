@@ -147,6 +147,21 @@ describe('buildReusableGitEntryAliases', () => {
     ])
   })
 
+  it('names the entry whose changes the actions in all concern', () => {
+    const entries = [
+      diffEntry({ id: 'all a', scope: 'all', path: 'a', oldPath: 'old', status: 'renamed' }),
+      diffEntry({ id: 'staged a', scope: 'staged', path: 'a', oldPath: 'old', status: 'renamed' }),
+      diffEntry({ id: 'unstaged a', scope: 'unstaged', path: 'a' }),
+      diffEntry({ id: 'all b', scope: 'all', path: 'b' }),
+      diffEntry({ id: 'staged b', scope: 'staged', path: 'b' }),
+      diffEntry({ id: 'all c', scope: 'all', path: 'c' }),
+      diffEntry({ id: 'unstaged c', scope: 'unstaged', path: 'c' }),
+    ]
+
+    expect(mapSessionDiffEntries(entries).map(({ changeEntry }) => changeEntry && [changeEntry.id, changeEntry.partlyStaged]))
+      .toEqual([['unstaged a', true], undefined, undefined, ['staged b', false], undefined, ['unstaged c', false], undefined])
+  })
+
   it('does not alias all when a file has staged and unstaged scopes', () => {
     const entries = [
       diffEntry({ id: 'git:all::tracked.txt', scope: 'all' }),

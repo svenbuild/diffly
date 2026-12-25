@@ -410,7 +410,8 @@
     const loaded = entryByPath.get(itemId)
     const text = loaded?.diff?.text
     // Staging a whole file leaves its text alone but changes the actions.
-    const actions = [loaded?.entry.diffEntryAliasIds, ...Object.values(loaded?.entry.gitReviewCapabilities ?? {})]
+    const { changeEntry, gitReviewCapabilities } = loaded?.entry ?? {}
+    const actions = [changeEntry?.id, ...Object.values(changeEntry?.gitReviewCapabilities ?? gitReviewCapabilities ?? {})]
     return [reviewSessionId, entryId, text?.leftCacheKey, text?.rightCacheKey, text?.patchCacheKey, ...actions].join(':')
   }
 
@@ -420,13 +421,11 @@
     hydratedReviewItems.set(itemId, key)
     try {
       const entry = entryByPath.get(itemId)?.entry
-      // Only a staged or unstaged entry can be changed, "all" stands for one of them.
-      const mutationEntryId = entry?.diffEntryScope === 'all' && entry.diffEntryAliasIds?.length === 1
-        ? entry.diffEntryAliasIds[0]!
-        : entryId
+      const changeEntry = entry?.changeEntry
       const [threads, hunks] = await Promise.all([
         listReviewThreads(reviewSessionId, entryId),
-        loadInlineHunks(reviewSessionId, mutationEntryId, reviewSourceKind, entry?.gitReviewCapabilities, onReviewRefresh),
+        loadInlineHunks(reviewSessionId, changeEntry?.id ?? entryId, reviewSourceKind,
+          changeEntry ? changeEntry.gitReviewCapabilities : entry?.gitReviewCapabilities, onReviewRefresh, changeEntry?.partlyStaged),
       ])
       if (comparison !== compareKey || reviewAnnotationKey(itemId, entryId) !== key) return
       updateAnnotations(itemId, [...hunks, ...reviewThreadsToAnnotations(threads, reviewSessionId, entryId, annotationsFor(itemId)), ...annotationsFor(itemId).filter(item => item.metadata.draft)])

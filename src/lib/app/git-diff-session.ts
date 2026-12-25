@@ -54,7 +54,28 @@ export function mapSessionDiffEntry(
 
 export function mapSessionDiffEntries(entries: DiffEntry[]): DirectoryEntryResult[] {
   const aliasesById = buildReusableGitEntryAliases(entries)
-  return entries.map((entry) => mapSessionDiffEntry(entry, aliasesById.get(entry.id) ?? []))
+  const scopedByPath = new Map<string, Partial<Record<GitWorkingTreeScope, DiffEntry>>>()
+  for (const entry of entries) {
+    if (!entry.scope) continue
+    const scoped = scopedByPath.get(entry.path) ?? {}
+    scoped[entry.scope] = entry
+    scopedByPath.set(entry.path, scoped)
+  }
+  return entries.map((entry) => {
+    const result = mapSessionDiffEntry(entry, aliasesById.get(entry.id) ?? [])
+    if (entry.scope !== 'all') return result
+    const { staged, unstaged, untracked } = scopedByPath.get(entry.path)!
+    const notStaged = unstaged ?? untracked
+    const change = notStaged ?? staged
+    if (change) {
+      result.changeEntry = {
+        id: change.id,
+        gitReviewCapabilities: change.gitReviewCapabilities,
+        partlyStaged: Boolean(staged && notStaged),
+      }
+    }
+    return result
+  })
 }
 
 export function buildReusableGitEntryAliases(entries: DiffEntry[]): Map<string, string[]> {

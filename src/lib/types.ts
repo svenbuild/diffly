@@ -396,6 +396,13 @@ export interface DirectoryEntryResult {
   conflictKind?: import('./conflict-types').ConflictKind
   diffEntryScope?: GitWorkingTreeScope
   gitReviewCapabilities?: GitWorkingTreeReviewCapabilities
+  /** Of an entry in the scope "all": the one whose changes can be staged, or else unstaged. */
+  changeEntry?: {
+    id: string
+    gitReviewCapabilities?: GitWorkingTreeReviewCapabilities
+    /** The file also has staged changes, so left lines count in the staged version. */
+    partlyStaged: boolean
+  }
   binary?: boolean
   diffPatchText?: string | null
   diffPatchCacheKey?: string | null

@@ -23,19 +23,27 @@ export async function loadInlineHunks(
   sessionId: string, entryId: string, source: CompareSourceKind,
   capabilities: GitWorkingTreeReviewCapabilities | null | undefined,
   refresh: () => void | Promise<void>,
+  partlyStaged = false,
 ): Promise<Array<DiffLineAnnotation<DifflyCommentAnnotation>>> {
   const operations = inlineHunkOperations(source, capabilities)
   if (!operations.length) return []
   const hunks = await listReviewHunks(sessionId, entryId)
   return hunks.flatMap(hunk => hunk.changes.map(change => ({
-    side: change.rightCount > 0 ? 'additions' : 'deletions',
-    lineNumber: change.rightCount > 0 ? change.rightStart + change.rightCount - 1 : change.leftStart + change.leftCount - 1,
+    ...changeAnchor(change, partlyStaged),
     metadata: {
       id: `hunk-${entryId}-${hunk.index}-${change.changeIndex}-${hunk.fingerprint.changeHash}`,
       text: hunk.header,
       render: () => renderActions(sessionId, entryId, hunk, change, operations, refresh),
     },
   })))
+}
+
+/** The line of the diff that shows the actions of a change. */
+export function changeAnchor(change: ReviewChangeRange, partlyStaged: boolean) {
+  if (change.rightCount > 0) return { side: 'additions' as const, lineNumber: change.rightStart + change.rightCount - 1 }
+  // The left side shows the last commit, but the lines count in the staged version: take the line above in the working file.
+  if (partlyStaged) return { side: 'additions' as const, lineNumber: Math.max(1, change.rightStart - 1) }
+  return { side: 'deletions' as const, lineNumber: change.leftStart + change.leftCount - 1 }
 }
 
 function renderActions(sessionId: string, entryId: string, hunk: ReviewHunkSummary, change: ReviewChangeRange,
