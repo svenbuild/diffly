@@ -495,7 +495,7 @@ test('keeps a review comment that was typed right before a reload', async () => 
   await page.getByRole('button', { name: 'Start thread', exact: true }).click()
   await expect(comment).toHaveValue('')
   await reloadComparison()
-  await expect(page.getByText('typed during the reload')).toBeVisible()
+  await expect(page.getByRole('region', { name: 'Review threads' }).getByText('typed during the reload')).toBeVisible()
   await expect(comment).toHaveValue('')
 })
 
