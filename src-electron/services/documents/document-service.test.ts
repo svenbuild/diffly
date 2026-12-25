@@ -265,6 +265,19 @@ describe('DocumentService watches', () => {
     documents.disposeSession(sessionId)
   })
 
+  it('reports a file that comes back after a refresh dropped it from the compare', async () => {
+    const { root, sessions, documents, changes, sessionId, path } = await watchedFile()
+    await rm(path)
+    await rm(join(root, 'left', 'file.txt'))
+    await settle()
+    await sessions.refresh(sessionId)
+    changes.length = 0
+
+    await writeFile(path, 'back\n')
+    await expect.poll(() => changes, { timeout: 3000 }).toMatchObject([{ revision: null }])
+    documents.disposeSession(sessionId)
+  })
+
   it('finds a file again whose watcher failed without a change event', async () => {
     const watchers = new DocumentWatchService()
     const { path } = await watchedFile()
@@ -326,7 +339,7 @@ async function watchedFile({ missing = false } = {}) {
   const target = { kind: 'local' as const, sessionId, entryId: entries[0]!.id, side: 'right' as const }
   const changes: unknown[] = []
   documents.watch('watch', target, (change) => changes.push(change))
-  return { root, documents, changes, sessionId, target, path: join(root, 'right', 'file.txt') }
+  return { root, sessions, documents, changes, sessionId, target, path: join(root, 'right', 'file.txt') }
 }
 
 async function gitRepository() {
