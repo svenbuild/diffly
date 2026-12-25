@@ -57,6 +57,8 @@ export interface ReplaceAllFilePreview {
 export interface ReplaceAllPreview {
   files: ReplaceAllFilePreview[]
   totalMatches: number
+  /** Files with matches that a replace leaves alone. */
+  readOnlyPaths: string[]
 }
 
 export interface PreviewComparisonReplaceRequest {

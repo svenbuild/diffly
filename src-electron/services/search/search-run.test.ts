@@ -1,5 +1,5 @@
 import { execFile, spawn } from 'node:child_process'
-import { mkdir, mkdtemp, open, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, mkdtemp, open, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
@@ -311,7 +311,7 @@ describe('searching the changed lines without a patch from Git', () => {
       const matches = await run(search, sessionId, query('word', { scope }))
       expect(matches.every((match) => match.withoutGitPatch)).toBe(true)
       expect(await search.previewReplace({ sessionId, query: query('word', { scope }), replacement: 'owl' }))
-        .toEqual({ files: [], totalMatches: 0 })
+        .toEqual({ files: [], totalMatches: 0, readOnlyPaths: [] })
     }
     expect((await run(search, sessionId, query('word'))).some((match) => match.withoutGitPatch)).toBe(false)
   })
@@ -631,6 +631,32 @@ describe('searching and replacing', () => {
     expect((await run(search, sessionId, changed)).filter((match) => match.path === 'a.txt')).toEqual([])
     expect(await replaceAll(changed, 'owl')).toMatchObject({ ok: true })
     expect(await texts()).toMatchObject({ 'a.txt': [expect.anything(), 'cat 1\r\ncat 2\r\n'], 'b.txt': ['cat\n', 'owl b\n'] })
+    sessions.dispose(sessionId)
+  })
+
+  it('finds and replaces in the changed lines of a file with lone CR line endings', async () => {
+    const { sessions, sessionId, search, replaceAll, texts } = await openWorkingTree({
+      'a.txt': ['a\rcat\nx\ncat\ny\n', 'a\rcat\nx\ncat\ny\n', 'a\rcat\nx\ncat 2\ny\n'],
+    })
+    const changed = query('cat', { scope: 'added' })
+    expect((await run(search, sessionId, changed)).map((match) => match.preview)).toContain('cat 2')
+    expect((await run(search, sessionId, changed)).map((match) => match.preview)).not.toContain('cat')
+    expect(await replaceAll(changed, 'owl')).toMatchObject({ ok: true })
+    expect((await texts())['a.txt']![1]).toBe('a\rcat\nx\nowl 2\ny\n')
+    sessions.dispose(sessionId)
+  })
+
+  it('skips read-only files and names them', async () => {
+    const { sessions, sessionId, search, replaceAll, texts } = await openWorkingTree({
+      'a.txt': ['x\n', 'x\n', 'cat\n'], 'locked.txt': ['x\n', 'x\n', 'cat\n'], 'other.txt': ['x\n', 'x\n', 'dog\n'],
+    })
+    for (const name of ['locked.txt', 'other.txt']) await chmod(join(root, name), 0o444)
+    const preview = await search.previewReplace({ sessionId, query: query('cat'), replacement: 'owl' })
+    expect(preview.files.map((file) => file.path)).toEqual(['a.txt'])
+    expect(preview.readOnlyPaths).toEqual(['locked.txt'])
+    expect(await replaceAll(query('cat'), 'owl')).toMatchObject({ ok: true })
+    expect(await texts()).toMatchObject({ 'a.txt': ['x\n', 'owl\n'], 'locked.txt': ['x\n', 'cat\n'] })
+    for (const name of ['locked.txt', 'other.txt']) await chmod(join(root, name), 0o644)
     sessions.dispose(sessionId)
   })
 

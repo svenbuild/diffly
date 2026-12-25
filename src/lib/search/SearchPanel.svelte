@@ -200,6 +200,9 @@
     <div class="replace-preview">
       {#if $comparisonSearch.results.some((match) => match.withoutGitPatch)}<p>Replace All in this scope works only for tracked Git files.</p>{/if}
       <header><strong>{replacePreview.totalMatches} replacements in {replacePreview.files.length} files</strong></header>
+      {#if replacePreview.readOnlyPaths.length > 0}
+        <p>Skipped, read-only: {replacePreview.readOnlyPaths.join(', ')}</p>
+      {/if}
       <div class="replace-files">
         {#each replacePreview.files as file (targetKey(file.target))}
           <label>

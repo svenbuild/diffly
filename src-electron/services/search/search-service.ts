@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { stat } from 'node:fs/promises'
+import { access, constants, stat } from 'node:fs/promises'
 import type {
   ApplyComparisonReplaceRequest,
   ComparisonSearchQuery,
@@ -60,6 +60,7 @@ export class SearchService {
     const descriptors = writableSearchDocuments(this.sessions, request)
     const lineScopes = new Map<string, Promise<LineScopes>>()
     const files = []
+    const readOnlyPaths: string[] = []
     let totalMatches = 0
     const readText = this.sessions.createSearchReader(request.sessionId)
     const mayMatch = createTextFilter(request.query)
@@ -92,6 +93,10 @@ export class SearchService {
           getLineScopes(this.sessions, lineScopes, request.sessionId, entryId)))
       const result = replaceDocument(document.contents, request.query, request.replacement, descriptor.side, allowed)
       if (result.count === 0) continue
+      if (!await this.canWrite(descriptor.target)) {
+        readOnlyPaths.push(descriptor.path)
+        continue
+      }
       totalMatches += result.count
       files.push({
         target: descriptor.target,
@@ -103,7 +108,7 @@ export class SearchService {
         after: result.contents,
       })
     }
-    return { files, totalMatches }
+    return { files, totalMatches, readOnlyPaths }
   }
 
   async replaceAll(request: ApplyComparisonReplaceRequest) {
@@ -237,6 +242,12 @@ export class SearchService {
     }
   }
 
+  /** A save replaces the file, which would also work for a read-only one. */
+  private async canWrite(target: SearchDocumentDescriptor['target']) {
+    const path = this.sessions.resolveWatchPath(target)
+    return path === null || access(path, constants.W_OK).then(() => true, () => false)
+  }
+
   private async documentBytes(target: SearchDocumentDescriptor['target']) {
     try {
       const path = this.sessions.resolveWatchPath(target)
@@ -257,7 +268,8 @@ export class SearchService {
   ) {
     for (const line of iterateLines(contents)) {
       if (job.cancelled) return
-      if (allowed && !lineAllowed(allowed, descriptor.side, line.lineNumber, query.scope)) continue
+      const allowedLine = withoutGitPatch ? line.lineNumber : line.patchLine
+      if (allowed && !lineAllowed(allowed, descriptor.side, allowedLine, query.scope)) continue
       for (const match of matcher(line.text)) {
         const result: SearchMatch = {
           id: `${descriptor.entryId}:${descriptor.side}:${line.lineNumber}:${match.startColumn}`,
@@ -323,15 +335,16 @@ function replaceDocument(
   scopes: LineScopes[] | null,
 ) {
   const parts = contents.split(/(\r\n|\r|\n)/)
-  let lineNumber = 1
+  // As in Git's patch, where a lone CR does not end a line.
+  let patchLine = 1
   let count = 0
   for (let index = 0; index < parts.length; index += 2) {
-    if (!scopes || scopes.some((lines) => lineAllowed(lines, side, lineNumber, query.scope))) {
+    if (!scopes || scopes.some((lines) => lineAllowed(lines, side, patchLine, query.scope))) {
       const result = replaceSearchMatches(parts[index] ?? '', query, replacement)
       parts[index] = result.contents
       count += result.count
     }
-    lineNumber += 1
+    if (parts[index + 1]?.endsWith('\n')) patchLine += 1
   }
   return { contents: parts.join(''), count }
 }
@@ -409,19 +422,22 @@ function sideMatchesScope(side: 'left' | 'right', scope: ComparisonSearchQuery['
   return true
 }
 
+/** Git ends a line only at LF, so `patchLine` does not count a lone CR. */
 export function* iterateLines(contents: string) {
   let lineNumber = 1
+  let patchLine = 1
   let start = 0
   let lineFeed = contents.indexOf('\n')
   let carriageReturn = contents.indexOf('\r')
   while (lineFeed >= 0 || carriageReturn >= 0) {
     const endsWithReturn = carriageReturn >= 0 && (lineFeed < 0 || carriageReturn < lineFeed)
     const end = endsWithReturn ? carriageReturn : lineFeed
-    yield { lineNumber, text: contents.slice(start, end) }
+    yield { lineNumber, patchLine, text: contents.slice(start, end) }
+    if (!endsWithReturn || lineFeed === end + 1) patchLine += 1
     start = endsWithReturn && lineFeed === end + 1 ? end + 2 : end + 1
     if (lineFeed >= 0 && lineFeed < start) lineFeed = contents.indexOf('\n', start)
     if (carriageReturn >= 0 && carriageReturn < start) carriageReturn = contents.indexOf('\r', start)
     lineNumber += 1
   }
-  yield { lineNumber, text: contents.slice(start) }
+  yield { lineNumber, patchLine, text: contents.slice(start) }
 }
