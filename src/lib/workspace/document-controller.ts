@@ -206,7 +206,7 @@ export class DocumentController {
           const item = state.documents.get(id)
           if (!item) return state
           const documents = new Map(state.documents)
-          documents.set(id, {
+          documents.set(id, item.document !== current.document ? { ...item, saving: false } : {
             ...item,
             document: { ...item.document, contents: current.contents, format: current.format },
             dirty: item.contents !== current.contents || !formatsEqual(item.format, current.format),

@@ -321,6 +321,27 @@ describe('changes by other programs', () => {
     expect(state()?.externalDocument?.contents).toBe('newest')
     controller.dispose()
   })
+  it('stay clean when they are loaded while a copy is saved', async () => {
+    vi.stubGlobal('window', { setTimeout, clearTimeout })
+    let endCopy!: () => void
+    let file = documentFor(target('first'))
+    const api = {
+      open: async () => file,
+      saveAs: () => new Promise((resolve) => { endCopy = () => resolve({ canceled: false }) }),
+      saveDraft: async () => ({ id: 'draft' }), deleteDraft: async () => {},
+    } as unknown as ConstructorParameters<typeof DocumentController>[0]
+    const controller = new DocumentController(api)
+    const { id } = await controller.open(target('first'))
+    const copying = controller.saveAs(id)
+    file = changed('foreign')
+    await controller.handleExternalChange(target('first'))
+    endCopy()
+    await copying
+    expect(get(documentWorkspace).documents.get(id)).toMatchObject({
+      contents: 'foreign', document: { contents: 'foreign' }, dirty: false, saving: false,
+    })
+    controller.dispose()
+  })
   it('do not bring back older text when a save ends while the file is read', async () => {
     const { controller, id, reads, state } = await openWithPendingRead()
     const handling = controller.handleExternalChange(target('first'))
