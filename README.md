@@ -41,7 +41,6 @@ Note: Windows is the primary tested platform right now. macOS and Linux builds a
 - Open GitHub pull request and compare links directly.
 - Switch between side-by-side and unified text diffs.
 - Browse changed entries with a directory-aware sidebar.
-- Preview images and inspect binary files in a hex view.
 - Add persistent comments to diff lines.
 - Use Token Hover for quick syntax-token context.
 - Keep large text, directory, and binary diffs responsive with virtual rendering.
