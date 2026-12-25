@@ -10,14 +10,16 @@ import { LocalProvider } from '../providers/local-provider'
 import { OperationJournal } from '../review/operation-journal'
 import { ConflictService } from './conflict-service'
 
-const git = vi.hoisted(() => ({ calls: [] as string[][] }))
+const git = vi.hoisted(() => ({ calls: [] as string[][], afterRun: async (_args: string[]) => {} }))
 vi.mock('../git/git-service', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../git/git-service')>()
   return {
     ...actual,
-    runGit: (...args: Parameters<typeof actual.runGit>) => {
+    runGit: async (...args: Parameters<typeof actual.runGit>) => {
       git.calls.push(args[1])
-      return actual.runGit(...args)
+      const result = await actual.runGit(...args)
+      await git.afterRun(args[1])
+      return result
     },
   }
 })
@@ -94,6 +96,30 @@ describe('ConflictService integration', () => {
 
     await expect(service.undoResolution(session.sessionId)).rejects.toThrow()
     expect(await readFile(path, 'utf8')).toBe('newer\n')
+  })
+
+  it.each(['staged later', 'saved while Git ran'])('refuses to undo when a newer version was %s', async (kind) => {
+    const { path, session, entry } = await openConflict()
+    const service = new ConflictService(sessions!, new OperationJournal(join(root, '.journal')))
+    const conflict = await service.open(session.sessionId, entry!.id)
+    if (kind === 'saved while Git ran') {
+      git.afterRun = async ([command]) => { if (command === 'add') await writeFile(path, 'newer\n') }
+    }
+    await service.resolve({
+      sessionId: session.sessionId,
+      entryId: entry!.id,
+      expectedRevision: conflict.revision,
+      resolution: { kind: 'side', side: 'current' },
+    })
+    git.afterRun = async () => {}
+    if (kind === 'staged later') {
+      await writeFile(path, 'newer\n')
+      await runGit(root, ['add', '--', entry!.path])
+      await writeFile(path, 'current\n')
+    }
+    await expect(service.undoResolution(session.sessionId)).rejects.toThrow(`${entry!.path} changed after`)
+    const kept = kind === 'staged later' ? (await runGit(root, ['show', `:${entry!.path}`])).stdout : await readFile(path, 'utf8')
+    expect(kept).toBe('newer\n')
   })
 
   it('gives a file merged from two kinds of line endings only one', async () => {

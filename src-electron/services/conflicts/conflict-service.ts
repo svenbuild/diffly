@@ -11,6 +11,7 @@ import type {
 import type { DiffSessionService } from '../diff/diff-session-service'
 import { replaceFile } from '../atomic-file'
 import { encodeDocument, readMemoryDocument } from '../documents/document-reader'
+import { sha256 } from '../documents/document-revision'
 import { readGitObjectByOid } from '../git/git-object-store'
 import { runGit } from '../git/git-service'
 import { isNotFound } from '../type-guards'
@@ -25,8 +26,8 @@ interface LoadedStage extends UnmergedStage {
 interface ConflictUndoData {
   stages: UnmergedStage[]
   working: { exists: boolean; bytes: string; mode: number | null }
-  /** The file right after the resolution. Undo must not overwrite anything newer. */
-  resolved?: ConflictUndoData['working']
+  /** What the resolution wrote. Undo must not overwrite anything newer. */
+  resolved?: { file: string; index: string }
   repositoryRoot: string
   path: string
 }
@@ -113,6 +114,7 @@ export class ConflictService {
       throw error
     }
 
+    let resolvedFile = ''
     try {
       const chosen = request.resolution.kind === 'side'
         ? request.resolution.side === 'current' ? document.current : document.incoming
@@ -124,8 +126,10 @@ export class ConflictService {
         await runGit(entry.repositoryRoot, [
           'update-index', '--add', '--cacheinfo', chosen.mode.toString(8), chosen.oid, entry.path,
         ])
+        resolvedFile = await fileVersion(path)
       } else if (request.resolution.kind === 'delete' || (request.resolution.kind === 'side' && !chosen)) {
         await rm(path, { force: true })
+        resolvedFile = await fileVersion(path)
         await runGit(entry.repositoryRoot, ['rm', '--', entry.path])
       } else {
         const stage = request.resolution.kind === 'side'
@@ -139,12 +143,15 @@ export class ConflictService {
               hasTrailingNewline: request.resolution.format?.hasTrailingNewline ?? /(?:\r\n|\r|\n)$/.test(request.resolution.contents),
             }, false)
         await writeAtomic(path, bytes, document.workingFile?.format.mode ?? stage?.mode ?? chosen?.mode ?? 0o100644)
+        // Before Git runs, or an edit made meanwhile would count as a part of the resolution.
+        resolvedFile = await fileVersion(path)
         await runGit(entry.repositoryRoot, ['add', '--', entry.path])
       }
       if ((await readUnmergedStages(entry.repositoryRoot, entry.path)).length > 0) {
         throw new Error('Git still reports the file as unmerged.')
       }
-      await this.journal.complete(journalId, { ...undo, resolved: await readWorkingSnapshot(path) } satisfies ConflictUndoData)
+      const resolved = { file: resolvedFile, index: await indexVersion(undo) }
+      await this.journal.complete(journalId, { ...undo, resolved } satisfies ConflictUndoData)
       return this.sessions.refresh(request.sessionId)
     } catch (error) {
       let restoreError: unknown = null
@@ -174,8 +181,11 @@ export class ConflictService {
       throw new Error('Conflict operation journal is invalid.')
     }
     const { repositoryRoot, path, resolved } = payload.data
-    if (resolved && JSON.stringify(await readWorkingSnapshot(repositoryPath(repositoryRoot, path))) !== JSON.stringify(resolved)) {
-      throw new Error('The file changed after the conflict was resolved and cannot be undone safely.')
+    if (resolved && (
+      await fileVersion(repositoryPath(repositoryRoot, path)) !== resolved.file ||
+      await indexVersion(payload.data) !== resolved.index
+    )) {
+      throw new Error(`${path} changed after its conflict was resolved, so this cannot be undone safely.`)
     }
     // The index comes first: if it is locked, the file must stay as it is.
     await restoreIndex(payload.data)
@@ -231,6 +241,14 @@ async function readWorkingSnapshot(path: string): Promise<ConflictUndoData['work
     }
     throw error
   }
+}
+
+async function fileVersion(path: string) {
+  return sha256(JSON.stringify(await readWorkingSnapshot(path)))
+}
+
+async function indexVersion({ repositoryRoot, path }: ConflictUndoData) {
+  return (await runGit(repositoryRoot, ['ls-files', '--stage', '-z', '--', path])).stdout
 }
 
 async function restoreWorkingFile(data: ConflictUndoData) {
