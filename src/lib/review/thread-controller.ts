@@ -74,11 +74,13 @@ export class ThreadController {
   saveDraft(key: string, body: string) {
     const sessionId = get(reviewThreads).sessionId
     if (!sessionId) return
-    this.cancelPendingDraft(key)
+    const pendingKey = `${sessionId}:${key}`
+    this.cancelPendingDraft(pendingKey)
     const save = () => {
-      this.cancelPendingDraft(key)
+      this.cancelPendingDraft(pendingKey)
       const saving: Promise<void> = saveReviewDraft(sessionId, key, body).then((draft) => {
         reviewThreads.update((state) => {
+          if (state.sessionId !== sessionId) return state
           const drafts = new Map(state.drafts)
           drafts.set(key, draft)
           return { ...state, drafts }
@@ -87,7 +89,7 @@ export class ThreadController {
         .finally(() => this.savingDrafts.delete(saving))
       this.savingDrafts.add(saving)
     }
-    this.pendingDrafts.set(key, { timer: window.setTimeout(save, 400), save })
+    this.pendingDrafts.set(pendingKey, { timer: window.setTimeout(save, 400), save })
   }
 
   /** Saves typed comments at once. To be called while their session still exists. */
@@ -98,16 +100,15 @@ export class ThreadController {
     }
   }
 
-  private cancelPendingDraft(key: string) {
-    window.clearTimeout(this.pendingDrafts.get(key)?.timer)
-    this.pendingDrafts.delete(key)
+  private cancelPendingDraft(pendingKey: string) {
+    window.clearTimeout(this.pendingDrafts.get(pendingKey)?.timer)
+    this.pendingDrafts.delete(pendingKey)
   }
 
-  deleteDraft(key: string) {
-    const sessionId = get(reviewThreads).sessionId
-    if (!sessionId) return
-    this.cancelPendingDraft(key)
+  private deleteDraft(sessionId: string, key: string) {
+    this.cancelPendingDraft(`${sessionId}:${key}`)
     reviewThreads.update((state) => {
+      if (state.sessionId !== sessionId) return state
       const drafts = new Map(state.drafts)
       drafts.delete(key)
       return { ...state, drafts }
@@ -144,7 +145,7 @@ export class ThreadController {
         author: state.author,
       })
       // Before the list loads again, or the sent text would come back with it.
-      this.deleteDraft(`new:${state.entryId}`)
+      this.deleteDraft(state.sessionId!, `new:${state.entryId}`)
       return thread
     })
   }
@@ -156,7 +157,7 @@ export class ThreadController {
       const thread = await replyReviewThread({
         sessionId: state.sessionId!, threadId, body, author: state.author,
       })
-      this.deleteDraft(`reply:${threadId}`)
+      this.deleteDraft(state.sessionId!, `reply:${threadId}`)
       return thread
     })
   }

@@ -564,6 +564,13 @@
     })
   }
 
+  /** A started conflict resolution would be lost with its view, so whatever closes that has to stop. */
+  function showStartedResolution() {
+    if (!workspaceConflictController.hasStartedResolution()) return false
+    errorMessage = STARTED_RESOLUTION_MESSAGE
+    return true
+  }
+
   function hasUnsavedDocuments() {
     return Array.from(getWorkspaceSnapshot().documents.values()).some((item) => item.dirty)
   }
@@ -588,8 +595,7 @@
     if (unsavedDialogBusy) return
     if (choice === 'review') {
       const first = Array.from(getWorkspaceSnapshot().documents.values()).find((item) => item.dirty)
-      if (workspaceConflictController.hasStartedResolution()) {
-        errorMessage = STARTED_RESOLUTION_MESSAGE
+      if (showStartedResolution()) {
         screen = 'compare'
       } else if (first) {
         documentWorkspace.update((state) => ({ ...state, activeDocumentId: first.id, mode: 'edit' }))
@@ -1485,8 +1491,7 @@
       return
     }
 
-    if (workspaceConflictController.hasStartedResolution()) {
-      errorMessage = STARTED_RESOLUTION_MESSAGE
+    if (showStartedResolution()) {
       screen = 'compare'
       return
     }
@@ -1852,10 +1857,7 @@
       return
     }
 
-    if (workspaceConflictController.hasStartedResolution()) {
-      errorMessage = STARTED_RESOLUTION_MESSAGE
-      return
-    }
+    if (showStartedResolution()) return
 
     // Ask about unsaved edits before touching any state, so Cancel keeps everything as it was.
     if (!(await requestUnsavedDecision()) || isStale()) {
@@ -1870,7 +1872,8 @@
       errorMessage = 'The dropped item could not be opened.'
       return
     }
-    // Edits typed while the folders were opening would be lost with the old session.
+    // Work done while the folders were opening would be lost with the old session.
+    if (showStartedResolution()) return
     if (hasUnsavedDocuments()) {
       errorMessage = 'New unsaved changes were made. Drop the items again to compare them.'
       return
@@ -2476,10 +2479,7 @@
   }
 
   async function runCompare() {
-    if (workspaceConflictController.hasStartedResolution()) {
-      errorMessage = STARTED_RESOLUTION_MESSAGE
-      return
-    }
+    if (showStartedResolution()) return
     const run = sessionCompareRun
     if (activeDiffSessionId && !(await requestUnsavedDecision())) return
     // Back was pressed meanwhile.

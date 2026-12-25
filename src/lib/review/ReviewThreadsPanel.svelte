@@ -49,10 +49,10 @@
   async function createThread() {
     const body = newBody.trim()
     if (!body || lineNumber < 1) return
-    const sentKey = newDraftKey
+    const sentFrom = hydrationKey
     await reviewThreadController.create(side, lineNumber, body)
-    // Another file can be selected by now, with its own text.
-    if (newDraftKey === sentKey) newBody = ''
+    // Another file or more text can be in the field by now.
+    if (hydrationKey === sentFrom && newBody.trim() === body) newBody = ''
   }
 
   async function reply(threadId: string) {
