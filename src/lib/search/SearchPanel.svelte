@@ -202,7 +202,7 @@
         {#each replacePreview.files as file (targetKey(file.target))}
           <label>
             <input type="checkbox" checked={selectedTargets.has(targetKey(file.target))} on:change={() => toggleTarget(targetKey(file.target))} />
-            <span><strong>{file.path}</strong><small>{file.matchCount} matches</small></span>
+            <span><strong>{file.path}{file.target.kind === 'gitIndex' ? ' (staged)' : ''}</strong><small>{file.matchCount} matches</small></span>
           </label>
         {/each}
       </div>

@@ -2,6 +2,7 @@ import { get } from 'svelte/store'
 import { cancelComparisonSearch, pollComparisonSearch, startComparisonSearch } from '../api'
 import type { ComparisonSearchQuery, SearchMatch } from '../search-types'
 import type { DirectoryEntryResult } from '../types'
+import type { DocumentTarget } from '../workspace-types'
 import { documentWorkspace, workspaceDocumentId } from '../workspace/document-store'
 import { createSearchMatcher, pathMatchesFilter } from './search-matcher'
 import { comparisonSearch, type SearchResult } from './search-store'
@@ -79,14 +80,14 @@ export class SearchController {
     while (generation === this.generation) {
       const batch = await pollComparisonSearch(jobId)
       if (generation !== this.generation) return
-      const dirtyIds = new Set(
+      const dirtyKeys = new Set(
         Array.from(get(documentWorkspace).documents.values())
-          .filter((document) => document.dirty)
-          .map((document) => document.id),
+          .filter((item) => item.dirty)
+          .map((item) => documentKey(item.document.target, item.document.displayPath)),
       )
       const added: SearchResult[] = []
       for (const match of batch.matches) {
-        if (dirtyIds.has(workspaceDocumentId(match.target))) continue
+        if (dirtyKeys.has(documentKey(match.target, match.path))) continue
         const key = lineKey(match)
         const twin = shown.get(key)
         if (twin) {
@@ -115,6 +116,11 @@ export class SearchController {
 export function matchInEntries(result: SearchResult, entries: Array<Pick<DirectoryEntryResult, 'diffEntryId'>>) {
   const ids = new Set(entries.map((entry) => entry.diffEntryId))
   return [result, ...result.twins ?? []].find((match) => ids.has(match.entryId)) ?? result
+}
+
+/** A working tree file has one entry per scope, but only one text. */
+function documentKey(target: DocumentTarget, path: string) {
+  return target.kind === 'gitWorktree' ? `${target.sessionId}:${path}` : workspaceDocumentId(target)
 }
 
 /** A git working tree lists a file once per scope, so the same line can be found in each of them. */

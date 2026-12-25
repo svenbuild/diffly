@@ -373,7 +373,7 @@
         match.startColumn,
         match.endColumn,
       )
-    } else {
+    } else if (entry || directoryEntries.length === 0) {
       window.dispatchEvent(new CustomEvent('diffly:scroll-to-diff-line', {
         detail: { entryId: entry?.diffEntryId ?? match.entryId, side: match.side === 'left' ? 'deletions' : 'additions', lineNumber: match.lineNumber },
       }))

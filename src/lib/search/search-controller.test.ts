@@ -68,10 +68,11 @@ describe('results of a git working tree', () => {
   }
   const entries = (...scopes: string[]) => scopes.map((scope) => ({ diffEntryId: `git:${scope}::a.ts` }))
 
-  async function search(...found: SearchMatch[][]) {
+  async function search(found: SearchMatch[], documents = new Map<string, WorkspaceDocumentState>()) {
     vi.stubGlobal('window', { setTimeout })
-    documentWorkspace.update((state) => ({ ...state, documents: new Map() }))
-    batches.push(...found)
+    documentWorkspace.update((state) => ({ ...state, documents }))
+    // One batch per match, as a twin can come later.
+    batches.push(...found.map((item) => [item]))
     await new SearchController().start('session', query)
     vi.unstubAllGlobals()
     return get(comparisonSearch).results
@@ -80,12 +81,21 @@ describe('results of a git working tree', () => {
   it('shows the same line of the same file once and opens it in the current tab', async () => {
     const all = match('all', 'the auth line')
     const staged = match('staged', 'the auth line')
-    // The twin can come with a later batch.
-    const results = await search([all], [staged])
+    const results = await search([all, staged])
     expect(results).toHaveLength(1)
     expect(matchInEntries(results[0]!, entries('all'))).toMatchObject({ entryId: all.entryId, target: all.target })
     expect(matchInEntries(results[0]!, entries('staged'))).toMatchObject({ entryId: staged.entryId, target: staged.target })
     expect(matchInEntries(results[0]!, entries('unstaged'))).toBe(results[0])
+  })
+
+  it('leaves out the saved text of a file with unsaved text in every scope', async () => {
+    const all = match('all', 'the auth line')
+    const open = {
+      id: 'worktree:session:git:all::a.ts', dirty: true, contents: 'nothing',
+      document: { displayPath: 'a.ts', target: all.target },
+    } as unknown as WorkspaceDocumentState
+    const staged = match('staged', 'the auth line')
+    expect(await search([all, match('unstaged', 'the auth line'), staged], new Map([[open.id, open]]))).toEqual([staged])
   })
 
   it('shows versions with different text, sides, lines or columns', async () => {
