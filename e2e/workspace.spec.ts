@@ -667,3 +667,117 @@ test('places actions on moved and deleted text rather than unchanged context', a
   await expect(page.getByRole('button', { name: 'Delete from left', exact: true }).first()).toBeVisible()
   await page.screenshot({ path: 'test-results/review-reordered-blocks.png' })
 })
+
+test('keeps the selected file in place when diffs replace their placeholders', async () => {
+  await page.evaluate(() => window.diffly.workspaceLifecycle.respondToClose(true)).catch(() => undefined)
+  await app.close().catch(() => undefined)
+  // The diff of a "long" file is taller than its placeholder, the diff of a "short" file is much shorter.
+  await Promise.all(Array.from({ length: 12 }, async (_, file) => {
+    const long = file % 2 === 0
+    const lines = Array.from({ length: long ? 500 : 2000 }, (_, line) => `file ${file} line ${line} with some text`)
+    const name = `file-${String(file).padStart(2, '0')}.txt`
+    await writeFile(join(left, name), `${lines.join('\n')}\n`)
+    const changed = lines.map((line, index) => (long ? index % 10 === 5 : index === 1000) ? `${line} changed` : line)
+    await writeFile(join(right, name), `${changed.join('\n')}\n`)
+  }))
+  await launchWorkspace()
+  await holdDiffLoads()
+  const view = () => page.evaluate(() => {
+    const host = document.querySelector('.directory-code-view-host')!
+    const bounds = host.getBoundingClientRect()
+    const files = [...host.querySelectorAll('diffs-container')].map((container) => {
+      const toggle = container.querySelector<HTMLElement>('button[data-diffly-entry-path]')
+      const { top, bottom } = container.getBoundingClientRect()
+      return {
+        name: toggle?.dataset.difflyEntryPath,
+        collapsed: toggle?.getAttribute('aria-label') === 'Expand file diff',
+        loaded: !container.hasAttribute('data-diffly-placeholder') && Boolean(container.shadowRoot?.querySelector('[data-line]')),
+        top: top - bounds.top,
+        // Pixels of the view below the file.
+        below: bounds.bottom - bottom,
+        visible: bottom > bounds.top && top < bounds.bottom,
+      }
+    }).filter(({ visible }) => visible)
+    return { files, remaining: host.scrollHeight - host.clientHeight - host.scrollTop }
+  })
+  const file = async (name: string) => (await view()).files.find((item) => item.name === name)
+  const select = async (name: string) => {
+    await page.locator(`.directory-tree-host button[data-item-path="${name}"]`).click()
+    // The file starts at the top now, or the view is at its end.
+    await expect.poll(async () => {
+      const selected = await file(name)
+      return selected && (Math.abs(selected.top) < 40 || (await view()).remaining < 2)
+    }, name).toBe(true)
+    return (await file(name))!
+  }
+  // Only a few loads run at once, so later ones start when earlier ones are done.
+  const loadVisibleFiles = () => expect.poll(async () => {
+    await releaseDiffLoads()
+    const { files } = await view()
+    return files.length > 0 && files.every(({ loaded, collapsed }) => loaded || collapsed)
+  }).toBe(true)
+
+  // Placeholders above a file can shift it by a few pixels.
+  for (const name of ['file-04.txt', 'file-07.txt']) {
+    const before = await select(name)
+    expect(before.loaded, name).toBe(false)
+    await loadVisibleFiles()
+    expect(Math.abs(((await file(name))?.top ?? Infinity) - before.top), name).toBeLessThan(40)
+  }
+
+  // The last file gets too short to stay at the top. The one above it grows and must not push it out.
+  expect((await select('file-11.txt')).loaded).toBe(false)
+  await loadVisibleFiles()
+  expect(await file('file-10.txt')).toMatchObject({ loaded: true })
+  const last = await file('file-11.txt')
+  expect(last?.top).toBeGreaterThan(0)
+  expect(last?.below).toBeGreaterThanOrEqual(0)
+  expect((await view()).remaining).toBeLessThan(2)
+
+  // After a small scroll up only the end of the loaded file-08 is above, without a line to hold on to.
+  const scrolled = await select('file-09.txt')
+  expect(scrolled.loaded).toBe(false)
+  await page.locator('.directory-code-view-host').evaluate((host) => { host.scrollTop -= 20 })
+  await loadVisibleFiles()
+  expect(Math.abs(((await file('file-09.txt'))?.top ?? Infinity) - scrolled.top - 20)).toBeLessThan(40)
+
+  // Expanding a file above the selected one keeps the expanded file in place.
+  // Only the end of file-03 is in view then, which has no line to hold on to.
+  await select('file-03.txt')
+  await loadVisibleFiles()
+  const toggle = page.locator('diffs-container', { has: page.locator('[data-diffly-entry-path="file-04.txt"]') })
+    .getByRole('button', { name: /^(Collapse|Expand) file diff$/ })
+  await toggle.dispatchEvent('click')
+  await loadVisibleFiles()
+  await select('file-05.txt')
+  await loadVisibleFiles()
+  const collapsedTop = (await file('file-05.txt'))!.top - 52
+  // Both in one frame: the scroll must not make the view forget the expanded file.
+  await toggle.evaluate((button: HTMLElement) => {
+    document.querySelector('.directory-code-view-host')!.scrollTop -= 100
+    button.click()
+  })
+  await expect.poll(async () => ((await file('file-04.txt'))?.below ?? 0) < 0).toBe(true)
+  expect(Math.abs((await file('file-04.txt'))!.top - collapsedTop - 100)).toBeLessThan(40)
+})
+
+/** Keeps every request for a diff waiting until `releaseDiffLoads`. */
+async function holdDiffLoads() {
+  await app.evaluate(({ ipcMain }) => {
+    type Handler = (event: unknown, payload: unknown) => unknown
+    const handlers = (ipcMain as unknown as { _invokeHandlers: Map<string, Handler> })._invokeHandlers
+    const waiting: Array<() => void> = []
+    Object.assign(globalThis, { releaseDiffLoads: () => waiting.splice(0).forEach((release) => release()) })
+    for (const channel of ['diffly:openDiffEntry', 'diffly:openCompareItem']) {
+      const handler = handlers.get(channel)!
+      handlers.set(channel, async (event, payload) => {
+        await new Promise<void>((release) => waiting.push(release))
+        return handler(event, payload)
+      })
+    }
+  })
+}
+
+async function releaseDiffLoads() {
+  await app.evaluate(() => (globalThis as unknown as { releaseDiffLoads(): void }).releaseDiffLoads())
+}

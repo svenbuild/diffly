@@ -150,6 +150,9 @@
   let lastCollapsedPaths: Set<string> | null = null
   let lastCommentAnnotations: Map<string, Array<DiffLineAnnotation<DifflyCommentAnnotation>>> | null = null
   let appliedScrollTargetRevision = 0
+  // The file the user just navigated to or toggled, until the next scroll of the user.
+  let heldPath = ''
+  let noticedScrollTop = -1
   let renderRevision = 0
   let diffRenderPathRevision = 0
   let selectedLineSelection: CodeViewLineSelection | null = null
@@ -216,12 +219,31 @@
       return
     }
 
+    syncUserScroll(codeView)
     // Native scrolling drives this. We only piggy-back on the passive scroll
     // event to pause background diff loading and lazy-load the diffs that just
     // scrolled into view — no preventDefault, no manual scroll animation, so the
     // browser keeps scrolling on the compositor thread.
     pauseDiffLoading()
     scheduleVisibleEntryRequest()
+  }
+
+  // Pierre notices a scroll only in its own listener, which runs after ours.
+  function syncUserScroll(view: CodeView<DifflyCommentAnnotation>) {
+    const scrollTop = (host?.scrollTop ?? 0) + view['scrollPageOffset']
+    if (Math.abs(scrollTop - view['renderState'].scrollTop) <= 1) {
+      noticedScrollTop = -1
+      return
+    }
+    view['scrollDirty'] = true
+    if (scrollTop !== noticedScrollTop) heldPath = ''
+    noticedScrollTop = scrollTop
+  }
+
+  function holdFile(path: string) {
+    // A scroll right before must not release the file again.
+    if (codeView) syncUserScroll(codeView)
+    heldPath = path
   }
 
   function syncNativeScrollHandling() {
@@ -499,7 +521,10 @@
       collapsedPaths,
       entryByPath,
       schedulePlaceholderEntryRequest,
-      toggleEntry,
+      toggleEntry: (path) => {
+        holdFile(path)
+        toggleEntry(path)
+      },
     })
   }
 
@@ -1134,6 +1159,7 @@
     let nextLoadingPaths = loadingPaths
     let nextItemKeyByPath = itemKeyByPath
     let changed = false
+    const changedPlaceholders = new Set<string>()
 
     const ensureCollections = () => {
       if (nextRenderedItems === renderedItems) {
@@ -1201,6 +1227,7 @@
       nextRenderedItems[itemIndex] = item
       nextItemKeyByPath.set(path, itemKey)
       changed = true
+      if (item.type === 'file') changedPlaceholders.add(path)
     }
 
     if (!changed) {
@@ -1219,6 +1246,8 @@
 
     if (shouldBatchCodeViewUpdate) {
       replaceCodeViewItems(nextRenderedItems)
+    } else if (changedPlaceholders.size > 0) {
+      layoutAroundFile(codeView, fileToKeepInPlace(codeView, changedPlaceholders))
     }
 
     return true
@@ -1229,12 +1258,68 @@
     if (!view) return
     // Pierre's update/append paths require an existing id to keep its item type.
     // Loading placeholders and completed diffs intentionally use the same path.
+    const changedPlaceholders = new Set<string>()
     const compatibleItems = items.filter(item => {
       const previous = view.getItem(item.id)
-      return !previous || previous.type === item.type
+      if (!previous) return true
+      const sameType = previous.type === item.type
+      if (!sameType || (item.type === 'file' && previous.version !== item.version)) {
+        changedPlaceholders.add(item.id)
+      }
+      return sameType
     })
+    const anchor = fileToKeepInPlace(view, changedPlaceholders)
     if (compatibleItems.length !== items.length) view.setItems(compatibleItems)
     view.setItems(items)
+    layoutAroundFile(view, anchor)
+  }
+
+  // Pierre anchors the scroll position on a line or on a file that survives the
+  // update. If its choice is a changed placeholder, Pierre takes a later file instead
+  // and scrolls the changed one out of the view.
+  function fileToKeepInPlace(
+    view: CodeView<DifflyCommentAnnotation>,
+    changedPlaceholders: Set<string>,
+  ) {
+    if (changedPlaceholders.size === 0) return null
+    syncUserScroll(view)
+    const scrollTop = view.getScrollTop()
+    // The very top stays the top, and a pending scroll target decides on its own.
+    if (scrollTop <= 0 || view['pendingScrollTarget']) return null
+
+    // Scroll positions are rounded to device pixels, so a file at the top can be off by a fraction.
+    const inView = view.getRenderedItems()
+      .map(({ id, instance }) => ({
+        type: 'item',
+        id,
+        viewportOffset: view.getTopForItem(id)! - scrollTop,
+        height: instance.getVirtualizedHeight(),
+      }))
+      .filter(({ viewportOffset, height }) =>
+        viewportOffset + height > 1 && viewportOffset < (host?.clientHeight ?? 0))
+    const held = inView.find(({ id }) => id === heldPath)
+    if (held) return held
+    if (!changedPlaceholders.has(view['getScrollAnchor'](scrollTop)?.id)) return null
+    return inView.find(({ viewportOffset }) => viewportOffset > -1) ?? inView[0]
+  }
+
+  function layoutAroundFile(
+    view: CodeView<DifflyCommentAnnotation>,
+    anchor: ReturnType<typeof fileToKeepInPlace>,
+  ) {
+    if (!anchor || !view.getItem(anchor.id)) return
+    view['pendingLayoutAnchor'] = anchor
+    // Not in the next frame: a scroll of the user until then would be undone.
+    view.render(true)
+
+    // The file became shorter than the position in it: show its header if the user
+    // toggled it, otherwise continue with the next file.
+    const next = renderedItems[(itemIndexByPath.get(anchor.id) ?? renderedItems.length) + 1]
+    if (anchor.viewportOffset <= -1 && next && view.getTopForItem(next.id)! < view.getScrollTop()) {
+      const id = anchor.id === heldPath ? anchor.id : next.id
+      view.scrollTo({ type: 'item', id, align: 'start', behavior: 'instant' })
+      view.render(true)
+    }
   }
 
   function scheduleVisibleEntryRequest(delayMs = DIRECTORY_CODE_VIEW_VISIBLE_LOAD_IDLE_MS) {
@@ -1519,6 +1604,7 @@
 
     if (codeView?.getItem(targetPath)) {
       appliedScrollTargetRevision = targetRevision
+      holdFile(targetPath)
       codeView.scrollTo({
         type: 'item',
         id: targetPath,
@@ -1539,6 +1625,7 @@
     const item = entries.find((candidate) => candidate.entry.diffEntryId === detail.entryId)
     const id = item?.entry.relativePath ?? selectedRelativePath
     if (!id || !codeView?.getItem(id)) return
+    heldPath = ''
     codeView.scrollTo({
       type: 'line',
       id,
