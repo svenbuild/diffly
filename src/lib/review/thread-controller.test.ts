@@ -68,6 +68,24 @@ describe('comment drafts', () => {
     expect(api.saveReviewDraft).not.toHaveBeenCalled()
   })
 
+  it('stay for text that was typed while the comment was sent', async () => {
+    let send!: () => void
+    vi.mocked(api.createReviewThread).mockImplementation(() => new Promise((resolve) => {
+      send = () => resolve({ id: 'thread' } as never)
+    }))
+    vi.stubGlobal('window', { setTimeout, clearTimeout, dispatchEvent: () => true })
+    const controller = new ThreadController()
+    reviewThreads.update((state) => ({ ...state, entryId: 'a' }))
+    controller.saveDraft('new:a', 'sent ')
+    const sending = controller.create('additions', 1, 'sent')
+    controller.saveDraft('new:a', 'sent and more')
+    send()
+    await sending
+    await controller.flushDrafts()
+    expect(api.deleteReviewDraft).not.toHaveBeenCalled()
+    expect(get(reviewThreads).drafts.get('new:a')).toMatchObject({ body: 'sent and more' })
+  })
+
   it('of a comparison that was opened meanwhile stay when a comment is sent late', async () => {
     let send!: () => void
     vi.mocked(api.createReviewThread).mockImplementation(() => new Promise((resolve) => {

@@ -21,6 +21,8 @@ import { reviewThreads, type ReviewThreadFilter } from './thread-store'
 
 export class ThreadController {
   private generation = 0
+  /** The last typed text per session and key. */
+  private typedDrafts = new Map<string, string>()
   private savingDrafts = new Set<Promise<void>>()
   private pendingDrafts = new Map<string, { timer: number; save: () => void }>()
 
@@ -34,6 +36,8 @@ export class ThreadController {
       error: null,
     }))
     try {
+      // Text of the last moment belongs into the list too.
+      await this.flushDrafts()
       const [threads, author, drafts] = await Promise.all([
         listReviewThreads(sessionId, entryId),
         getReviewProfile(),
@@ -75,6 +79,7 @@ export class ThreadController {
     const sessionId = get(reviewThreads).sessionId
     if (!sessionId) return
     const pendingKey = `${sessionId}:${key}`
+    this.typedDrafts.set(pendingKey, body)
     this.cancelPendingDraft(pendingKey)
     const save = () => {
       this.cancelPendingDraft(pendingKey)
@@ -105,8 +110,12 @@ export class ThreadController {
     this.pendingDrafts.delete(pendingKey)
   }
 
-  private deleteDraft(sessionId: string, key: string) {
-    this.cancelPendingDraft(`${sessionId}:${key}`)
+  /** Keeps the draft when more was typed while the comment was sent. */
+  private deleteSentDraft(sessionId: string, key: string, body: string) {
+    const pendingKey = `${sessionId}:${key}`
+    if ((this.typedDrafts.get(pendingKey) ?? body).trim() !== body) return
+    this.typedDrafts.delete(pendingKey)
+    this.cancelPendingDraft(pendingKey)
     reviewThreads.update((state) => {
       if (state.sessionId !== sessionId) return state
       const drafts = new Map(state.drafts)
@@ -145,7 +154,7 @@ export class ThreadController {
         author: state.author,
       })
       // Before the list loads again, or the sent text would come back with it.
-      this.deleteDraft(state.sessionId!, `new:${state.entryId}`)
+      this.deleteSentDraft(state.sessionId!, `new:${state.entryId}`, body)
       return thread
     })
   }
@@ -157,7 +166,7 @@ export class ThreadController {
       const thread = await replyReviewThread({
         sessionId: state.sessionId!, threadId, body, author: state.author,
       })
-      this.deleteDraft(state.sessionId!, `reply:${threadId}`)
+      this.deleteSentDraft(state.sessionId!, `reply:${threadId}`, body)
       return thread
     })
   }

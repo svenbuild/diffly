@@ -16,17 +16,31 @@
   let editing: { threadId: string; commentId: string; body: string } | null = null
   let importInput: HTMLInputElement | null = null
   let hydratedFor = ''
+  let fieldsFor = ''
+
+  // Before the fields are filled below, because the store can hold an older state.
+  void reviewThreadController.load(sessionId, entryId)
 
   $: newDraftKey = `new:${entryId}`
   $: hydrationKey = `${sessionId}:${entryId}`
-  $: if (!$reviewThreads.loading && hydratedFor !== hydrationKey) {
-    newBody = $reviewThreads.drafts.get(newDraftKey)?.body ?? ''
+  // Another file or comparison starts with empty fields, until its own drafts are loaded.
+  $: if (fieldsFor !== hydrationKey) {
+    fieldsFor = hydrationKey
+    newBody = ''
+    replyBodies = {}
+  }
+  $: if (
+    !$reviewThreads.loading && hydratedFor !== hydrationKey &&
+    $reviewThreads.sessionId === sessionId && $reviewThreads.entryId === entryId
+  ) {
+    newBody ||= $reviewThreads.drafts.get(newDraftKey)?.body ?? ''
     const recoveredReplies: Record<string, string> = {}
     for (const thread of $reviewThreads.threads) {
       const body = $reviewThreads.drafts.get(`reply:${thread.id}`)?.body
       if (body) recoveredReplies[thread.id] = body
     }
-    replyBodies = recoveredReplies
+    // Text typed during the load counts more.
+    replyBodies = { ...recoveredReplies, ...replyBodies }
     hydratedFor = hydrationKey
   }
 
@@ -38,7 +52,6 @@
   }
 
   onMount(() => {
-    void reviewThreadController.load(sessionId, entryId)
     window.addEventListener('diffly:review-changed', handleReviewChanged)
     return () => window.removeEventListener('diffly:review-changed', handleReviewChanged)
   })
@@ -59,7 +72,7 @@
     const body = replyBodies[threadId]?.trim()
     if (!body) return
     await reviewThreadController.reply(threadId, body)
-    replyBodies = { ...replyBodies, [threadId]: '' }
+    if (replyBodies[threadId]?.trim() === body) replyBodies = { ...replyBodies, [threadId]: '' }
   }
 
   async function saveEdit() {

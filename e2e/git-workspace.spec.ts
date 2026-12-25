@@ -470,14 +470,14 @@ test('keeps a started resolution while a file without a conflict, another mode o
 })
 
 test('keeps a review comment that was typed right before a reload', async () => {
-  await writeChangedFiles(['a.txt'])
+  await writeChangedFiles(['a.txt', 'b.txt'])
   await launchGitWorkspace()
   const openComments = async () => {
     await page.getByRole('button', { name: 'Review', exact: true }).click()
     await page.getByRole('button', { name: 'Comments', exact: true }).click()
-    return page.getByPlaceholder('Add a multiline review comment…')
   }
-  const comment = await openComments()
+  const comment = page.getByPlaceholder('Add a multiline review comment…')
+  await openComments()
   await comment.fill('typed right before F5')
   await reloadComparison()
   await expect(comment).toHaveValue('typed right before F5')
@@ -488,6 +488,29 @@ test('keeps a review comment that was typed right before a reload', async () => 
   await comment.fill('typed during the reload')
   await release()
   await expect(page.locator('.compare-loading-overlay')).toHaveCount(0)
+  await expect(comment).toHaveValue('typed during the reload')
+
+  // After a restart it is still there, and not in the field of another file.
+  await page.waitForTimeout(500)
+  await page.evaluate(() => window.diffly.workspaceLifecycle.respondToClose(true)).catch(() => undefined)
+  await app.close().catch(() => undefined)
+  await launchGitWorkspace()
+  await openComments()
+  await expect(comment).toHaveValue('typed during the reload')
+  await selectFile('b.txt')
+  await expect(comment).toHaveValue('')
+  await selectFile('a.txt')
+  await expect(comment).toHaveValue('typed during the reload')
+
+  // Neither closing the list nor another file takes text of the last moment away.
+  await comment.fill('typed before the list was closed')
+  await page.getByRole('button', { name: 'Comments', exact: true }).click()
+  await expect(comment).toHaveCount(0)
+  await page.getByRole('button', { name: 'Comments', exact: true }).click()
+  await expect(comment).toHaveValue('typed before the list was closed')
+  await comment.fill('typed during the reload')
+  await selectFile('b.txt')
+  await selectFile('a.txt')
   await expect(comment).toHaveValue('typed during the reload')
 
   // Once it is sent, it does not come back.

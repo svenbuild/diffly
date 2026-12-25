@@ -163,6 +163,7 @@
     Side,
   } from './lib/ui-types'
   import { STARTED_RESOLUTION_MESSAGE, workspaceConflictController } from './lib/conflicts/conflict-controller'
+  import { conflictStore } from './lib/conflicts/conflict-store'
   import { reviewThreadController } from './lib/review/thread-controller'
   import {
     documentWorkspace,
@@ -562,6 +563,10 @@
         selectedRelativePath,
       }),
     })
+  }
+
+  $: if ($conflictStore && errorMessage === STARTED_RESOLUTION_MESSAGE && !workspaceConflictController.hasStartedResolution()) {
+    errorMessage = ''
   }
 
   /** A started conflict resolution would be lost with its view, so whatever closes that has to stop. */
@@ -1500,6 +1505,8 @@
 
     if (startupTarget) {
       await applyStartupTarget(startupTarget)
+      // A side can have been accepted while the folder was opening.
+      if (showStartedResolution()) return
       screen = 'setup'
       errorMessage = ''
     }
@@ -1865,6 +1872,7 @@
     }
 
     const applied = await applyDropPlan(plan)
+    await reviewThreadController.flushDrafts()
     if (isStale()) {
       return
     }
