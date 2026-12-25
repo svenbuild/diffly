@@ -11,6 +11,13 @@ const query: ComparisonSearchQuery = {
   pathFilter: '',
 }
 
+describe('a regular expression that matches an empty text', () => {
+  it('is found once at each position, also before an emoji', () => {
+    const matches = createSearchMatcher({ ...query, text: '(?=😀)', regex: true })('a😀b')
+    expect(matches).toEqual([{ startColumn: 1, endColumn: 1 }])
+  })
+})
+
 describe('workspace search matcher', () => {
   it('supports case insensitive literal matches', () => {
     expect(createSearchMatcher(query)('Auth auth')).toEqual([
