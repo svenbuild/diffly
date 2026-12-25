@@ -849,7 +849,8 @@ async function storedDraftCount() {
   try {
     const manifest = await readFile(join(root, 'user-data', 'drafts', 'manifest.json'), 'utf8')
     return (JSON.parse(manifest) as { drafts?: unknown[] }).drafts?.length ?? 0
-  } catch {
-    return 0
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return 0
+    throw error
   }
 }

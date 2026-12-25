@@ -10,6 +10,7 @@ export class DraftController {
   private readonly timers = new Map<string, number>()
   /** Per document: the id of its draft on disk, once the last write has ended. */
   private readonly stored = new Map<string, Promise<string | null>>()
+  private readonly deletions = new Set<Promise<void>>()
   private readonly api: DraftApi
   private readonly delayMs: number
 
@@ -60,11 +61,16 @@ export class DraftController {
     const stored = this.stored.get(id)
     if (!stored) return
     this.stored.delete(id)
-    void stored.then((draftId) => {
+    const deletion = stored.then((draftId) => {
       // A newer draft of the same document has replaced the file meanwhile.
       if (draftId === null || this.stored.has(id)) return
       return this.api.deleteDraft(draftId)
-    }).catch(() => undefined)
+    }).catch(() => undefined).finally(() => this.deletions.delete(deletion))
+    this.deletions.add(deletion)
+  }
+
+  async deleted() {
+    await Promise.all(this.deletions)
   }
 
   dispose() {

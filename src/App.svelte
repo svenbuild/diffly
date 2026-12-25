@@ -562,7 +562,7 @@
 
   function requestUnsavedDecision() {
     const dirty = Array.from(getWorkspaceSnapshot().documents.values()).filter((item) => item.dirty)
-    if (dirty.length === 0) return Promise.resolve(true)
+    if (dirty.length === 0) return workspaceDocumentController.draftsDeleted().then(() => true)
     if (unsavedDialogOpen) return Promise.resolve(false)
     unsavedDialogOpen = true
     unsavedDialogError = ''
@@ -601,6 +601,7 @@
           workspaceDocumentController.close(item.id, true)
         }
       }
+      await workspaceDocumentController.draftsDeleted()
       finishUnsavedDecision(true)
     } catch (error) {
       unsavedDialogError = error instanceof Error ? error.message : String(error)

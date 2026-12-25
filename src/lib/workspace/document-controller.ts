@@ -57,6 +57,7 @@ const defaultApi: DocumentApi = {
 
 export class DocumentController {
   private openGeneration = 0
+  private readonly externalReads = new Map<string, number>()
   private readonly api: DocumentApi
   private readonly drafts: DraftController
   private unsubscribeExternal: (() => void) | null = null
@@ -313,27 +314,25 @@ export class DocumentController {
     const id = workspaceDocumentId(target)
     const current = get(documentWorkspace).documents.get(id)
     if (!current) return
-    try {
-      const externalDocument = await this.api.open(target)
-      const latest = get(documentWorkspace).documents.get(id)
-      if (!latest) return
-      // A save ended during the read, so the read may hold the text from before it.
-      if (latest.document !== current.document) return this.handleExternalChange(target)
-      if (revisionsEqual(externalDocument.revision, latest.document.revision)) return
-      if (latest.dirty) {
-        this.patch(id, { externalChanged: true, externalDocument })
-      } else {
-        this.replaceExternal(id, externalDocument)
-      }
-    } catch {
-      this.patch(id, { externalChanged: true, externalDocument: null })
-    }
+    const read = (this.externalReads.get(id) ?? 0) + 1
+    this.externalReads.set(id, read)
+    const externalDocument = await this.api.open(target).catch(() => null)
+    const latest = get(documentWorkspace).documents.get(id)
+    if (!latest || this.externalReads.get(id) !== read) return
+    // A save ended during the read, so the read may hold the text from before it.
+    if (latest.document !== current.document) return this.handleExternalChange(target)
+    if (externalDocument && revisionsEqual(externalDocument.revision, latest.document.revision)) return
+    if (externalDocument && !latest.dirty) this.replaceExternal(id, externalDocument)
+    else this.patch(id, { externalChanged: true, externalDocument })
   }
 
   async reloadExternal(id: string) {
     const current = get(documentWorkspace).documents.get(id)
     if (!current) return
     const document = current.externalDocument ?? await this.api.open(current.document.target)
+    const latest = get(documentWorkspace).documents.get(id)
+    // Text typed or saved during the read was not part of the user's confirmation.
+    if (latest?.contents !== current.contents || latest.document !== current.document) return
     this.drafts.discard(id)
     this.replaceExternal(id, document)
   }
@@ -374,6 +373,11 @@ export class DocumentController {
       }
     })
     return true
+  }
+
+  /** Waits until the drafts of saved and discarded documents are gone from the disk. */
+  draftsDeleted() {
+    return this.drafts.deleted()
   }
 
   dispose() {

@@ -192,6 +192,26 @@ describe('drafts on disk', () => {
     expect(contents(drafts)).toEqual([])
     controller.dispose()
   })
+  it('are gone from the disk once draftsDeleted ends', async () => {
+    let endWrite!: () => void
+    const deleted: string[] = []
+    const { controller } = controllerWithDrafts({
+      saveDraft: () => new Promise((resolve) => { endWrite = () => resolve({ id: 'draft' }) }),
+      deleteDraft: async (id: string) => {
+        await new Promise((resolve) => setTimeout(resolve, 50))
+        deleted.push(id)
+      },
+    })
+    const { id } = await controller.open(target('first'))
+    controller.updateContents(id, 'typed')
+    await vi.advanceTimersByTimeAsync(1500)
+    controller.close(id, true)
+    const waiting = controller.draftsDeleted().then(() => [...deleted])
+    endWrite()
+    await vi.advanceTimersByTimeAsync(100)
+    expect(await waiting).toEqual(['draft'])
+    controller.dispose()
+  })
   it('stay when the save fails', async () => {
     const { controller, drafts } = controllerWithDrafts({
       save: async () => ({ ok: false, error: { code: 'STALE_DOCUMENT' } }),
@@ -279,6 +299,26 @@ describe('changes by other programs', () => {
     reads[0]!(changed('foreign'))
     await handling
     expect(state()).toMatchObject({ contents: 'typed', dirty: true, externalChanged: true })
+    controller.dispose()
+  })
+  it('do not replace text typed while "Reload from disk" reads the file', async () => {
+    const { controller, id, reads, state } = await openWithPendingRead()
+    controller.updateContents(id, 'typed')
+    const reloading = controller.reloadExternal(id)
+    controller.updateContents(id, 'typed and more')
+    reads[0]!(changed('foreign'))
+    await reloading
+    expect(state()).toMatchObject({ contents: 'typed and more', dirty: true })
+    controller.dispose()
+  })
+  it('offer the newest version when the reads end out of order', async () => {
+    const { controller, id, reads, state } = await openWithPendingRead()
+    controller.updateContents(id, 'typed')
+    const handling = [controller.handleExternalChange(target('first')), controller.handleExternalChange(target('first'))]
+    reads[1]!(changed('newest'))
+    reads[0]!(changed('older'))
+    await Promise.all(handling)
+    expect(state()?.externalDocument?.contents).toBe('newest')
     controller.dispose()
   })
   it('do not bring back older text when a save ends while the file is read', async () => {
