@@ -1,4 +1,4 @@
-import { chmod, mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, mkdtemp, readFile, readlink, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -396,7 +396,7 @@ describe('PartialApplyService integration', () => {
     // Undo could not write these bytes again.
     const unknown = Buffer.from([0x6f, 0x81, 0xe9, 0x0a])
     await writeFile(path, unknown)
-    await expect(apply('discard')).rejects.toThrow('could not be restored')
+    await expect(apply('discard')).rejects.toThrow('nothing was discarded')
     expect(await readFile(path)).toEqual(unknown)
 
     await writeFile(path, 'one\r\ntwo\n')
@@ -427,6 +427,126 @@ describe('PartialApplyService integration', () => {
     await expect(apply('discard')).rejects.toThrow('disk full')
     start.mockRestore()
     expect(await readFile(path, 'utf8')).toBe('one\n')
+  })
+
+  async function openIn(scope: 'all' | 'untracked', name: string) {
+    sessions = new DiffSessionService({ localProvider: new LocalProvider(), gitProvider: new GitProvider() })
+    const session = await sessions.create({
+      kind: 'git', repoPath: root, repositoryRoot: root, selection: { kind: 'workingTree', initialScope: 'all' },
+    }, { ignoreCase: false, ignoreWhitespace: false })
+    const id = sessionId = session.sessionId
+    const entryId = session.entries.find((item) => item.scope === scope && item.path === name)!.id
+    const service = new PartialApplyService(sessions, new OperationJournal(join(root, '.git', 'journal')))
+    const discard = async () => {
+      const hunks = await service.listHunks(id, entryId)
+      const { revision } = await sessions!.openDocument({ kind: 'gitWorktree', sessionId: id, entryId })
+      await service.apply({
+        sessionId: id, entryId, operation: 'discard',
+        selections: hunks.map(({ fingerprint }) => ({ fingerprint })), leftRevision: null, rightRevision: revision,
+      })
+    }
+    return { discard, undo: () => service.undoLast(id) }
+  }
+
+  const gitState = async () => (await Promise.all([
+    runGit(root, ['ls-files', '--stage', '--debug']), runGit(root, ['status', '--porcelain=v2']),
+  ])).map(({ stdout }) => stdout)
+
+  async function commitFile(name: string, contents: string) {
+    await writeFile(join(root, name), contents)
+    await runGit(root, ['add', '--', name])
+    await runGit(root, ['commit', '-m', 'initial'])
+  }
+
+  it.each([
+    { name: 'file.txt', state: 'inHead', mode: 0o644 },
+    { name: '[id].ts', state: 'inHead', mode: 0o644 },
+    { name: 'run.sh', state: 'inHead', mode: 0o755 },
+    { name: '[id].ts', state: 'untracked', mode: 0o644 },
+    { name: 'run.sh', state: 'untracked', mode: 0o755 },
+    { name: 'file.txt', state: 'intentToAdd', mode: 0o644 },
+    { name: 'file.txt', state: 'renamedInIndex', mode: 0o644 },
+    { name: 'notes', state: 'renamedIntoFolderInIndex', mode: 0o644 },
+  ])('discards $name ($state, mode $mode) in All and undoes it exactly', async ({ name, state, mode }) => {
+    const path = join(root, name)
+    await commitFile('i.ts', 'other\n')
+    if (state === 'inHead') {
+      await commitFile(name, 'old\n')
+      await runGit(root, ['rm', '--cached', '-q', '--', name])
+    }
+    if (state === 'renamedInIndex') {
+      await commitFile(name, 'old\n')
+      await runGit(root, ['mv', '--', name, 'moved.txt'])
+    }
+    if (state === 'renamedIntoFolderInIndex') {
+      await commitFile(name, 'old\n')
+      const oid = (await runGit(root, ['rev-parse', `HEAD:${name}`])).stdout.trim()
+      await runGit(root, ['rm', '--cached', '-q', '--', name])
+      await runGit(root, ['update-index', '--add', '--cacheinfo', '100644', oid, `${name}/moved.txt`])
+    }
+    const bytes = Buffer.from('old\r\nnever\ncommitted\r\n')
+    await writeFile(path, bytes)
+    await writeFile(join(root, 'i.ts'), 'other change\n')
+    if (process.platform !== 'win32') await chmod(path, mode)
+    if (state === 'intentToAdd') await runGit(root, ['add', '-N', '--', name])
+    const before = await gitState()
+
+    const { discard, undo } = await openIn('all', name)
+    await discard()
+    expect(await readFile(path, 'utf8').catch(() => '')).not.toContain('never')
+    await undo()
+
+    expect(await readFile(path)).toEqual(bytes)
+    if (process.platform !== 'win32') expect((await stat(path)).mode & 0o777).toBe(mode)
+    expect(await gitState()).toEqual(before)
+    expect(await readFile(join(root, 'i.ts'), 'utf8')).toBe('other change\n')
+  })
+
+  it.each(['all', 'untracked'] as const)('keeps a file in %s when HEAD changed after it was opened', async (scope) => {
+    const path = join(root, 'file.txt')
+    await commitFile('file.txt', 'old\n')
+    await runGit(root, ['rm', '--cached', '-q', '--', 'file.txt'])
+    await writeFile(path, 'never committed\n')
+    const { discard } = await openIn(scope, 'file.txt')
+    await runGit(root, ['commit', '-m', 'remove'])
+
+    await expect(discard()).rejects.toThrow('STALE_DOCUMENT')
+    expect(await readFile(path, 'utf8')).toBe('never committed\n')
+  })
+
+  it.each(['tracked', 'intentToAdd'])('discards a %s file only if Undo can write its bytes again', async (state) => {
+    const path = join(root, 'file.txt')
+    await commitFile('i.ts', 'other\n')
+    if (state === 'tracked') await commitFile('file.txt', 'one\n')
+    const mixed = 'one\r\ntwo\nthree\n'
+    await writeFile(path, mixed)
+    if (state === 'intentToAdd') await runGit(root, ['add', '-N', '--', 'file.txt'])
+
+    const { discard, undo } = await openIn('all', 'file.txt')
+    await discard()
+    expect(await readFile(path, 'utf8')).not.toBe(mixed)
+    await undo()
+    expect(await readFile(path, 'utf8')).toBe(mixed)
+
+    const unknown = Buffer.from([0x6f, 0x81, 0xe9, 0x0a])
+    await writeFile(path, unknown)
+    await expect(discard()).rejects.toThrow('nothing was discarded')
+    expect(await readFile(path)).toEqual(unknown)
+  })
+
+  it.skipIf(process.platform === 'win32')('keeps an untracked link that is still in HEAD', async () => {
+    const path = join(root, 'link')
+    await commitFile('i.ts', 'other\n')
+    await symlink('old target', path)
+    await runGit(root, ['add', '--', 'link'])
+    await runGit(root, ['commit', '-m', 'link'])
+    await runGit(root, ['rm', '--cached', '-q', '--', 'link'])
+    await rm(path)
+    await symlink('new target', path)
+
+    const { discard } = await openIn('all', 'link')
+    await expect(discard()).rejects.toThrow('Only regular files')
+    expect(await readlink(path)).toBe('new target')
   })
 
   it.skipIf(process.platform === 'win32')('unstages the changed target of a link', async () => {

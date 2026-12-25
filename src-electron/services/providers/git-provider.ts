@@ -758,12 +758,20 @@ function buildWorkingTreeSessionDataFromStatus(
   const entries: DiffEntry[] = []
   const entryData = new Map<string, ProviderEntryData>()
 
+  const headOids = new Map<string, string | null>()
+
   for (const item of snapshot.entries) {
-    addStatusEntries(entries, entryData, source, item)
+    // Git lists untracked files last.
+    if (item.kind === 'changed') headOids.set(item.oldPath ?? item.path, item.headOid)
+    addStatusEntries(entries, entryData, source, item, headOids)
   }
 
   return {
-    entries,
+    // A file that only the index has lost is listed as deleted and as untracked. The untracked one counts.
+    entries: entries.filter((entry) => {
+      const data = entryData.get(entry.id)
+      return data?.kind === 'gitWorkingTree' && data.status === entry.status
+    }),
     entryData,
   }
 }
@@ -984,8 +992,11 @@ function addStatusEntries(
   entryData: Map<string, ProviderEntryData>,
   source: Extract<DiffSource, { kind: 'git' }>,
   item: GitStatusEntry,
+  headOids: Map<string, string | null>,
 ) {
   if (item.kind === 'untracked') {
+    // The version in HEAD stays the same when Discard deletes the file, so that Undo finds the same revision.
+    const srcOid = headOids.get(item.path) ?? null
     addStatusEntry(entries, entryData, source, {
       scope: 'all',
       path: item.path,
@@ -996,7 +1007,7 @@ function addStatusEntries(
         unstage: false,
         discard: true,
       },
-      srcOid: null,
+      srcOid,
       dstOid: null,
     })
     addStatusEntry(entries, entryData, source, {
@@ -1009,7 +1020,7 @@ function addStatusEntries(
         unstage: false,
         discard: true,
       },
-      srcOid: null,
+      srcOid,
       dstOid: null,
     })
     return
@@ -1427,6 +1438,8 @@ function gitPatchArgs(
   }
 
   if (entry.kind === 'gitWorkingTree') {
+    // Git has no patch for it, or one that deletes the version in HEAD.
+    if (entry.status === 'untracked') return null
     switch (entry.scope) {
       case 'all':
         return ['diff', ...GIT_DIFF_PATCH_ARGS, 'HEAD', '--', ...paths]

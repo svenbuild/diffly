@@ -13,6 +13,7 @@ import type { DiffSessionService } from '../diff/diff-session-service'
 import { encodeDocument } from '../documents/document-reader'
 import { createDocumentRevision, revisionsEqual, sha256 } from '../documents/document-revision'
 import { runGit } from '../git/git-service'
+import { parseGitStatusPorcelainV2Output } from '../git/git-status'
 import { applySelectedHunks, applySelectedHunksBoth, buildSelectedPatch, parseSingleFilePatch, changedRanges } from './hunk-patch'
 import { OperationJournal } from './operation-journal'
 
@@ -216,6 +217,7 @@ export class PartialApplyService {
         await this.discardUntracked(request, patch, entry, original)
         return
       }
+      assertCanWriteAgain(original)
       const contents = applySelectedHunks(original.contents, patch, request.selections, 'reverse')
       await this.saveWithUndo(request, original, contents)
       return
@@ -264,14 +266,15 @@ export class PartialApplyService {
     // Throws if the file is not the one that the user saw.
     buildSelectedPatch(patch, request.selections, 'reverse')
     if (await readIndexEntry(entry.repositoryRoot, entry.path)) throw new Error('STALE_DOCUMENT')
-    if (!canWriteAgain(original)) {
-      throw new Error('This file could not be restored exactly by Undo. Delete it outside Diffly instead.')
-    }
+    assertCanWriteAgain(original)
     const { gitOid, indexOid } = original.revision
     const undo = fileUndo(original)
     await this.withUndo(request, undo, async (journalId) => {
-      await this.assertUnchanged(original)
-      await unlink(this.sessions.resolveWatchPath(original.target)!)
+      await this.inIndexTurn(entry.repositoryRoot, async () => {
+        if (await readRemovedHeadOid(entry.repositoryRoot, entry.path) !== gitOid) throw new Error('STALE_DOCUMENT')
+        await this.assertUnchanged(original)
+        await unlink(this.sessions.resolveWatchPath(original.target)!)
+      })
       await this.journal.complete(journalId, {
         ...undo, afterRevision: createDocumentRevision({ bytes: new Uint8Array(), gitOid, indexOid }),
       } satisfies FileUndoData)
@@ -323,6 +326,12 @@ function canWriteAgain(document: EditableDocument) {
   }
 }
 
+function assertCanWriteAgain(document: EditableDocument) {
+  if (!canWriteAgain(document)) {
+    throw new Error('This file has characters that Undo cannot write back exactly, so nothing was discarded.')
+  }
+}
+
 function assertRevision(document: EditableDocument, expected: EditableDocument['revision'] | null) {
   if (!expected || !revisionsEqual(document.revision, expected)) {
     throw new Error('STALE_DOCUMENT')
@@ -334,6 +343,17 @@ async function readIndexEntry(repositoryRoot: string, path: string) {
   for (const record of result.stdout.split('\0').filter(Boolean)) {
     const match = /^(\d{6}) ([0-9a-f]{40}) 0\t([\s\S]+)$/i.exec(record)
     if (match?.[3] === path) return { mode: Number.parseInt(match[1], 8), oid: match[2] }
+  }
+  return null
+}
+
+/** The version in HEAD of a file that is not in the index. */
+async function readRemovedHeadOid(repositoryRoot: string, path: string) {
+  const { stdout } = await runGit(repositoryRoot, [
+    '--no-optional-locks', 'status', '--porcelain=v2', '-z', '--untracked-files=no', '--', path,
+  ], GIT_OPTIONS)
+  for (const entry of parseGitStatusPorcelainV2Output(stdout).entries) {
+    if (entry.kind === 'changed' && (entry.oldPath ?? entry.path) === path) return entry.headOid
   }
   return null
 }

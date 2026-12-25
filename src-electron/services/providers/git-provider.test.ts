@@ -368,6 +368,26 @@ describe('GitProvider working tree entries', () => {
     expect(result.text?.rightText).toBe('untracked\n')
   })
 
+  it('shows a file that only the index has lost as untracked with its new text', async () => {
+    const repoPath = await createRepo()
+    await commitFile(repoPath, '[id].ts', 'old\n')
+    await commitFile(repoPath, 'i.ts', 'other\n')
+    await git(repoPath, ['--literal-pathspecs', 'rm', '--cached', '-q', '--', '[id].ts'])
+    await writeFile(join(repoPath, '[id].ts'), 'old\nnew\n')
+    await writeFile(join(repoPath, 'i.ts'), 'other change\n')
+
+    const entries = (await createEntries(repoPath)).filter((entry) => entry.path === '[id].ts')
+    expect(entries.map((entry) => [entry.scope, entry.status])).toEqual([
+      ['staged', 'deleted'], ['all', 'untracked'], ['untracked', 'untracked'],
+    ])
+    expect(entries[1]?.diffPatchText).toBeUndefined()
+
+    const result = await openEntry(repoPath, 'all', '[id].ts')
+    expect(result.text?.patchText ?? null).toBeNull()
+    expect(result.text?.leftText).toBe('')
+    expect(result.text?.rightText).toBe('old\nnew\n')
+  })
+
   it('defers untracked binary detection until open', async () => {
     const repoPath = await createRepo()
     await commitFile(repoPath, 'baseline.txt', 'baseline\n')
