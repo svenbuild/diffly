@@ -60,7 +60,8 @@ export class SearchService {
     const descriptors = writableSearchDocuments(this.sessions, request)
     const lineScopes = new Map<string, Promise<LineScopes>>()
     const files = []
-    const readOnlyPaths: string[] = []
+    // The sides of a folder comparison have the same path.
+    const readOnlyPaths = new Set<string>()
     let totalMatches = 0
     const readText = this.sessions.createSearchReader(request.sessionId)
     const mayMatch = createTextFilter(request.query)
@@ -94,7 +95,7 @@ export class SearchService {
       const result = replaceDocument(document.contents, request.query, request.replacement, descriptor.side, allowed)
       if (result.count === 0) continue
       if (!await this.canWrite(descriptor.target)) {
-        readOnlyPaths.push(descriptor.path)
+        readOnlyPaths.add(descriptor.path)
         continue
       }
       totalMatches += result.count
@@ -108,7 +109,7 @@ export class SearchService {
         after: result.contents,
       })
     }
-    return { files, totalMatches, readOnlyPaths }
+    return { files, totalMatches, readOnlyPaths: [...readOnlyPaths] }
   }
 
   async replaceAll(request: ApplyComparisonReplaceRequest) {
@@ -268,8 +269,7 @@ export class SearchService {
   ) {
     for (const line of iterateLines(contents)) {
       if (job.cancelled) return
-      const allowedLine = withoutGitPatch ? line.lineNumber : line.patchLine
-      if (allowed && !lineAllowed(allowed, descriptor.side, allowedLine, query.scope)) continue
+      if (allowed && !lineAllowed(allowed, descriptor.side, line.patchLine, query.scope)) continue
       for (const match of matcher(line.text)) {
         const result: SearchMatch = {
           id: `${descriptor.entryId}:${descriptor.side}:${line.lineNumber}:${match.startColumn}`,
