@@ -364,6 +364,30 @@ describe('changes by other programs', () => {
     expect(state()).toMatchObject({ contents: 'typed', dirty: true, externalChanged: false, externalDocument: null })
     controller.dispose()
   })
+  it('are reported again when a restored draft is restored a second time', async () => {
+    vi.useFakeTimers()
+    vi.stubGlobal('window', { setTimeout, clearTimeout })
+    const document = documentFor(target('first'))
+    let draft: unknown = {
+      id: 'draft', target: document.target, contents: 'typed', format: document.format,
+      originalRevision: { ...document.revision, sha256: 'older' }, selections: [], scrollTop: 0,
+    }
+    const api = {
+      open: async () => ({ ...document, contents: 'foreign' }),
+      loadDraft: async () => draft,
+      saveDraft: async (request: object) => { draft = { ...request, id: 'draft' }; return { id: 'draft' } },
+      deleteDraft: async () => {},
+    } as unknown as ConstructorParameters<typeof DocumentController>[0]
+    const first = new DocumentController(api)
+    await first.restoreDraft('draft', 'test')
+    await vi.advanceTimersByTimeAsync(1500)
+    first.dispose()
+    // The app ended before the text was saved.
+    const second = new DocumentController(api)
+    expect(await second.restoreDraft('draft', 'test')).toMatchObject({ contents: 'typed', externalChanged: true })
+    second.dispose()
+    vi.useRealTimers()
+  })
   it('are still reported for a restored draft when the file is reported again or was gone for a while', async () => {
     vi.stubGlobal('window', { setTimeout, clearTimeout })
     const document = documentFor(target('first'))

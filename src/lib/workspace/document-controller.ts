@@ -279,7 +279,7 @@ export class DocumentController {
       dirty: draft.contents !== document.contents || !formatsEqual(draft.format, document.format),
       saving: false,
       externalChanged: externalDocument !== null,
-      outdatedDraft: externalDocument !== null,
+      outdatedRevision: externalDocument && draft.originalRevision,
       externalDocument,
       error: null,
       selections: draft.selections,
@@ -343,7 +343,7 @@ export class DocumentController {
     if (latest.document !== current.document) return this.handleExternalChange(target)
     if (externalDocument && revisionsEqual(externalDocument.revision, latest.document.revision)) {
       if (latest.externalChanged) {
-        this.patch(id, latest.outdatedDraft ? { externalDocument } : { externalChanged: false, externalDocument: null })
+        this.patch(id, latest.outdatedRevision ? { externalDocument } : { externalChanged: false, externalDocument: null })
       }
       return
     }
@@ -433,7 +433,7 @@ export class DocumentController {
         saving: false,
         externalChanged: false,
         externalDocument: null,
-        outdatedDraft: false,
+        outdatedRevision: null,
         error: null,
       })
       return { ...state, documents }
@@ -473,7 +473,7 @@ export class DocumentController {
         dirty: false,
         externalChanged: false,
         externalDocument: null,
-        outdatedDraft: false,
+        outdatedRevision: null,
         renderRevision: current.renderRevision + 1,
       })
       return { ...state, documents }

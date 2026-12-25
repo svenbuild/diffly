@@ -1,6 +1,7 @@
 import { derived, get, writable } from 'svelte/store'
 import type {
   DocumentDraft,
+  DocumentRevision,
   DocumentTarget,
   DraftSummary,
   EditableDocument,
@@ -18,8 +19,8 @@ export interface WorkspaceDocumentState {
   saving: boolean
   externalChanged: boolean
   externalDocument: EditableDocument | null
-  /** Restored from a draft of an older version than `document`, until it is saved or reloaded. */
-  outdatedDraft?: boolean
+  /** The older version that a restored draft was written against, until it is saved or reloaded. */
+  outdatedRevision?: DocumentRevision | null
   error: string | null
   selections: DocumentDraft['selections']
   scrollTop: number

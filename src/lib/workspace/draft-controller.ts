@@ -38,7 +38,7 @@ export class DraftController {
     const writing = this.api.saveDraft({
       target: state.document.target,
       contents: state.contents,
-      originalRevision: state.document.revision,
+      originalRevision: state.outdatedRevision ?? state.document.revision,
       format: {
         ...state.format,
         hasTrailingNewline: /(?:\r\n|\r|\n)$/.test(state.contents),
