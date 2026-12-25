@@ -461,6 +461,61 @@ test('edits a file as plain text when its language cannot be loaded', async () =
   await expect.poll(() => readFile(join(right, 'second.py'), 'utf8')).toContain('# plain')
 })
 
+for (const outcome of ['never answers', 'fails late', 'arrives late'] as const) {
+  test(`edits a file as plain text when its language ${outcome}`, async () => {
+    await writeFile(join(left, 'second.py'), 'before = 1\n')
+    await writeFile(join(right, 'second.py'), 'after = 1\n')
+    let answer = () => {}
+    const answered = new Promise<void>((resolve) => { answer = resolve })
+    await page.route(/\/python-[^/]*\.js$/, async (route) => {
+      await answered
+      await (outcome === 'fails late' ? route.abort() : route.continue())
+    })
+    await reloadPage()
+    await page.getByRole('treeitem', { name: /second.py/ }).click()
+    await page.getByRole('button', { name: 'Edit', exact: true }).click()
+    const editor = page.getByRole('region', { name: /Editing.*second.py/ })
+    const editable = editor.locator('[contenteditable="true"]').first()
+    const undo = editor.getByRole('button', { name: 'Undo', exact: true })
+    // The language is held back until the editor has given up waiting for it.
+    await expect(editable).toBeVisible({ timeout: 20_000 })
+    await editable.click()
+    await page.keyboard.press(editorEndShortcut)
+    await page.keyboard.type('# first')
+    await expect(editor.getByText('# first')).toBeVisible()
+
+    if (outcome !== 'never answers') {
+      const settled = page.waitForEvent(outcome === 'fails late' ? 'requestfailed' : 'requestfinished',
+        (request) => /\/python-[^/]*\.js$/.test(request.url()))
+      answer()
+      await settled
+    }
+    await page.keyboard.type(' second')
+    await expect(editor.getByText('# first second')).toBeVisible()
+
+    // Both views render the file again, which must not change its language: that would drop the history.
+    await editor.getByRole('button', { name: 'File', exact: true }).click()
+    await expect(editor.getByText('before = 1')).toHaveCount(0)
+    await expect(editor.getByText('# first second')).toBeVisible()
+    await editor.getByRole('button', { name: 'Diff', exact: true }).click()
+    await expect(editor.getByText('before = 1')).toBeVisible()
+    await undo.click()
+    await expect(editor.getByText('# first second')).toHaveCount(0)
+    await editor.getByRole('button', { name: 'Redo', exact: true }).click()
+    await editor.getByRole('button', { name: 'Save', exact: true }).click()
+    await expect.poll(() => readFile(join(right, 'second.py'), 'utf8')).toContain('# first second')
+
+    if (outcome === 'arrives late') {
+      const colored = editor.locator('[style*="--diffs-token-light"]')
+      await expect(colored).toHaveCount(0)
+      await page.getByRole('button', { name: 'Edit', exact: true }).click()
+      await expect(editor).toHaveCount(0)
+      await page.getByRole('button', { name: 'Edit', exact: true }).click()
+      await expect(colored.getByText('before').first()).toBeVisible()
+    }
+  })
+}
+
 test('keeps text typed while the next file loads in the file that is still shown', async () => {
   await writeFile(join(left, 'second.py'), 'before = 1\n')
   await writeFile(join(right, 'second.py'), 'after = 1\n')

@@ -26,9 +26,11 @@
   let surface: 'diff' | 'file' = 'diff'
   $: onSurfaceChange(surface)
   let baseline: FileContents | null = null
-  let languageFailed = false
-  // After this the editor opens anyway and the library colors the file when it can.
-  const HIGHLIGHTER_WAIT_MS = 3000
+  // Only changes when a comparison loads: a new language would drop the undo history.
+  let languageMissing = false
+  // After this the file opens as plain text. Even the largest language takes less than half
+  // a second on a CPU slowed down 20 times, so only one that hangs gets here.
+  const HIGHLIGHTER_WAIT_MS = 5000
   let renderedDocumentId = ''
   let loading = true
   let error = ''
@@ -93,22 +95,24 @@
   }
 
   function documentLanguage() {
-    return languageFailed ? 'text' : getFiletypeFromFileName(state.document.name)
+    return languageMissing ? 'text' : getFiletypeFromFileName(state.document.name)
   }
 
   // Loaded before the first render, because the library colors the whole file again for
   // every render that had to wait for the language or the themes.
   async function loadHighlighter() {
     const { light, dark } = resolvePierreDiffTheme(appearanceSettings)
-    let languageLoaded = true
+    let languageLoaded = false
     const language = preloadHighlighter({ langs: [getFiletypeFromFileName(state.document.name)], themes: [] })
-      .catch(cause => { languageLoaded = false; console.error(cause) })
+      .then(() => { languageLoaded = true }, cause => console.error(cause))
     const themes = preloadHighlighter({ langs: [], themes: [dark, light] }).catch(() => undefined)
+    let timer = 0
     await Promise.race([
       Promise.all([language, themes]),
-      new Promise(resolve => window.setTimeout(resolve, HIGHLIGHTER_WAIT_MS)),
+      new Promise(resolve => { timer = window.setTimeout(resolve, HIGHLIGHTER_WAIT_MS) }),
     ])
-    return { languageLoaded }
+    window.clearTimeout(timer)
+    return languageLoaded
   }
 
   async function loadComparison() {
@@ -118,12 +122,12 @@
     error = ''
     baseline = null
     try {
-      const [diff, { languageLoaded }] = await Promise.all([
+      const [diff, languageLoaded] = await Promise.all([
         openDiffEntry(reviewSessionId, reviewEntryId, { ignoreCase: false, ignoreWhitespace: false }),
         loadHighlighter(),
       ])
       if (request !== generation) return
-      languageFailed = !languageLoaded
+      languageMissing = !languageLoaded
       if (!diff.text) throw new Error('This comparison cannot be edited as text.')
       const editingLeft = state.document.target.kind === 'local' && state.document.target.side === 'left'
       baseline = {
