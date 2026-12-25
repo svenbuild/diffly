@@ -76,7 +76,7 @@ function draftKey(annotation: Annotation | LineAnnotation<DifflyCommentAnnotatio
   return entryId && 'side' in annotation ? `inline:${annotation.side}:${annotation.lineNumber}:${fileOf(entryId)}` : null
 }
 
-/** A comment belongs to the file, not to the Git tab where it was typed. */
+/** A comment belongs to the file, not to the Git tab where it was typed. Only some tabs know the old path of a renamed file. */
 function fileOf(entryId: string) {
-  return entryId.replace(/^git:(all|staged|unstaged|untracked):/, 'git:')
+  return entryId.replace(/^git:(all|staged|unstaged|untracked):[^:]*:/, 'git:')
 }

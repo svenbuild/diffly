@@ -46,6 +46,16 @@ describe('comments beside a line', () => {
     expect(withStoredDrafts([], [stored(key, 'typed')], 's', 'git:all::a.txt')).toEqual([])
   })
 
+  it('belong to a renamed file in every Git tab', () => {
+    const open = box('typed')
+    open.metadata.entryId = 'git:all:old.txt:new.txt'
+    saveInlineDraft(open)
+    open.metadata.entryId = 'git:unstaged::new.txt'
+    dropInlineDraft(open)
+    const drafts = ['git:new.txt', 'git:old.txt:new.txt'].map((file) => stored(`inline:additions:3:${file}`, 'typed'))
+    expect(withStoredDrafts([], drafts, 's', 'git:all:old.txt:new.txt')).toEqual([])
+  })
+
   it('and sent ones go to the new session after a reload', () => {
     const open = box('typed')
     const sent = box('sent', 5)
