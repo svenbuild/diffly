@@ -295,6 +295,20 @@ describe('git compare flow', () => {
     expect(staged).toBe(action === 'stage' ? `${text}more\n` : text)
   }, 15000)
 
+  it('unstages a new file with further changes in a repository without a commit', async () => {
+    const repoPath = await createRepo()
+    await writeFile(join(repoPath, 'new.txt'), 'staged\n')
+    await git(repoPath, ['add', 'new.txt'])
+    await writeFile(join(repoPath, 'new.txt'), 'changed\n')
+
+    const service = createService()
+    const session = await service.create(gitWorkingTreeSource(repoPath), options)
+    const entry = findSessionEntry(session.entries, 'staged', 'new.txt')
+    await service.applyGitWorkingTreeAction(session.sessionId, entry.id, 'unstage')
+    expect(await gitOutput(repoPath, ['status', '--porcelain'])).toBe('?? new.txt\n')
+    expect(await readFile(join(repoPath, 'new.txt'), 'utf8')).toBe('changed\n')
+  }, 15000)
+
   it('discards a deleted file whose folder is gone or empty', async () => {
     const repoPath = await createRepo()
     await mkdir(join(repoPath, 'dir'))

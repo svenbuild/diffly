@@ -626,7 +626,7 @@ async function unstageGitWorkingTreeEntry(
   }
 
   if (!snapshot.branch.headSha && entry.status === 'added') {
-    await runGit(entry.repositoryRoot, ['rm', '--cached', '--', ...pathspecs], GIT_ENTRY_OPTIONS)
+    await runGit(entry.repositoryRoot, ['rm', '--cached', '--force', '--', ...pathspecs], GIT_ENTRY_OPTIONS)
     return
   }
 
