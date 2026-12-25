@@ -610,24 +610,28 @@ test('keeps the editor usable after a quick switch to another file and back', as
   await expect(save).toBeDisabled()
 })
 
-test('shows a file whose diff cannot be read', async () => {
-  await app.evaluate(({ ipcMain }) => {
-    type Handler = (event: unknown, payload: unknown) => unknown
-    const handlers = (ipcMain as unknown as { _invokeHandlers: Map<string, Handler> })._invokeHandlers
-    for (const channel of ['diffly:openDiffEntry', 'diffly:openCompareItem']) {
-      const handler = handlers.get(channel)!
-      handlers.set(channel, async (event, payload) => {
-        const diff = await handler(event, payload) as { text?: { patchText?: string | null; patchCacheKey?: string | null } | null }
-        return diff.text ? { ...diff, text: { ...diff.text, patchText: '--- a/app.ts\n+++ b/app.ts\n@@ -1 +1 @@\n-cut off\n', patchCacheKey: 'broken' } } : diff
-      })
-    }
+for (const [failure, message] of [['cannot be read', 'This diff could not be read.'], ['fails to load', 'disk error']] as const) {
+  test(`shows a file whose diff ${failure} and ends the loading state`, async () => {
+    await app.evaluate(({ ipcMain }, failure) => {
+      type Handler = (event: unknown, payload: unknown) => unknown
+      const handlers = (ipcMain as unknown as { _invokeHandlers: Map<string, Handler> })._invokeHandlers
+      for (const channel of ['diffly:openDiffEntry', 'diffly:openCompareItem']) {
+        const handler = handlers.get(channel)!
+        handlers.set(channel, async (event, payload) => {
+          if (failure === 'fails to load') throw new Error('disk error')
+          const diff = await handler(event, payload) as { text?: { patchText?: string | null; patchCacheKey?: string | null } | null }
+          const patchText = '--- a/app.ts\n+++ b/app.ts\n@@ -1 +1 @@\n-cut off\n'
+          return diff.text ? { ...diff, text: { ...diff.text, patchText, patchCacheKey: 'broken' } } : diff
+        })
+      }
+    }, failure)
+    await page.getByRole('button', { name: 'Reload compare', exact: true }).click()
+    const row = page.locator('.directory-code-view-host').getByText(message)
+    await expect(row).toBeVisible()
+    await page.getByRole('button', { name: 'Collapse all file diffs', exact: true }).click()
+    await expect(row).toHaveCount(0)
   })
-  await page.getByRole('button', { name: 'Reload compare', exact: true }).click()
-  const message = page.locator('.directory-code-view-host').getByText('This diff could not be read.')
-  await expect(message).toBeVisible()
-  await page.getByRole('button', { name: 'Collapse all file diffs', exact: true }).click()
-  await expect(message).toHaveCount(0)
-})
+}
 
 test('switches editable files without losing unsaved drafts or comparing the wrong side', async () => {
   await writeFile(join(left, 'second.ts'), 'export const second = "before"\n')

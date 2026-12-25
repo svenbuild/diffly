@@ -172,6 +172,7 @@
 
   const parsedDiffs = new Map<string, CachedCodeViewDiff>()
   const placeholderItems = new Map<string, CachedPlaceholderItem>()
+  const unreadablePaths = new Set<string>()
   const emptyAnnotations: Array<DiffLineAnnotation<DifflyCommentAnnotation>> = []
   let renderedItems: Array<CodeViewItem<DifflyCommentAnnotation>> = []
   let hasRenderedItems = false
@@ -612,12 +613,18 @@
       !(node instanceof HTMLElement) ||
       !itemId ||
       phase === 'unmount' ||
+      loadingPaths.has(itemId)
+    ) {
+      return
+    }
+    // A row that shows an error ends the loading state too, or it would cover the view forever.
+    const failed = unreadablePaths.has(itemId) || Boolean(entryByPath.get(itemId)?.error)
+    if (!failed && (
       context?.type !== 'diff' ||
       placeholderPaths.has(itemId) ||
-      loadingPaths.has(itemId) ||
       !hasLoadedDiffPayload(entryByPath.get(itemId)) ||
       !hasRenderedDiffContent(node)
-    ) {
+    )) {
       return
     }
 
@@ -856,12 +863,14 @@
   }
 
   function errorItem(loadedEntry: LoadedDirectoryDiff, error: string): CodeViewItem<DifflyCommentAnnotation> {
+    unreadablePaths.add(loadedEntry.entry.relativePath)
     const { file, version } = placeholderItem({ ...loadedEntry, error })
     return { id: loadedEntry.entry.relativePath, type: 'file', file, collapsed: false, version }
   }
 
   function codeViewItemFor(loadedEntry: LoadedDirectoryDiff): CodeViewItem<DifflyCommentAnnotation> {
     const { entry, diff } = loadedEntry
+    unreadablePaths.delete(entry.relativePath)
     const collapsed = collapsedPaths.has(entry.relativePath)
     const nativePatchText = hasNativePatch(entry) ? entry.diffPatchText ?? null : null
 
