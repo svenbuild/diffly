@@ -13,19 +13,31 @@ export class DocumentWatchService {
 
   watch(id: string, sessionId: string, path: string, onChange: () => void) {
     this.unwatch(id)
-    const record: WatchRecord = {
-      sessionId,
-      watcher: watch(path, { persistent: false }, () => {
+    const start = () => {
+      const watcher = watch(path, { persistent: false }, () => {
         if (record.timeout !== null) clearTimeout(record.timeout)
         record.timeout = setTimeout(() => {
           record.timeout = null
+          renew()
           onChange()
         }, WATCH_DEBOUNCE_MS)
-      }),
-      timeout: null,
+      })
+      // On Windows the watcher fails when the folder of the file is deleted.
+      watcher.on('error', () => watcher.close())
+      return watcher
     }
-    // On Windows the watcher fails when the folder of the file is deleted.
-    record.watcher.on('error', () => record.watcher.close())
+    // A save replaces the file, and on Linux the watcher stays with the old one.
+    const renew = () => {
+      const previous = record.watcher
+      try {
+        record.watcher = start()
+      } catch {
+        // The file is gone. The old watcher may still see it come back.
+        return
+      }
+      previous.close()
+    }
+    const record: WatchRecord = { sessionId, watcher: start(), timeout: null }
     this.watches.set(id, record)
   }
 

@@ -211,6 +211,25 @@ describe('DocumentService watches', () => {
     expect(() => documents.open(target)).toThrow('Diff session was not found.')
   })
 
+  it('still reports changes by other programs after the file was saved', async () => {
+    const { documents, changes, sessionId, target, path } = await watchedFile()
+    for (const text of ['first', 'second']) {
+      const { revision } = await documents.open(target)
+      const result = await documents.save({ target, contents: `${text} save\n`, expectedRevision: revision })
+      expect(result.ok).toBe(true)
+      await settle()
+      changes.length = 0
+
+      await writeFile(path, `${text} change by another program\n`)
+      await expect.poll(() => changes.length).toBeGreaterThan(0)
+      await settle()
+      const reported = changes.length
+      await settle()
+      expect(changes).toHaveLength(reported)
+    }
+    documents.disposeSession(sessionId)
+  })
+
   it('survives that the folder of a watched file is deleted', async () => {
     const { documents, root, path, sessionId } = await watchedFile()
     await rm(join(root, 'right'), { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
