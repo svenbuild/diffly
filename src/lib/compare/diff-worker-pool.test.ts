@@ -9,6 +9,7 @@ const library = vi.hoisted(() => {
     stats = { managerState: 'initialized', workersFailed: false, busyWorkers: 0, queuedTasks: 0 }
     subscribers = new Set<(stats: unknown) => void>()
     terminated = false
+    themeSubscribers = new Set<unknown>()
     diffCache = new Map<string, unknown>()
     worker: EventTarget
     optionChanges: Array<{ options: { theme: unknown }; resolve: () => void; reject: (error: Error) => void }> = []
@@ -190,6 +191,14 @@ describe('openDiffWorkerPool', () => {
     Object.assign(pools[0]!.stats, stats)
     view.release()
     expect(pools[0]!.terminated).toBe(true)
+  })
+
+  it('forgets everything the closed view left registered', () => {
+    const view = openView()
+    pools[0]!.themeSubscribers.add({ onThemeChange() { throw new Error('not registered') } })
+    view.release()
+    expect(openView().manager).toBe(view.manager)
+    expect(pools[0]!.themeSubscribers.size).toBe(0)
   })
 
   it('reports the numbers only to the open view', () => {

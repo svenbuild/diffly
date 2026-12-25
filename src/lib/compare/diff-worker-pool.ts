@@ -146,6 +146,9 @@ export function openDiffWorkerPool(
         manager.terminate()
         return
       }
+      // A folder view leaves files registered that arrived before the workers were ready.
+      // The next change of the theme would call them.
+      manager['themeSubscribers'].clear()
       trimCache(manager)
       idle = { pool, timer: setTimeout(dropIdlePool, IDLE_POOL_LIFETIME_MS) }
     },
