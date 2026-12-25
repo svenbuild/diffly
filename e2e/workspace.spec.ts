@@ -731,6 +731,29 @@ test('places actions on moved and deleted text rather than unchanged context', a
   await page.screenshot({ path: 'test-results/review-reordered-blocks.png' })
 })
 
+test('is at the same place after leaving the editor', async () => {
+  await page.evaluate(() => window.diffly.workspaceLifecycle.respondToClose(true)).catch(() => undefined)
+  await app.close().catch(() => undefined)
+  const lines = Array.from({ length: 1500 }, (_, line) => `const value${line} = ${line}`)
+  await writeFile(join(left, 'app.ts'), `${lines.join('\n')}\n`)
+  await writeFile(join(right, 'app.ts'), `${lines.map((line, index) => index % 20 ? line : `${line} // new`).join('\n')}\n`)
+  await launchWorkspace()
+  const view = page.locator('.directory-code-view-host')
+  await expect(view.getByText('const value0 = 0 // new')).toBeVisible()
+  // Further down than the placeholder of a file that is not loaded yet is tall.
+  await view.evaluate((host) => { host.scrollTop = 9000 })
+  await expect.poll(() => view.evaluate((host) => host.scrollTop)).toBe(9000)
+
+  const edit = page.getByRole('button', { name: 'Edit', exact: true })
+  await edit.click()
+  await expect(page.getByRole('region', { name: /Editing/ })).toBeVisible()
+  await expect(view).toBeHidden()
+  await edit.click()
+  await expect(view).toBeVisible()
+  await expect(view.locator('[data-line]').first()).toBeVisible()
+  expect(await view.evaluate((host) => host.scrollTop)).toBe(9000)
+})
+
 test('keeps the selected file in place when diffs replace their placeholders', async () => {
   await page.evaluate(() => window.diffly.workspaceLifecycle.respondToClose(true)).catch(() => undefined)
   await app.close().catch(() => undefined)

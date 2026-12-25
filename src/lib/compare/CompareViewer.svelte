@@ -16,6 +16,7 @@
     ViewMode,
   } from '../types'
 
+  export let hidden = false
   export let mode: CompareMode = 'file'
   export let activeDiff: FileDiffResult | null
   export let detailLoader: DirectoryDetailLoader = { kind: 'localPaths' }
@@ -60,7 +61,11 @@
   export let onDirectoryCollapseStateChange: (allCollapsed: boolean) => void = () => {}
 </script>
 
-<section class:compare-viewer-transitioning={transitionActive} class="compare-viewer">
+<section
+  class:compare-viewer-transitioning={transitionActive}
+  class="compare-viewer"
+  style:visibility={hidden ? 'hidden' : null}
+>
   {#if mode === 'directory'}
     <DirectoryDiffList
       {directoryEntries}

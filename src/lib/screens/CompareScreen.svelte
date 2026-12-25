@@ -751,9 +751,20 @@
           {#if resolutionError}<p class="error-banner">{resolutionError}</p>{/if}
         </div>
       </section>
-    {:else if CompareViewerComponent}
+    {:else if !CompareViewerComponent}
+      <section class="compare-viewer">
+        <div class="compare-viewer-state">
+          <span class="refresh-spinner visible"></span>
+          <p>Opening compare view...</p>
+        </div>
+      </section>
+    {/if}
+
+    <!-- Stays below the editor, so that it is at the same place afterwards. -->
+    {#if CompareViewerComponent && $documentWorkspace.mode !== 'resolve'}
       <svelte:component
         this={CompareViewerComponent}
+        hidden={$documentWorkspace.mode === 'edit'}
         {mode}
         {activeDiff}
         {detailLoader}
@@ -788,13 +799,6 @@
           directoryDiffsAllCollapsed = allCollapsed
         }}
       />
-    {:else}
-      <section class="compare-viewer">
-        <div class="compare-viewer-state">
-          <span class="refresh-spinner visible"></span>
-          <p>Opening compare view...</p>
-        </div>
-      </section>
     {/if}
 
     {#if $comparisonSearch.open && activeDiffSessionId}
