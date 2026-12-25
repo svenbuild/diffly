@@ -431,6 +431,64 @@ test('searches as you type without requiring an extra Find click', async () => {
   await expect(panel.locator('.workspace-search-results button').first()).toContainText('app.ts')
 })
 
+// Routes only see the scripts of the page when they exist before it loads.
+async function reloadPage() {
+  await page.reload()
+  await page.waitForFunction(() => {
+    const harness = (window as unknown as { __difflyE2E?: { getState(): { screen: string; loading: boolean; directoryEntries: number } } }).__difflyE2E
+    const state = harness?.getState()
+    return state?.screen === 'compare' && !state.loading && state.directoryEntries > 0
+  })
+}
+
+test('edits a file as plain text when its language cannot be loaded', async () => {
+  await writeFile(join(left, 'second.py'), 'before = 1\n')
+  await writeFile(join(right, 'second.py'), 'after = 1\n')
+  let blocked = 0
+  await page.route(/\/python-[^/]*\.js$/, (route) => {
+    blocked += 1
+    return route.abort()
+  })
+  await reloadPage()
+  await page.getByRole('treeitem', { name: /second.py/ }).click()
+  await page.getByRole('button', { name: 'Edit', exact: true }).click()
+  const editor = page.getByRole('region', { name: /Editing.*second.py/ })
+  await editor.locator('[contenteditable="true"]').first().click()
+  expect(blocked).toBeGreaterThan(0)
+  await page.keyboard.press(editorEndShortcut)
+  await page.keyboard.type('# plain')
+  await editor.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect.poll(() => readFile(join(right, 'second.py'), 'utf8')).toContain('# plain')
+})
+
+test('keeps text typed while the next file loads in the file that is still shown', async () => {
+  await writeFile(join(left, 'second.py'), 'before = 1\n')
+  await writeFile(join(right, 'second.py'), 'after = 1\n')
+  let release = () => {}
+  const released = new Promise<void>((resolve) => { release = resolve })
+  await page.route(/\/python-[^/]*\.js$/, async (route) => {
+    await released
+    await route.continue()
+  })
+  await reloadPage()
+  await page.getByRole('treeitem', { name: /app.ts/ }).click()
+  await page.getByRole('button', { name: 'Edit', exact: true }).click()
+  await page.getByRole('region', { name: /Editing.*app.ts/ }).locator('[contenteditable="true"]').first().click()
+  await page.keyboard.press(editorEndShortcut)
+  await page.getByRole('treeitem', { name: /second.py/ }).click()
+  let editor = page.getByRole('region', { name: /Editing.*second.py/ })
+  await expect(editor.locator('.workspace-editor-host')).toHaveAttribute('aria-busy', 'true')
+  await editor.locator('[contenteditable="true"]').first().focus()
+  // In one step: the editor waits only a few seconds for the language.
+  await page.keyboard.insertText('// typed late')
+  release()
+  await expect(editor.getByText('before', { exact: true })).toBeVisible()
+  await expect(editor.getByText('// typed late')).toHaveCount(0)
+  await page.getByRole('treeitem', { name: /app.ts/ }).click()
+  editor = page.getByRole('region', { name: /Editing.*app.ts/ })
+  await expect(editor.getByText('// typed late')).toBeVisible()
+})
+
 test('switches editable files without losing unsaved drafts or comparing the wrong side', async () => {
   await writeFile(join(left, 'second.ts'), 'export const second = "before"\n')
   await writeFile(join(right, 'second.ts'), 'export const second = "after"\n')

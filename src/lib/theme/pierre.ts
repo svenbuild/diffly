@@ -66,7 +66,7 @@ function cssDeclarations(styles: Record<string, string>) {
 
 export function resolvePierreDiffTheme(
   settings: AppearanceSettings,
-): string | { light: string; dark: string } {
+): { light: string; dark: string } {
   return {
     light: syntaxTheme(settings, 'light'),
     dark: syntaxTheme(settings, 'dark'),

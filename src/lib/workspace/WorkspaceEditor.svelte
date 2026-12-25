@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onDestroy, onMount } from 'svelte'
-  import { File, FileDiff, getFiletypeFromFileName, type FileContents } from '@pierre/diffs'
+  import { File, FileDiff, getFiletypeFromFileName, preloadHighlighter, type FileContents } from '@pierre/diffs'
   import type { Editor } from '@pierre/diffs/edit'
   import { openDiffEntry } from '../api'
   import { createLargeEditorDiff, isLargeFile } from '../compare/large-file-view'
@@ -26,6 +26,10 @@
   let surface: 'diff' | 'file' = 'diff'
   $: onSurfaceChange(surface)
   let baseline: FileContents | null = null
+  let languageFailed = false
+  // After this the editor opens anyway and the library colors the file when it can.
+  const HIGHLIGHTER_WAIT_MS = 3000
+  let renderedDocumentId = ''
   let loading = true
   let error = ''
   let ready = false
@@ -54,6 +58,7 @@
 
   onMount(() => {
     let cancelled = false
+    void loadHighlighter()
     void import('@pierre/diffs/edit').then(({ Editor }) => {
       if (cancelled) return
       editor = new Editor({
@@ -63,7 +68,8 @@
         onChange: file => {
           if (!editor) return
           const current = editor.getState()
-          workspaceDocumentController.updateContents(state.id, file.contents, {
+          // Not state.id: the previous file stays in the view while the next one loads.
+          workspaceDocumentController.updateContents(renderedDocumentId, file.contents, {
             selections: current.selections, scrollTop: current.view?.scrollTop,
           })
           historyRevision += 1
@@ -86,6 +92,25 @@
     return cause instanceof Error ? cause.message : String(cause)
   }
 
+  function documentLanguage() {
+    return languageFailed ? 'text' : getFiletypeFromFileName(state.document.name)
+  }
+
+  // Loaded before the first render, because the library colors the whole file again for
+  // every render that had to wait for the language or the themes.
+  async function loadHighlighter() {
+    const { light, dark } = resolvePierreDiffTheme(appearanceSettings)
+    let languageLoaded = true
+    const language = preloadHighlighter({ langs: [getFiletypeFromFileName(state.document.name)], themes: [] })
+      .catch(cause => { languageLoaded = false; console.error(cause) })
+    const themes = preloadHighlighter({ langs: [], themes: [dark, light] }).catch(() => undefined)
+    await Promise.race([
+      Promise.all([language, themes]),
+      new Promise(resolve => window.setTimeout(resolve, HIGHLIGHTER_WAIT_MS)),
+    ])
+    return { languageLoaded }
+  }
+
   async function loadComparison() {
     const request = ++generation
     loading = true
@@ -93,15 +118,19 @@
     error = ''
     baseline = null
     try {
-      const diff = await openDiffEntry(reviewSessionId, reviewEntryId, { ignoreCase: false, ignoreWhitespace: false })
+      const [diff, { languageLoaded }] = await Promise.all([
+        openDiffEntry(reviewSessionId, reviewEntryId, { ignoreCase: false, ignoreWhitespace: false }),
+        loadHighlighter(),
+      ])
       if (request !== generation) return
+      languageFailed = !languageLoaded
       if (!diff.text) throw new Error('This comparison cannot be edited as text.')
       const editingLeft = state.document.target.kind === 'local' && state.document.target.side === 'left'
       baseline = {
         name: editingLeft ? diff.rightLabel : diff.leftLabel,
         contents: editingLeft ? diff.text.rightText : diff.text.leftText,
         cacheKey: `${state.id}:comparison:${request}`,
-        lang: getFiletypeFromFileName(state.document.name),
+        lang: documentLanguage(),
       }
     } catch (cause) {
       if (request === generation) error = message(cause)
@@ -118,11 +147,13 @@
     disposeFileView?.()
     const file: FileContents = {
       name: state.document.name, contents: state.contents,
-      cacheKey: state.document.cacheKey, lang: getFiletypeFromFileName(state.document.name),
+      cacheKey: state.document.cacheKey, lang: documentLanguage(),
     }
     const options = {
       theme: resolvePierreDiffTheme(appearanceSettings), themeType: resolvedThemeMode,
       overflow: 'scroll' as const, unsafeCSS: buildPierreDiffUnsafeCss(appearanceSettings),
+      // The editor needs colors made with it, and would color everything again.
+      useTokenTransformer: true,
     }
     const diffOptions = {
       ...options, diffStyle: viewMode === 'unified' ? 'unified' as const : 'split' as const, expandUnchanged: true,
@@ -145,6 +176,7 @@
       fileView = view
       disposeFileView = () => view.cleanUp()
     }
+    renderedDocumentId = state.id
     detach = editor.edit(fileView)
     renderedKey = key
     const request = generation
