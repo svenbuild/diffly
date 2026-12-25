@@ -288,6 +288,17 @@ describe('searching and replacing', () => {
     sessions.dispose(sessionId)
   })
 
+  it('undoes a replace that removed the text behind the last line break', async () => {
+    const { sessions, sessionId, replaceAll, texts, undo } = await openWorkingTree({
+      'a.txt': ['x\n', 'x\n', 'prefix\ncat'],
+    })
+    expect(await replaceAll(query('cat'), '')).toMatchObject({ ok: true })
+    expect(await texts()).toEqual({ 'a.txt': ['x\n', 'prefix\n'] })
+    await undo()
+    expect(await texts()).toEqual({ 'a.txt': ['x\n', 'prefix\ncat'] })
+    sessions.dispose(sessionId)
+  })
+
   it('replaces in all lines that the search lists for a scope', async () => {
     const { sessions, sessionId, search, replaceAll, texts } = await openWorkingTree({
       'a.txt': ['cat\n', 'dog\n', 'cat\n'],

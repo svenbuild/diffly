@@ -1,4 +1,4 @@
-import type { DocumentRevision, DocumentTarget, EditableDocument, MutationResult } from './workspace-types'
+import type { DocumentFormat, DocumentRevision, DocumentTarget, EditableDocument, MutationResult } from './workspace-types'
 
 export type ComparisonSearchScope = 'all' | 'changed' | 'added' | 'deleted' | 'context'
 
@@ -46,6 +46,7 @@ export interface ReplaceAllFilePreview {
   target: DocumentTarget
   path: string
   revision: DocumentRevision
+  format: DocumentFormat
   matchCount: number
   before: string
   after: string

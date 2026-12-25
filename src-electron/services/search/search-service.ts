@@ -86,6 +86,7 @@ export class SearchService {
         target: descriptor.target,
         path: descriptor.path,
         revision: document.revision,
+        format: document.format,
         matchCount: result.count,
         before: document.contents,
         after: result.contents,
@@ -122,9 +123,9 @@ export class SearchService {
       const indexOids = new Map(files.flatMap((file, index) =>
         file.target.kind === 'gitIndex' ? [[file.path, saved[index]!.revision.indexOid]] : []))
       const documents = files.map((file, index) => {
-        const { format, revision } = saved[index]!
+        const { revision } = saved[index]!
         const indexOid = indexOids.get(file.path) ?? revision.indexOid
-        return { target: file.target, contents: file.before, format, afterRevision: { ...revision, indexOid } }
+        return { target: file.target, contents: file.before, format: file.format, afterRevision: { ...revision, indexOid } }
       })
       await this.journal.complete(journalId, { type: 'documents', documents })
       await this.sessions.refresh(request.sessionId)
