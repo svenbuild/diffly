@@ -11,6 +11,7 @@ import { LocalProvider } from '../providers/local-provider'
 import { sha256 } from './document-revision'
 import { DocumentService } from './document-service'
 import { DocumentWatchService } from './document-watch-service'
+import { replaceFile } from '../atomic-file'
 
 const roots: string[] = []
 const sessionsToDispose: Array<{ service: DiffSessionService; sessionId: string }> = []
@@ -97,6 +98,11 @@ describe('DocumentService integration', () => {
     }))
     expect((await runGit(root, ['show', ':file.txt'])).stdout).toBe('external index\n')
   })
+})
+
+vi.mock('../atomic-file', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../atomic-file')>()
+  return { ...actual, replaceFile: vi.fn(actual.replaceFile) }
 })
 
 describe('DocumentService saveAll', () => {
@@ -227,6 +233,18 @@ describe('DocumentService watches', () => {
       await settle()
       expect(changes).toHaveLength(reported)
     }
+    documents.disposeSession(sessionId)
+  })
+
+  it('does not call a file saved that another program overwrote at once', async () => {
+    const { documents, sessionId, target, path } = await watchedFile()
+    const { revision } = await documents.open(target)
+    vi.mocked(replaceFile).mockImplementationOnce(async (_temp, filePath) => writeFile(filePath, 'foreign\n'))
+
+    const result = await documents.save({ target, contents: 'mine\n', expectedRevision: revision })
+
+    expect(result).toMatchObject({ ok: false, error: { code: 'STALE_DOCUMENT' } })
+    expect(await readFile(path, 'utf8')).toBe('foreign\n')
     documents.disposeSession(sessionId)
   })
 

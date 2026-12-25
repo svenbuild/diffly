@@ -7,7 +7,7 @@ import type {
 } from '../../../src/lib/workspace-types'
 import { replaceFile } from '../atomic-file'
 import { encodeDocument, hasTrailingNewline, readLocalDocument } from './document-reader'
-import { revisionsEqual } from './document-revision'
+import { revisionsEqual, sha256 } from './document-revision'
 
 export class StaleDocumentError extends Error {
   readonly currentRevision: DocumentRevision
@@ -84,6 +84,8 @@ export async function writeLocalDocument(input: {
     gitOid: input.gitOid,
     indexOid: input.indexOid,
   })
+  // Another program overwrote the file at once, so the text is not saved.
+  if (saved.revision.sha256 !== sha256(bytes)) throw new StaleDocumentError(saved.revision)
   saved.format = { ...saved.format, ...format }
   return saved
 }
