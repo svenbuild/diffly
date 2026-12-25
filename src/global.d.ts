@@ -89,7 +89,6 @@ declare global {
       validateGitRepository(path: string): Promise<GitRepositoryValidation>
       listGitRefs(repoPath: string): Promise<GitRefsResponse>
       validateGitRef(repoPath: string, ref: string): Promise<GitRefValidation>
-      detectGitRepositories(paths: string[]): Promise<string[]>
       fetchGithubPullRequestMetadata(url: string): Promise<GithubPullRequestMetadata>
       getAppVersion(): Promise<string>
       checkForUpdates(channel: UpdateChannel): Promise<UpdateCheckResult>

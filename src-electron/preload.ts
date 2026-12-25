@@ -107,8 +107,6 @@ contextBridge.exposeInMainWorld('diffly', {
     invoke<GitRefsResponse>('diffly:listGitRefs', { repoPath }),
   validateGitRef: (repoPath: string, ref: string) =>
     invoke<GitRefValidation>('diffly:validateGitRef', { repoPath, ref }),
-  detectGitRepositories: (paths: string[]) =>
-    invoke<string[]>('diffly:detectGitRepositories', { paths }),
   fetchGithubPullRequestMetadata: (url: string) =>
     invoke<GithubPullRequestMetadata>('diffly:fetchGithubPullRequestMetadata', { url }),
   getAppVersion: () =>

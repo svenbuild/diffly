@@ -142,11 +142,6 @@ export function registerIpcHandlers() {
       validateGitRef(payload?.repoPath, payload?.ref),
     ),
   )
-  ipcMain.handle('diffly:detectGitRepositories', (_event, payload) =>
-    import('./git/git-detection').then(({ detectGitRepositories }) =>
-      detectGitRepositories(payload?.paths),
-    ),
-  )
   ipcMain.handle('diffly:fetchGithubPullRequestMetadata', (_event, payload) =>
     fetchGithubPullRequestMetadata(payload?.url),
   )

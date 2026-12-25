@@ -89,9 +89,6 @@ export const validateGitRef = (
 ): Promise<GitRefValidation> =>
   window.diffly.validateGitRef(repoPath, ref)
 
-export const detectGitRepositories = (paths: string[]): Promise<string[]> =>
-  window.diffly.detectGitRepositories(paths)
-
 export const fetchGithubPullRequestMetadata = (
   url: string,
 ): Promise<GithubPullRequestMetadata> =>
