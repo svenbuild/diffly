@@ -163,7 +163,7 @@ describe('buildUnifiedPatch', () => {
   })
 
   it('gives up on a line diff early when two large files have nothing in common', () => {
-    const text = (name: string) => Array.from({ length: 4000 }, (_, index) => `${name}${index}\n`).join('')
+    const text = (name: string) => Array.from({ length: 20000 }, (_, index) => `${name}${index}\n`).join('')
     const start = performance.now()
     const result = patch(text('left'), text('right'))
     expect(performance.now() - start).toBeLessThan(500)
