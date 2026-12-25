@@ -25,6 +25,8 @@ interface LoadedStage extends UnmergedStage {
 interface ConflictUndoData {
   stages: UnmergedStage[]
   working: { exists: boolean; bytes: string; mode: number | null }
+  /** The file right after the resolution. Undo must not overwrite anything newer. */
+  resolved?: ConflictUndoData['working']
   repositoryRoot: string
   path: string
 }
@@ -142,7 +144,7 @@ export class ConflictService {
       if ((await readUnmergedStages(entry.repositoryRoot, entry.path)).length > 0) {
         throw new Error('Git still reports the file as unmerged.')
       }
-      await this.journal.complete(journalId, undo)
+      await this.journal.complete(journalId, { ...undo, resolved: await readWorkingSnapshot(path) } satisfies ConflictUndoData)
       return this.sessions.refresh(request.sessionId)
     } catch (error) {
       let restoreError: unknown = null
@@ -170,6 +172,10 @@ export class ConflictService {
     const payload = entry.payload as { state?: unknown; data?: unknown }
     if (payload.state !== 'complete' || !isConflictUndoData(payload.data)) {
       throw new Error('Conflict operation journal is invalid.')
+    }
+    const { repositoryRoot, path, resolved } = payload.data
+    if (resolved && JSON.stringify(await readWorkingSnapshot(repositoryPath(repositoryRoot, path))) !== JSON.stringify(resolved)) {
+      throw new Error('The file changed after the conflict was resolved and cannot be undone safely.')
     }
     // The index comes first: if it is locked, the file must stay as it is.
     await restoreIndex(payload.data)

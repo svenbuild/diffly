@@ -72,6 +72,30 @@ describe('ConflictService integration', () => {
     expect(await readFile(path, 'utf8')).toContain('<<<<<<<')
   })
 
+  it.each(['resolution', 'undo'])('does not overwrite text that is newer than the %s', async (newerThan) => {
+    const { path, session, entry } = await openConflict()
+    const journal = new OperationJournal(join(root, '.journal'))
+    const service = new ConflictService(sessions!, journal)
+    const conflict = await service.open(session.sessionId, entry!.id)
+    await service.resolve({
+      sessionId: session.sessionId,
+      entryId: entry!.id,
+      expectedRevision: conflict.revision,
+      resolution: { kind: 'side', side: 'current' },
+    })
+    if (newerThan === 'undo') {
+      // The undo works, only its entry cannot be removed from the file.
+      const failing = vi.spyOn(journal as unknown as { write(): Promise<void> }, 'write').mockRejectedValue(new Error('disk full'))
+      await service.undoResolution(session.sessionId)
+      expect(await readFile(path, 'utf8')).toContain('<<<<<<<')
+      failing.mockRestore()
+    }
+    await writeFile(path, 'newer\n')
+
+    await expect(service.undoResolution(session.sessionId)).rejects.toThrow()
+    expect(await readFile(path, 'utf8')).toBe('newer\n')
+  })
+
   it('gives a file merged from two kinds of line endings only one', async () => {
     const { path, session, entry } = await openConflict()
     const service = new ConflictService(sessions!, new OperationJournal(join(root, '.journal')))

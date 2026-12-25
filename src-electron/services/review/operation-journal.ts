@@ -89,17 +89,12 @@ export class OperationJournal {
     })
   }
 
+  /** The undo is done, so a file that cannot be written must not offer it again. */
   remove(id: string) {
     return this.enqueue(async () => {
-      if (this.unsaved.delete(id)) {
-        // The file could not take this entry, so it may not work now either.
-        this.failed.add(id)
-        await this.read().then((file) => this.write(file)).catch(() => undefined)
-        return
-      }
-      const file = await this.read()
-      file.entries = file.entries.filter((entry) => entry.id !== id)
-      await this.write(file)
+      this.unsaved.delete(id)
+      this.failed.add(id)
+      await this.read().then((file) => this.write(file)).catch(() => undefined)
     })
   }
 
