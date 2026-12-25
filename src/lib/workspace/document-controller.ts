@@ -427,7 +427,9 @@ export class DocumentController {
       documents.set(id, {
         ...current,
         document,
-        format: editedDuringSave ? current.format : document.format,
+        format: editedDuringSave
+          ? { ...document.format, hasTrailingNewline: current.format.hasTrailingNewline }
+          : document.format,
         contents: editedDuringSave ? current.contents : document.contents,
         dirty: Boolean(editedDuringSave),
         saving: false,

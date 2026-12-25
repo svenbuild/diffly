@@ -313,7 +313,16 @@ describe('DocumentService watches', () => {
       return readFile(path, 'utf8')
     }
     expect(await save('one\r\ntwo\nthree\r\n', 'one\r\ntwo\nTHREE\r\n')).toBe('one\r\ntwo\nTHREE\r\n')
-    expect(await save('one\r\ntwo\r\n', 'one\r\nnew\ntwo\r\n')).toBe('one\r\nnew\r\ntwo\r\n')
+    expect(await save('one\r\ntwo\r\n', 'one\nnew\n')).toBe('one\r\nnew\r\n')
+
+    // Every save starts with the format that the last one returned.
+    await writeFile(path, 'one\r\ntwo\nthree\n')
+    let document = await documents.open(target)
+    for (const contents of ['one\r\ntwo\n', 'ONE\r\ntwo\n', 'ONE\r\n', 'one\r\n']) {
+      const result = await documents.save({ target, contents, expectedRevision: document.revision, format: document.format })
+      expect(await readFile(path, 'utf8')).toBe(contents)
+      if (result.ok) document = result.value.document
+    }
     documents.disposeSession(sessionId)
   })
 
@@ -327,7 +336,7 @@ describe('DocumentService watches', () => {
     const failing = vi.mocked(replaceFile).getMockImplementation()!
     vi.mocked(replaceFile).mockImplementationOnce(failing).mockRejectedValueOnce(new Error('disk full'))
     await expect(documents.saveAll({ documents: [
-      { target, contents: 'ONE\r\ntwo\n', expectedRevision: revision },
+      { target, contents: 'ONE\r\n', expectedRevision: revision },
       { target: left, contents: 'changed\n', expectedRevision: other.revision },
     ] })).rejects.toThrow('disk full')
     expect(await readFile(path, 'utf8')).toBe(mixed)

@@ -1,4 +1,4 @@
-import { expect, test, type ElectronApplication, type Page } from '@playwright/test'
+import { expect, test, type ElectronApplication, type Locator, type Page } from '@playwright/test'
 import { _electron as electron } from 'playwright'
 import { execFile } from 'node:child_process'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
@@ -550,22 +550,36 @@ test('puts a slow paste only into the file where it started', async () => {
   await page.getByRole('button', { name: 'Reload compare', exact: true }).click()
   await page.getByRole('treeitem', { name: /app.ts/ }).click()
   await page.getByRole('button', { name: 'Edit', exact: true }).click()
-  let editor = page.getByRole('region', { name: /Editing.*app.ts/ })
-  await editor.locator('[contenteditable="true"]').first().click()
-  await page.keyboard.press(editorEndShortcut)
   await holdRequests('diffly:clipboard:readText')
   await app.evaluate(({ clipboard }) => clipboard.writeText('// pasted'))
-  await page.keyboard.press('ControlOrMeta+v')
-  await expect.poll(waitingRequests).toBe(1)
 
-  await page.getByRole('treeitem', { name: /second.ts/ }).click()
-  editor = page.getByRole('region', { name: /Editing.*second.ts/ })
-  await expect(editor.getByText('"before"', { exact: true })).toBeVisible()
-  await expect(editor.locator('.workspace-editor-host')).toHaveAttribute('aria-busy', 'false')
-  await releaseRequests()
-  await page.waitForTimeout(300)
-  await expect(editor.getByText('// pasted')).toHaveCount(0)
-  await expect(editor.getByRole('button', { name: 'Save', exact: true })).toBeDisabled()
+  const open = async (name: string, leftText: string) => {
+    await page.getByRole('treeitem', { name }).click()
+    const editor = page.getByRole('region', { name: `Editing ${name}` })
+    await expect(editor.getByText(leftText, { exact: true })).toBeVisible()
+    await expect(editor.locator('.workspace-editor-host')).toHaveAttribute('aria-busy', 'false')
+    return editor
+  }
+  const startPaste = async () => {
+    const editor = await open('app.ts', '"old"')
+    await editor.locator('[contenteditable="true"]').first().click()
+    await page.keyboard.press(editorEndShortcut)
+    await page.keyboard.press('ControlOrMeta+v')
+    await expect.poll(waitingRequests).toBe(1)
+  }
+  const endPaste = async (editor: Locator) => {
+    await releaseRequests()
+    await page.waitForTimeout(300)
+    await expect(editor.getByText('// pasted')).toHaveCount(0)
+    await expect(editor.getByRole('button', { name: 'Save', exact: true })).toBeDisabled()
+  }
+
+  await startPaste()
+  await endPaste(await open('second.ts', '"before"'))
+  // Back in the first file it could replace a new selection.
+  await startPaste()
+  await open('second.ts', '"before"')
+  await endPaste(await open('app.ts', '"old"'))
 })
 
 test('keeps the editor usable after a quick switch to another file and back', async () => {
@@ -603,7 +617,7 @@ test('shows a file whose diff cannot be read', async () => {
       const handler = handlers.get(channel)!
       handlers.set(channel, async (event, payload) => {
         const diff = await handler(event, payload) as { text?: { patchText?: string | null; patchCacheKey?: string | null } | null }
-        return diff.text ? { ...diff, text: { ...diff.text, patchText: 'not a patch', patchCacheKey: 'broken' } } : diff
+        return diff.text ? { ...diff, text: { ...diff.text, patchText: '--- a/app.ts\n+++ b/app.ts\n@@ -1 +1 @@\n-cut off\n', patchCacheKey: 'broken' } } : diff
       })
     }
   })

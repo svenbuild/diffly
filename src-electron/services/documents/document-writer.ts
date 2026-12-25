@@ -6,7 +6,7 @@ import type {
   DocumentRevision,
 } from '../../../src/lib/workspace-types'
 import { replaceFile } from '../atomic-file'
-import { encodeDocument, hasMixedLineEndings, hasTrailingNewline, readLocalDocument } from './document-reader'
+import { detectLineEnding, encodeDocument, hasMixedLineEndings, hasTrailingNewline, readLocalDocument } from './document-reader'
 import { revisionsEqual, sha256 } from './document-revision'
 
 export class StaleDocumentError extends Error {
@@ -30,14 +30,15 @@ function formatForSaving(
   }
 }
 
-/** The bytes to save. The editor keeps every line ending of the file, so only a file with one kind is unified. */
+/** The bytes to save. A file with mixed line endings keeps them, also when an edit leaves only one kind. */
 export function encodeForSaving(
   original: { contents: string; format: DocumentFormat },
   requested: Partial<DocumentFormat> | undefined,
   contents: string,
 ) {
   const format = formatForSaving(original.format, requested, contents)
-  const keepLineEndings = format.lineEnding === original.format.lineEnding && hasMixedLineEndings(original.contents)
+  const keepLineEndings = hasMixedLineEndings(original.contents)
+  if (keepLineEndings) format.lineEnding = detectLineEnding(contents)
   return { format, bytes: encodeDocument(contents, format, keepLineEndings) }
 }
 
@@ -112,7 +113,7 @@ export async function assertRegularNonSymlink(path: string) {
 }
 
 export async function writeDocumentAs(path: string, contents: string, format: DocumentFormat) {
-  const bytes = encodeDocument(contents, format, hasMixedLineEndings(contents))
+  const bytes = encodeDocument(contents, format)
   const tempPath = join(dirname(path), `.diffly-export-${process.pid}-${randomBytes(8).toString('hex')}.tmp`)
   let handle: Awaited<ReturnType<typeof open>> | null = null
   try {

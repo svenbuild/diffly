@@ -351,12 +351,16 @@ describe('searching and replacing', () => {
   it('keeps mixed line endings in the file and its staged version, also with undo', async () => {
     const { sessions, sessionId, replaceAll, texts, undo } = await openWorkingTree({
       'a.txt': ['x\n', 'a\r\ncat\nb\r\n', 'a\r\ncat\nc\r\n'],
+      // Without "cat" the two line endings become one CRLF.
+      'b.txt': ['x\n', 'a\rcat\nb', 'a\rcat\nc'],
     })
     const before = await texts()
-    expect(await replaceAll(query('cat'), 'owl')).toMatchObject({ ok: true })
-    expect(await texts()).toEqual({ 'a.txt': ['a\r\nowl\nb\r\n', 'a\r\nowl\nc\r\n'] })
-    await undo()
-    expect(await texts()).toEqual(before)
+    for (const [replacement, a, b] of [['owl', 'a\r\nowl\n', 'a\rowl\n'], ['', 'a\r\n\n', 'a\r\n']] as const) {
+      expect(await replaceAll(query('cat'), replacement)).toMatchObject({ ok: true })
+      expect(await texts()).toEqual({ 'a.txt': [`${a}b\r\n`, `${a}c\r\n`], 'b.txt': [`${b}b`, `${b}c`] })
+      await undo()
+      expect(await texts()).toEqual(before)
+    }
     sessions.dispose(sessionId)
   })
 

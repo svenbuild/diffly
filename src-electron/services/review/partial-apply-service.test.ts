@@ -99,8 +99,14 @@ describe('PartialApplyService integration', () => {
     if (process.platform !== 'win32') expect((await stat(path)).mode & 0o777).toBe(0o700)
 
     // Undo could not write these bytes again.
-    await writeFile(path, 'one\r\ntwo\n')
+    const unknown = Buffer.from([0x6f, 0x81, 0xe9, 0x0a])
+    await writeFile(path, unknown)
     await expect(apply('discard')).rejects.toThrow('could not be restored')
+    expect(await readFile(path)).toEqual(unknown)
+
+    await writeFile(path, 'one\r\ntwo\n')
+    await apply('discard')
+    await service.undoLast(id)
     expect(await readFile(path, 'utf8')).toBe('one\r\ntwo\n')
 
     // The file changed after its buttons were loaded.

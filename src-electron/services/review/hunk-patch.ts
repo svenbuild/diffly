@@ -99,14 +99,14 @@ function replaceHunks(
   let offset = 0
 
   for (const hunk of hunks) {
-    const lines = hunk.lines.filter((line) => !line.startsWith('\\'))
-    const expected = lines.filter((line) => line[0] !== added).map(stripPrefix)
+    // With its marker for a missing last line break a hunk never matches: that change cannot be applied yet.
+    const expected = hunk.lines.filter((line) => line[0] !== added).map(stripPrefix)
     const start = (direction === 'forward' ? hunk.oldStart : hunk.newStart) - 1 + offset
     if (start < 0 || !arraysEqual(source.slice(start, start + expected.length), expected)) {
       throw new Error('PATCH_DOES_NOT_APPLY')
     }
     let next = start
-    const replacement = lines.flatMap((line) => {
+    const replacement = hunk.lines.flatMap((line) => {
       const own = line[0] === added ? undefined : eols[next++]
       return isKept(line) ? [{ text: stripPrefix(line), eol: own ?? eol }] : []
     })

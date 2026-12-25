@@ -56,6 +56,13 @@ describe('hunk patch operations', () => {
     expect(applySelectedHunksBoth(before, patch, selection, 'left')).toBe('one\nold-a\r\nmiddle\nold-b\r\nnew-b\r\ntail\nlast')
   })
 
+  it('refuses a change of the last line break instead of guessing it', () => {
+    const last = ['--- left', '+++ right', '@@ -1,1 +1,2 @@', ' one', '+two', '\\ No newline at end of file', ''].join('\n')
+    const selection = [{ fingerprint: parseSingleFilePatch(last).hunks[0]!.fingerprint }]
+    expect(() => applySelectedHunks('one\n', last, selection, 'forward')).toThrow('PATCH_DOES_NOT_APPLY')
+    expect(() => applySelectedHunksBoth('one\n', last, selection, 'left')).toThrow('PATCH_DOES_NOT_APPLY')
+  })
+
   it('isolates an individual change block with corrected hunk counts', () => {
     const fingerprint = parseSingleFilePatch(patch).hunks[0]!.fingerprint
     const selection = [{ fingerprint, changeIndex: 1 }]
