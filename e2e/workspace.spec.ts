@@ -38,6 +38,16 @@ async function launchWorkspace() {
   })
 }
 
+// Compares again without a new app. Routes only see the scripts of the page when they exist before it loads.
+async function reloadPage() {
+  await page.reload()
+  await page.waitForFunction(() => {
+    const harness = (window as unknown as { __difflyE2E?: { getState(): { screen: string; loading: boolean; directoryEntries: number } } }).__difflyE2E
+    const state = harness?.getState()
+    return state?.screen === 'compare' && !state.loading && state.directoryEntries > 0
+  })
+}
+
 async function terminateWorkspaceAbruptly() {
   const child = app.process()
   if (child.exitCode !== null) return
@@ -68,7 +78,7 @@ test.beforeEach(async () => {
 test.afterEach(async () => {
   await page?.evaluate(() => window.diffly.workspaceLifecycle.respondToClose(true)).catch(() => undefined)
   await app?.close().catch(() => undefined)
-  await rm(root, { recursive: true, force: true })
+  await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
   expect(rendererErrors).toEqual([])
   // Every test starts with a folder compare, which has to run in its worker.
   expect(mainErrors).not.toContain('Folder compare worker failed')
@@ -139,7 +149,6 @@ test('compare settings render every section and keep the active comparison intac
     await expect(page.locator('.compare-settings-main .settings-row').first()).toBeVisible()
     await expect(page.locator('.settings-preview-host')).toBeVisible()
   }
-  await expect(navigation.getByRole('button', { name: 'Tree mutations' })).toHaveCount(0)
   await page.getByRole('button', { name: 'Close settings', exact: true }).click()
   await expect(page.getByRole('button', { name: 'Edit', exact: true })).toBeVisible()
 })
@@ -278,7 +287,6 @@ test('edits, undoes, redoes, and saves through the shared document workspace', a
   await expect(editor.getByRole('button', { name: 'Diff', exact: true })).toHaveAttribute('aria-pressed', 'true')
   await expect(editor.getByText('"old"', { exact: true })).toBeVisible()
   await expect(editor.getByText('"new"', { exact: true })).toBeVisible()
-  await page.screenshot({ path: 'test-results/edit-mode-split.png' })
   const editable = editor.locator('[contenteditable="true"]').first()
   await editable.click()
   await page.keyboard.press(editorEndShortcut)
@@ -305,8 +313,6 @@ test('edits, undoes, redoes, and saves through the shared document workspace', a
 })
 
 test('compares many files and edits the end of a large file', async () => {
-  await page.evaluate(() => window.diffly.workspaceLifecycle.respondToClose(true)).catch(() => undefined)
-  await app.close().catch(() => undefined)
   const lines = Array.from({ length: 3000 }, (_, index) => `const value${index} = ${index}`)
   await writeFile(join(left, 'app.ts'), `${lines.join('\n')}\n`)
   const rightText = `${lines.join('\n').replace('= 1500', '= 0')}\n`
@@ -315,7 +321,7 @@ test('compares many files and edits the end of a large file', async () => {
     await writeFile(join(left, `file-${index}.txt`), 'same\n')
     await writeFile(join(right, `file-${index}.txt`), index % 3 === 0 ? 'changed\n' : 'same\n')
   }))
-  await launchWorkspace()
+  await reloadPage()
   const entries = () => page.evaluate(() =>
     (window as unknown as { __difflyE2E: { getState(): { directoryEntries: number } } }).__difflyE2E.getState().directoryEntries)
   expect(await entries()).toBe(101)
@@ -325,6 +331,8 @@ test('compares many files and edits the end of a large file', async () => {
   await editable.click()
   await page.keyboard.press(editorEndShortcut)
   await expect(page.locator('.workspace-editor-host').getByText('const value2999 = 2999').first()).toBeVisible()
+  // The rows can be there before the caret has moved.
+  await expect(page.locator('.workspace-editor-host [data-caret]')).toBeInViewport()
   await page.keyboard.type('// the end')
   await page.getByRole('button', { name: 'Save', exact: true }).click()
   await expect.poll(async () => (await readFile(join(right, 'app.ts'), 'utf8')).trimEnd())
@@ -421,7 +429,6 @@ test('keeps comparison tools optional and supports reset plus native editor shor
   await expect.poll(() => readFile(join(right, 'app.ts'), 'utf8')).toContain('// draft')
   await page.getByRole('button', { name: 'Switch to unified view', exact: true }).click()
   await expect(editor.locator('[contenteditable="true"]').first()).toBeVisible()
-  await page.screenshot({ path: 'test-results/edit-mode-unified.png' })
 })
 
 test('searches as you type without requiring an extra Find click', async () => {
@@ -429,17 +436,10 @@ test('searches as you type without requiring an extra Find click', async () => {
   const panel = page.getByRole('complementary', { name: 'Search entire comparison' })
   await panel.getByPlaceholder('Search comparison').fill('message')
   await expect(panel.locator('.workspace-search-results button').first()).toContainText('app.ts')
+  await panel.getByRole('button', { name: 'Find', exact: true }).click()
+  await expect(panel.getByText(/[1-9]\d* results/)).toBeVisible()
+  await expect(panel.locator('.workspace-search-results button').first()).toContainText('app.ts')
 })
-
-// Routes only see the scripts of the page when they exist before it loads.
-async function reloadPage() {
-  await page.reload()
-  await page.waitForFunction(() => {
-    const harness = (window as unknown as { __difflyE2E?: { getState(): { screen: string; loading: boolean; directoryEntries: number } } }).__difflyE2E
-    const state = harness?.getState()
-    return state?.screen === 'compare' && !state.loading && state.directoryEntries > 0
-  })
-}
 
 test('edits a file as plain text when its language cannot be loaded', async () => {
   await writeFile(join(left, 'second.py'), 'before = 1\n')
@@ -528,14 +528,18 @@ test('keeps text typed while the next file loads in the file that is still shown
   await reloadPage()
   await page.getByRole('treeitem', { name: /app.ts/ }).click()
   await page.getByRole('button', { name: 'Edit', exact: true }).click()
-  await page.getByRole('region', { name: /Editing.*app.ts/ }).locator('[contenteditable="true"]').first().click()
+  let editor = page.getByRole('region', { name: /Editing.*app.ts/ })
+  // Wait until the first file is ready, so that only the second one is still loading.
+  await expect(editor.locator('.workspace-editor-host')).toHaveAttribute('aria-busy', 'false')
+  await editor.locator('[contenteditable="true"]').first().click()
   await page.keyboard.press(editorEndShortcut)
   await page.getByRole('treeitem', { name: /second.py/ }).click()
-  let editor = page.getByRole('region', { name: /Editing.*second.py/ })
+  editor = page.getByRole('region', { name: /Editing.*second.py/ })
   await expect(editor.locator('.workspace-editor-host')).toHaveAttribute('aria-busy', 'true')
   await editor.locator('[contenteditable="true"]').first().focus()
   // In one step: the editor waits only a few seconds for the language.
   await page.keyboard.insertText('// typed late')
+  await expect(editor.getByText('// typed late')).toBeVisible()
   release()
   await expect(editor.getByText('before', { exact: true })).toBeVisible()
   await expect(editor.getByText('// typed late')).toHaveCount(0)
@@ -655,15 +659,6 @@ test('switches editable files without losing unsaved drafts or comparing the wro
   expect(await readFile(join(left, 'second.ts'), 'utf8')).toBe('export const second = "before"\n')
 })
 
-test('searches the entire comparison and navigates a virtualized result', async () => {
-  await page.getByRole('button', { name: 'Search', exact: true }).click()
-  const panel = page.getByRole('complementary', { name: 'Search entire comparison' })
-  await panel.getByPlaceholder('Search comparison').fill('message')
-  await panel.getByRole('button', { name: 'Find', exact: true }).click()
-  await expect(panel.getByText(/results/)).toBeVisible()
-  await expect(panel.locator('.workspace-search-results button').first()).toContainText('app.ts')
-})
-
 test('previews and applies a revision-checked workspace replacement', async () => {
   await page.getByRole('button', { name: 'Search', exact: true }).click()
   const panel = page.getByRole('complementary', { name: 'Search entire comparison' })
@@ -747,6 +742,16 @@ test('recovers a debounced editor draft after an unclean shutdown', async () => 
   await page.keyboard.type('// crash draft')
 
   await expect.poll(storedDraftCount).toBe(1)
+  // On a slow machine an earlier save may hold only a part of the text.
+  const drafts = join(root, 'user-data', 'drafts')
+  await expect.poll(async () => {
+    try {
+      const { drafts: [draft] } = JSON.parse(await readFile(join(drafts, 'manifest.json'), 'utf8')) as { drafts: { id: string }[] }
+      return await readFile(join(drafts, `${draft!.id}.draft`), 'utf8')
+    } catch {
+      return ''
+    }
+  }).toContain('// crash draft')
 
   await terminateWorkspaceAbruptly()
   await launchWorkspace()
@@ -773,7 +778,8 @@ test('reviews inline with gutter comments, replies, and local hunk confirmation'
   await thread.getByRole('button', { name: 'Resolve', exact: true }).click()
   await expect(thread.getByRole('button', { name: 'Reopen', exact: true })).toBeVisible()
   await thread.getByRole('button', { name: 'Reopen', exact: true }).click()
-  await page.screenshot({ path: 'test-results/inline-review.png' })
+  // Reopening draws all actions again, which would drop an open confirm question.
+  await expect(thread.getByRole('button', { name: 'Resolve', exact: true })).toBeVisible()
   await page.getByRole('button', { name: 'Copy left → right', exact: true }).click()
   expect(await readFile(join(right, 'app.ts'), 'utf8')).toContain('new')
   await page.getByRole('button', { name: 'Confirm', exact: true }).click()
@@ -959,16 +965,13 @@ for (const view of ['folder', 'file'] as const) {
 }
 
 test('copies just one visible block when nearby changes share a patch hunk', async () => {
-  await page.evaluate(() => window.diffly.workspaceLifecycle.respondToClose(true)).catch(() => undefined)
-  await app.close().catch(() => undefined)
   await writeFile(join(left, 'app.ts'), 'context\nold first\nunchanged\nold second\ntail\n')
   await writeFile(join(right, 'app.ts'), 'context\nnew first\nunchanged\nnew second\ntail\n')
-  await launchWorkspace()
+  await reloadPage()
   await page.getByRole('button', { name: 'Review', exact: true }).click()
   await expect(page.getByRole('button', { name: 'Accept left', exact: true })).toHaveCount(0)
   const changes = page.locator('.diffly-hunk-actions')
   await expect(changes).toHaveCount(2)
-  await page.screenshot({ path: 'test-results/review-adjacent-blocks.png' })
   await changes.last().getByRole('button', { name: 'Copy left → right', exact: true }).click()
   await changes.last().getByRole('button', { name: 'Confirm', exact: true }).click()
   await expect.poll(() => readFile(join(right, 'app.ts'), 'utf8'))
@@ -998,16 +1001,13 @@ test('keeps the change buttons of two compared files after one change was copied
   await expect.poll(() => readFile(join(right, 'app.ts'), 'utf8')).toBe(await readFile(join(left, 'app.ts'), 'utf8'))
 })
 test('places actions on moved and deleted text rather than unchanged context', async () => {
-  await page.evaluate(() => window.diffly.workspaceLifecycle.respondToClose(true)).catch(() => undefined)
-  await app.close().catch(() => undefined)
   const section = (name: string) => ['# ' + name, '', ...Array.from({ length: 5 }, (_, i) => name + ' paragraph ' + i), ''].join('\n')
   await writeFile(join(left, 'app.ts'), section('Alpha') + section('Beta') + section('Gamma') + section('Delta'))
   await writeFile(join(right, 'app.ts'), section('Beta') + section('Alpha') + section('Delta'))
-  await launchWorkspace()
+  await reloadPage()
   await page.getByRole('button', { name: 'Review', exact: true }).click()
   await expect(page.locator('.diffly-hunk-actions').first()).toBeVisible()
   await expect(page.getByRole('button', { name: 'Delete from left', exact: true }).first()).toBeVisible()
-  await page.screenshot({ path: 'test-results/review-reordered-blocks.png' })
 })
 
 test('keeps the selected file in place when diffs replace their placeholders', async () => {

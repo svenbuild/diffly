@@ -90,16 +90,12 @@ describe('buildChangedDirectorySet', () => {
     const set = buildChangedDirectorySet([entry({ relativePath: 'a/b/c.ts' })])
     expect([...set].sort()).toEqual(['a', 'a/b'])
     expect(set.has('a/b/c.ts')).toBe(false)
+    expect([...buildChangedDirectorySet([entry({ relativePath: 'a/file.ts' })])]).toEqual(['a'])
   })
 
   it('adds nothing for a root-level file', () => {
     const set = buildChangedDirectorySet([entry({ relativePath: 'file.ts' })])
     expect(set.size).toBe(0)
-  })
-
-  it('adds the single parent for a one-level-deep file', () => {
-    const set = buildChangedDirectorySet([entry({ relativePath: 'a/file.ts' })])
-    expect([...set]).toEqual(['a'])
   })
 
   it('ignores unsupported entries (no badge)', () => {

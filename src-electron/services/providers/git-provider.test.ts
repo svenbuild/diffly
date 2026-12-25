@@ -1,13 +1,5 @@
-import { execFile } from 'node:child_process'
-import {
-  mkdtemp,
-  rm,
-  unlink,
-  writeFile,
-} from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { unlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { promisify } from 'node:util'
 import {
   afterEach,
   describe,
@@ -22,20 +14,11 @@ import type {
 } from '../../../src/lib/types'
 import { MAX_TEXT_BYTES } from '../file-diff'
 import { disposeAllGitObjectStores } from '../git/git-object-store'
+import { commitFile, createRepo, git } from '../git/test-repository'
 import { GitProvider } from './git-provider'
 
-const execFileAsync = promisify(execFile)
-
-const tempRepos: string[] = []
-
 describe('GitProvider working tree entries', () => {
-  afterEach(async () => {
-    disposeAllGitObjectStores()
-    await new Promise((resolve) => setTimeout(resolve, 50))
-    for (const path of tempRepos.splice(0)) {
-      await removeTempPath(path)
-    }
-  }, 30000)
+  afterEach(disposeAllGitObjectStores)
 
   it('returns empty entries for a clean repository', async () => {
     const repoPath = await createRepo()
@@ -46,7 +29,7 @@ describe('GitProvider working tree entries', () => {
     expect(entries).toEqual([])
   })
 
-  it('returns untracked entries in a repository without HEAD', async () => {
+  it('returns untracked entries with their capabilities in a repository without HEAD', async () => {
     const repoPath = await createRepo()
     await writeFile(join(repoPath, 'new.txt'), 'new\n')
 
@@ -54,14 +37,6 @@ describe('GitProvider working tree entries', () => {
 
     expect(findEntry(entries, 'all', 'new.txt')?.status).toBe('untracked')
     expect(findEntry(entries, 'untracked', 'new.txt')?.status).toBe('untracked')
-  })
-
-  it('sets mutating capabilities for untracked entries', async () => {
-    const repoPath = await createRepo()
-    await writeFile(join(repoPath, 'new.txt'), 'new\n')
-
-    const entries = await createEntries(repoPath)
-
     expectCapabilities(findEntry(entries, 'all', 'new.txt'), {
       stage: true,
       unstage: false,
@@ -74,46 +49,7 @@ describe('GitProvider working tree entries', () => {
     })
   })
 
-  it('sets mutating capabilities for staged-only entries', async () => {
-    const repoPath = await createRepo()
-    await commitFile(repoPath, 'baseline.txt', 'baseline\n')
-    await writeFile(join(repoPath, 'staged.txt'), 'staged\n')
-    await git(repoPath, ['add', 'staged.txt'])
-
-    const entries = await createEntries(repoPath)
-
-    expectCapabilities(findEntry(entries, 'all', 'staged.txt'), {
-      stage: false,
-      unstage: true,
-      discard: false,
-    })
-    expectCapabilities(findEntry(entries, 'staged', 'staged.txt'), {
-      stage: false,
-      unstage: true,
-      discard: false,
-    })
-  })
-
-  it('sets mutating capabilities for unstaged-only entries', async () => {
-    const repoPath = await createRepo()
-    await commitFile(repoPath, 'tracked.txt', 'baseline\n')
-    await writeFile(join(repoPath, 'tracked.txt'), 'changed\n')
-
-    const entries = await createEntries(repoPath)
-
-    expectCapabilities(findEntry(entries, 'all', 'tracked.txt'), {
-      stage: true,
-      unstage: false,
-      discard: true,
-    })
-    expectCapabilities(findEntry(entries, 'unstaged', 'tracked.txt'), {
-      stage: true,
-      unstage: false,
-      discard: true,
-    })
-  })
-
-  it('sets mutating capabilities for entries with staged and unstaged changes', async () => {
+  it('lists a staged and unstaged file once per scope, each with its own capabilities', async () => {
     const repoPath = await createRepo()
     await commitFile(repoPath, 'both.txt', 'baseline\n')
     await writeFile(join(repoPath, 'both.txt'), 'staged\n')
@@ -122,6 +58,8 @@ describe('GitProvider working tree entries', () => {
 
     const entries = await createEntries(repoPath)
 
+    expect(entries.map((entry) => `${entry.scope} ${entry.path}`).sort())
+      .toEqual(['all both.txt', 'staged both.txt', 'unstaged both.txt'])
     expectCapabilities(findEntry(entries, 'all', 'both.txt'), {
       stage: true,
       unstage: true,
@@ -161,23 +99,45 @@ describe('GitProvider working tree entries', () => {
     })
   })
 
-  it('maps staged, unstaged, and untracked entries to their scopes and all', async () => {
+  it('maps staged, unstaged, and untracked entries to their scopes and all, with their capabilities', async () => {
     const repoPath = await createRepo()
     await commitFile(repoPath, 'tracked.txt', 'baseline\n')
 
-    await writeFile(join(repoPath, 'staged.txt'), 'staged\n')
-    await git(repoPath, ['add', 'staged.txt'])
+    await writeFile(join(repoPath, 'staged file.txt'), 'staged\n')
+    await writeFile(join(repoPath, 'überblick.txt'), 'staged\n')
+    await git(repoPath, ['add', 'staged file.txt', 'überblick.txt'])
     await writeFile(join(repoPath, 'tracked.txt'), 'changed\n')
     await writeFile(join(repoPath, 'untracked.txt'), 'untracked\n')
 
     const entries = await createEntries(repoPath)
 
-    expect(findEntry(entries, 'staged', 'staged.txt')?.status).toBe('added')
-    expect(findEntry(entries, 'all', 'staged.txt')?.status).toBe('added')
+    expect(findEntry(entries, 'staged', 'staged file.txt')?.status).toBe('added')
+    expect(findEntry(entries, 'staged', 'überblick.txt')?.status).toBe('added')
+    expect(findEntry(entries, 'all', 'staged file.txt')?.status).toBe('added')
     expect(findEntry(entries, 'unstaged', 'tracked.txt')?.status).toBe('modified')
     expect(findEntry(entries, 'all', 'tracked.txt')?.status).toBe('modified')
     expect(findEntry(entries, 'untracked', 'untracked.txt')?.status).toBe('untracked')
     expect(findEntry(entries, 'all', 'untracked.txt')?.status).toBe('untracked')
+    expectCapabilities(findEntry(entries, 'all', 'staged file.txt'), {
+      stage: false,
+      unstage: true,
+      discard: false,
+    })
+    expectCapabilities(findEntry(entries, 'staged', 'staged file.txt'), {
+      stage: false,
+      unstage: true,
+      discard: false,
+    })
+    expectCapabilities(findEntry(entries, 'all', 'tracked.txt'), {
+      stage: true,
+      unstage: false,
+      discard: true,
+    })
+    expectCapabilities(findEntry(entries, 'unstaged', 'tracked.txt'), {
+      stage: true,
+      unstage: false,
+      discard: true,
+    })
   })
 
   it('attaches scope patch text to tracked working tree entries', async () => {
@@ -211,21 +171,6 @@ describe('GitProvider working tree entries', () => {
     expect(afterEntry?.diffPatchCacheKey).not.toBe(beforeEntry?.diffPatchCacheKey)
     expect(afterDiff.text?.patchText).toHaveLength(beforeDiff.text!.patchText!.length)
     expect(afterDiff.text?.patchCacheKey).not.toBe(beforeDiff.text?.patchCacheKey)
-  })
-
-  it('shows a staged and unstaged file once in all and separately in each scope', async () => {
-    const repoPath = await createRepo()
-    await commitFile(repoPath, 'both.txt', 'baseline\n')
-
-    await writeFile(join(repoPath, 'both.txt'), 'staged\n')
-    await git(repoPath, ['add', 'both.txt'])
-    await writeFile(join(repoPath, 'both.txt'), 'unstaged\n')
-
-    const entries = await createEntries(repoPath)
-
-    expect(entries.filter((entry) => entry.scope === 'all' && entry.path === 'both.txt')).toHaveLength(1)
-    expect(entries.filter((entry) => entry.scope === 'staged' && entry.path === 'both.txt')).toHaveLength(1)
-    expect(entries.filter((entry) => entry.scope === 'unstaged' && entry.path === 'both.txt')).toHaveLength(1)
   })
 
   it('leaves fast snapshot sizes unset before entries are opened', async () => {
@@ -280,22 +225,6 @@ describe('GitProvider working tree entries', () => {
     expect(stagedEntry?.rightSize).toBeNull()
   })
 
-  it('preserves paths with spaces and unicode characters', async () => {
-    const repoPath = await createRepo()
-    await commitFile(repoPath, 'baseline.txt', 'baseline\n')
-
-    const spacedPath = 'path with spaces.txt'
-    const unicodePath = 'überblick.txt'
-    await writeFile(join(repoPath, spacedPath), 'space\n')
-    await writeFile(join(repoPath, unicodePath), 'unicode\n')
-    await git(repoPath, ['add', spacedPath, unicodePath])
-
-    const entries = await createEntries(repoPath)
-
-    expect(findEntry(entries, 'staged', spacedPath)?.path).toBe(spacedPath)
-    expect(findEntry(entries, 'staged', unicodePath)?.path).toBe(unicodePath)
-  })
-
   it('opens staged added files as empty left and index right', async () => {
     const repoPath = await createRepo()
     await commitFile(repoPath, 'baseline.txt', 'baseline\n')
@@ -340,15 +269,6 @@ describe('GitProvider working tree entries', () => {
     expect(result.rightLabel).toBe('tracked.txt')
     expect(result.text?.leftText).toBe('base\n')
     expect(result.text?.rightText).toBe('worktree\n')
-  })
-
-  it('attaches git patch text for modified working tree files', async () => {
-    const repoPath = await createRepo()
-    await commitFile(repoPath, 'tracked.txt', 'base\n')
-    await writeFile(join(repoPath, 'tracked.txt'), 'worktree\n')
-
-    const result = await openEntry(repoPath, 'all', 'tracked.txt')
-
     expect(result.text?.patchText).toContain('diff --git a/tracked.txt b/tracked.txt')
     expect(result.text?.patchText).toContain('-base')
     expect(result.text?.patchText).toContain('+worktree')
@@ -460,13 +380,7 @@ describe('GitProvider working tree entries', () => {
 })
 
 describe('GitProvider ref range and commit entries', () => {
-  afterEach(async () => {
-    disposeAllGitObjectStores()
-    await new Promise((resolve) => setTimeout(resolve, 50))
-    for (const path of tempRepos.splice(0)) {
-      await removeTempPath(path)
-    }
-  }, 30000)
+  afterEach(disposeAllGitObjectStores)
 
   it('diffs base against head for two-dot ranges', async () => {
     const repoPath = await createRepo()
@@ -710,21 +624,6 @@ function commitSource(repoPath: string, commitRef: string): DiffSource {
   }
 }
 
-async function createRepo() {
-  const repoPath = await mkdtemp(join(tmpdir(), 'diffly-git-provider-'))
-  tempRepos.push(repoPath)
-  await initGitRepo(repoPath)
-  await git(repoPath, ['config', 'user.email', 'test@example.com'])
-  await git(repoPath, ['config', 'user.name', 'Test User'])
-  return repoPath
-}
-
-async function commitFile(repoPath: string, relativePath: string, content: string) {
-  await writeFile(join(repoPath, relativePath), content)
-  await git(repoPath, ['add', relativePath])
-  await git(repoPath, ['commit', '-m', `Commit ${relativePath}`])
-}
-
 async function createEntries(repoPath: string) {
   const provider = new GitProvider()
   const sessionData = await provider.create(gitSource(repoPath), defaultOptions())
@@ -771,13 +670,6 @@ function defaultOptions() {
   }
 }
 
-async function git(repoPath: string, args: string[]) {
-  await execFileAsync('git', args, {
-    cwd: repoPath,
-    windowsHide: true,
-  })
-}
-
 async function gitAllowFailure(repoPath: string, args: string[]) {
   try {
     await git(repoPath, args)
@@ -786,32 +678,6 @@ async function gitAllowFailure(repoPath: string, args: string[]) {
   }
 
   throw new Error(`Expected git ${args.join(' ')} to fail.`)
-}
-
-async function initGitRepo(repoPath: string) {
-  await git(repoPath, ['init'])
-  await git(repoPath, ['checkout', '-b', 'main'])
-}
-
-async function removeTempPath(path: string) {
-  for (let attempt = 1; attempt <= 8; attempt += 1) {
-    try {
-      await rm(path, {
-        recursive: true,
-        force: true,
-        maxRetries: 10,
-        retryDelay: 100,
-      })
-      return
-    } catch (error) {
-      const code = (error as NodeJS.ErrnoException).code
-      if (attempt === 8 || (code !== 'EBUSY' && code !== 'ENOTEMPTY' && code !== 'EPERM')) {
-        throw error
-      }
-
-      await new Promise((resolve) => setTimeout(resolve, attempt * 250))
-    }
-  }
 }
 
 function findEntry(

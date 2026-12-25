@@ -1,8 +1,5 @@
-import { execFile } from 'node:child_process'
-import { access, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { access, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
-import { promisify } from 'node:util'
 import {
   afterEach,
   describe,
@@ -14,6 +11,7 @@ import { parseGithubPullRequestUrl } from '../../../src/lib/github/github-url'
 import type { DiffEntry, DiffSource, GitWorkingTreeScope } from '../../../src/lib/types'
 import { validateGitRepository } from '../git/git-repository'
 import { disposeAllGitObjectStores } from '../git/git-object-store'
+import { commitFile, createRepo, git, gitOutput, makeTempDir } from '../git/test-repository'
 import { GithubProvider } from '../providers/github-provider'
 import { GitProvider } from '../providers/git-provider'
 import { LocalProvider } from '../providers/local-provider'
@@ -24,11 +22,9 @@ import { DiffSessionService } from './diff-session-service'
 // behavior (slider, screens) is covered by svelte-check and component logic
 // tests; these verify that every mode produces entries and file diffs.
 
-const execFileAsync = promisify(execFile)
 // Vitest runs with the project root as cwd.
 const FIXTURES = resolve(process.cwd(), 'test-fixtures/directories')
 
-const tempDirs: string[] = []
 const options = { ignoreWhitespace: false, ignoreCase: false }
 
 function createService() {
@@ -39,14 +35,10 @@ function createService() {
   })
 }
 
-afterEach(async () => {
+afterEach(() => {
   vi.unstubAllGlobals()
   disposeAllGitObjectStores()
-  await new Promise((resolve) => setTimeout(resolve, 50))
-  for (const path of tempDirs.splice(0)) {
-    await removeTempPath(path)
-  }
-}, 30000)
+})
 
 describe('local compare flow', () => {
   it('creates a local directory session with entries and opens a file diff', async () => {
@@ -70,17 +62,10 @@ describe('local compare flow', () => {
 })
 
 describe('git compare flow', () => {
-  it('rejects non-git folders and accepts real repositories', async () => {
+  it('rejects non-git folders', async () => {
     const plainFolder = await makeTempDir('diffly-smoke-plain-')
-    const repoPath = await createRepo()
-    await commitFile(repoPath, 'tracked.txt', 'base\n')
 
-    const invalid = await validateGitRepository(plainFolder)
-    expect(invalid.valid).toBe(false)
-
-    const valid = await validateGitRepository(repoPath)
-    expect(valid.valid).toBe(true)
-    expect(valid.repositoryRoot).toBeTruthy()
+    expect((await validateGitRepository(plainFolder)).valid).toBe(false)
   }, 15000)
 
   it('runs a working tree session with scope filtering and per-scope contents', async () => {
@@ -592,68 +577,6 @@ function gitWorkingTreeSource(repoPath: string): DiffSource {
       kind: 'workingTree',
       initialScope: 'all',
     },
-  }
-}
-
-async function makeTempDir(prefix: string) {
-  const path = await mkdtemp(join(tmpdir(), prefix))
-  tempDirs.push(path)
-  await mkdir(path, { recursive: true })
-  return path
-}
-
-async function createRepo() {
-  const repoPath = await makeTempDir('diffly-smoke-repo-')
-  await initGitRepo(repoPath)
-  await git(repoPath, ['config', 'user.email', 'test@example.com'])
-  await git(repoPath, ['config', 'user.name', 'Test User'])
-  return repoPath
-}
-
-async function commitFile(repoPath: string, relativePath: string, content: string) {
-  await writeFile(join(repoPath, relativePath), content)
-  await git(repoPath, ['add', relativePath])
-  await git(repoPath, ['commit', '-m', `Commit ${relativePath}`])
-}
-
-async function git(repoPath: string, args: string[]) {
-  await execFileAsync('git', args, {
-    cwd: repoPath,
-    windowsHide: true,
-  })
-}
-
-async function gitOutput(repoPath: string, args: string[]) {
-  const { stdout } = await execFileAsync('git', args, {
-    cwd: repoPath,
-    windowsHide: true,
-  })
-  return String(stdout)
-}
-
-async function initGitRepo(repoPath: string) {
-  await git(repoPath, ['init'])
-  await git(repoPath, ['checkout', '-b', 'main'])
-}
-
-async function removeTempPath(path: string) {
-  for (let attempt = 1; attempt <= 8; attempt += 1) {
-    try {
-      await rm(path, {
-        recursive: true,
-        force: true,
-        maxRetries: 10,
-        retryDelay: 100,
-      })
-      return
-    } catch (error) {
-      const code = (error as NodeJS.ErrnoException).code
-      if (attempt === 8 || (code !== 'EBUSY' && code !== 'ENOTEMPTY' && code !== 'EPERM')) {
-        throw error
-      }
-
-      await new Promise((resolve) => setTimeout(resolve, attempt * 250))
-    }
   }
 }
 

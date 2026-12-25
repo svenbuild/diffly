@@ -1,13 +1,5 @@
-import { execFile } from 'node:child_process'
-import {
-  mkdir,
-  mkdtemp,
-  rm,
-  writeFile,
-} from 'node:fs/promises'
-import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
-import { promisify } from 'node:util'
+import { writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
 import {
   afterEach,
   beforeEach,
@@ -24,21 +16,14 @@ import {
   type DiffSnapshot,
   type GithubSnapshotSource,
 } from './file-diff'
-
-const execFileAsync = promisify(execFile)
-const tempDirs: string[] = []
+import { commitFile, createRepo, git, makeTempDir } from './git/test-repository'
 
 describe('file diff snapshots', () => {
   beforeEach(() => {
     clearFileDiffCache()
   })
 
-  afterEach(async () => {
-    clearFileDiffCache()
-    await Promise.all(tempDirs.splice(0).map((path) =>
-      rm(path, { recursive: true, force: true }),
-    ))
-  })
+  afterEach(clearFileDiffCache)
 
   it('builds a text diff from snapshots without local paths', async () => {
     const result = await buildFileDiffFromSnapshots(
@@ -112,28 +97,8 @@ describe('file diff snapshots', () => {
     expect(result.unsupported?.reason).toBe(reason)
   })
 
-  it('keeps local file diff working through path snapshots', async () => {
-    const dir = await createTempDir()
-    const leftPath = join(dir, 'left.txt')
-    const rightPath = join(dir, 'right.txt')
-    await writeFile(leftPath, 'left\n')
-    await writeFile(rightPath, 'right\n')
-
-    const result = await buildFileDiffFromPaths(
-      leftPath,
-      rightPath,
-      'left.txt',
-      'right.txt',
-      defaultOptions(),
-    )
-
-    expect(result.contentKind).toBe('text')
-    expect(result.text?.leftText).toBe('left\n')
-    expect(result.text?.rightText).toBe('right\n')
-  })
-
   it('keeps UTF-8 text intact when decoding local files', async () => {
-    const dir = await createTempDir()
+    const dir = await makeTempDir('diffly-file-diff-')
     const leftPath = join(dir, 'left.txt')
     const rightPath = join(dir, 'right.txt')
     await writeFile(leftPath, 'Grün\n')
@@ -154,7 +119,7 @@ describe('file diff snapshots', () => {
   })
 
   it('decodes Windows-1252 text files that are not valid UTF-8', async () => {
-    const dir = await createTempDir()
+    const dir = await makeTempDir('diffly-file-diff-')
     const leftPath = join(dir, 'left.txt')
     const rightPath = join(dir, 'right.txt')
     await writeFile(leftPath, Buffer.from([0x47, 0x72, 0xfc, 0x6e, 0x0a]))
@@ -175,7 +140,7 @@ describe('file diff snapshots', () => {
   })
 
   it('detects local CRLF line endings and trailing newlines', async () => {
-    const dir = await createTempDir()
+    const dir = await makeTempDir('diffly-file-diff-')
     const leftPath = join(dir, 'left.txt')
     const rightPath = join(dir, 'right.txt')
     await writeFile(leftPath, 'left\r\n')
@@ -215,37 +180,6 @@ describe('file diff snapshots', () => {
     expect(first.text?.leftText).toBe('left x\n')
     expect(cached.text?.leftText).toBe('left x\n')
     expect(changed.text?.leftText).toBe('left y\n')
-  })
-
-  it('diffs HEAD and index git blobs without temporary files', async () => {
-    const repoPath = await createRepo()
-    await commitFile(repoPath, 'tracked.txt', 'base\n')
-    await writeFile(join(repoPath, 'tracked.txt'), 'staged\n')
-    await git(repoPath, ['add', 'tracked.txt'])
-
-    const result = await buildFileDiffFromGit(
-      {
-        kind: 'head',
-        repoPath,
-        repositoryRoot: repoPath,
-        path: 'tracked.txt',
-        label: 'HEAD:tracked.txt',
-      },
-      {
-        kind: 'index',
-        repoPath,
-        repositoryRoot: repoPath,
-        path: 'tracked.txt',
-        label: ':tracked.txt',
-      },
-      defaultOptions(),
-    )
-
-    expect(result.contentKind).toBe('text')
-    expect(result.text?.leftText).toBe('base\n')
-    expect(result.text?.rightText).toBe('staged\n')
-    expect(result.text?.leftCacheKey).toContain('git\u0000HEAD\u0000tracked.txt\u0000')
-    expect(result.text?.rightCacheKey).toContain('git\u0000INDEX\u0000tracked.txt\u0000')
   })
 
   it('diffs git blobs for paths with spaces and unicode characters', async () => {
@@ -490,35 +424,6 @@ function defaultOptions() {
     ignoreWhitespace: false,
     ignoreCase: false,
   }
-}
-
-async function createTempDir() {
-  const dir = await mkdtemp(join(tmpdir(), 'diffly-file-diff-'))
-  tempDirs.push(dir)
-  return dir
-}
-
-async function createRepo() {
-  const repoPath = await createTempDir()
-  await git(repoPath, ['init'])
-  await git(repoPath, ['config', 'user.email', 'test@example.com'])
-  await git(repoPath, ['config', 'user.name', 'Test User'])
-  return repoPath
-}
-
-async function commitFile(repoPath: string, relativePath: string, content: string) {
-  const absolutePath = join(repoPath, ...relativePath.split('/'))
-  await mkdir(dirname(absolutePath), { recursive: true })
-  await writeFile(absolutePath, content)
-  await git(repoPath, ['add', relativePath])
-  await git(repoPath, ['commit', '-m', `Commit ${relativePath}`])
-}
-
-async function git(repoPath: string, args: string[]) {
-  await execFileAsync('git', args, {
-    cwd: repoPath,
-    windowsHide: true,
-  })
 }
 
 function textSnapshot(

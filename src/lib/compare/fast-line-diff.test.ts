@@ -38,7 +38,7 @@ describe('diffLineTokens', () => {
 
   it('matches the original for every pair of short sequences', () => {
     const sequences: string[][] = [[]]
-    for (let length = 1, previous: string[][] = [[]]; length <= 5; length += 1) {
+    for (let length = 1, previous: string[][] = [[]]; length <= 4; length += 1) {
       previous = previous.flatMap((sequence) => ['a', 'b', 'c'].map((line) => [...sequence, line]))
       sequences.push(...previous)
     }

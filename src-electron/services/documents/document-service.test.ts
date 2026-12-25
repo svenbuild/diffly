@@ -2,7 +2,7 @@ import type { FSWatcher } from 'node:fs'
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterAll, afterEach, describe, expect, it, vi } from 'vitest'
 import type { DiffSource } from '../../../src/lib/types'
 import type { SaveDocumentsRequest } from '../../../src/lib/workspace-types'
 import { DiffSessionService } from '../diff/diff-session-service'
@@ -18,10 +18,14 @@ import { replaceFile } from '../atomic-file'
 const roots: string[] = []
 const sessionsToDispose: Array<{ service: DiffSessionService; sessionId: string }> = []
 
-afterEach(async () => {
+afterEach(() => {
   for (const { service, sessionId } of sessionsToDispose.splice(0)) {
     service.dispose(sessionId)
   }
+})
+
+// Not after each test: some run at the same time.
+afterAll(async () => {
   await Promise.all(roots.splice(0).map((root) => rm(root, {
     recursive: true,
     force: true,
@@ -200,9 +204,10 @@ describe('DocumentService saveAll and a change right after the write', () => {
 
 describe('DocumentService watches', () => {
   // An exception in a watch callback has no caller, so the test run fails with it.
+  // The concurrent tests mostly wait, each for its own files.
   const settle = () => new Promise((resolve) => setTimeout(resolve, 400))
 
-  it('reports a change while the compare is open and none after it ended', async () => {
+  it.concurrent('reports a change while the compare is open and none after it ended', async ({ expect }) => {
     const { documents, changes, sessionId, target, path } = await watchedFile()
     await writeFile(path, 'changed by another program\n')
     await expect.poll(() => changes.length).toBeGreaterThan(0)
@@ -219,7 +224,7 @@ describe('DocumentService watches', () => {
     expect(() => documents.open(target)).toThrow('Diff session was not found.')
   })
 
-  it('still reports changes by other programs after the file was saved', async () => {
+  it.concurrent('still reports changes by other programs after the file was saved', async ({ expect }) => {
     const { documents, changes, sessionId, target, path } = await watchedFile()
     for (const text of ['first', 'second']) {
       const { revision } = await documents.open(target)
@@ -238,7 +243,7 @@ describe('DocumentService watches', () => {
     documents.disposeSession(sessionId)
   })
 
-  it('reports changes again when a deleted file comes back later', async () => {
+  it.concurrent('reports changes again when a deleted file comes back later', async ({ expect }) => {
     const { documents, changes, sessionId, path } = await watchedFile()
     await rm(path)
     await settle()
@@ -252,7 +257,7 @@ describe('DocumentService watches', () => {
     documents.disposeSession(sessionId)
   })
 
-  it('reports changes of a file that was created by saving it', async () => {
+  it.concurrent('reports changes of a file that was created by saving it', async ({ expect }) => {
     const { documents, changes, sessionId, target, path } = await watchedFile({ missing: true })
     const { revision } = await documents.open(target)
     expect(await documents.save({ target, contents: 'created\n', expectedRevision: revision })).toMatchObject({ ok: true })
@@ -265,7 +270,7 @@ describe('DocumentService watches', () => {
     documents.disposeSession(sessionId)
   })
 
-  it('reports a file that comes back after a refresh dropped it from the compare', async () => {
+  it.concurrent('reports a file that comes back after a refresh dropped it from the compare', async ({ expect }) => {
     const { root, sessions, documents, changes, sessionId, path } = await watchedFile()
     await rm(path)
     await rm(join(root, 'left', 'file.txt'))
@@ -278,7 +283,7 @@ describe('DocumentService watches', () => {
     documents.disposeSession(sessionId)
   })
 
-  it('finds a file again whose watcher failed without a change event', async () => {
+  it.concurrent('finds a file again whose watcher failed without a change event', async ({ expect }) => {
     const watchers = new DocumentWatchService()
     const { path } = await watchedFile()
     let changes = 0

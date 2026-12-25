@@ -33,16 +33,11 @@ describe('hunk patch operations', () => {
     expect(buildSelectedPatch(patch, selection, 'reverse')).not.toContain('old-a')
   })
 
-  it('creates stable content fingerprints', () => {
-    const first = parseSingleFilePatch(patch).hunks[0]
-    const second = parseSingleFilePatch(patch).hunks[0]
-    expect(first?.fingerprint).toEqual(second?.fingerprint)
-    expect(first?.fingerprint.contextHash).toHaveLength(64)
-    expect(first?.fingerprint.changeHash).toHaveLength(64)
-  })
-
   it('applies a whole hunk forward and reverse', () => {
     const fingerprint = parseSingleFilePatch(patch).hunks[0]!.fingerprint
+    // The backend refuses hashes of any other length.
+    expect(fingerprint.contextHash).toHaveLength(64)
+    expect(fingerprint.changeHash).toHaveLength(64)
     const oldText = 'one\nold-a\nmiddle\nold-b\ntail\n'
     const newText = 'one\nnew-a\nmiddle\nnew-b\ntail\n'
     expect(applySelectedHunks(oldText, patch, [{ fingerprint }], 'forward')).toBe(newText)
