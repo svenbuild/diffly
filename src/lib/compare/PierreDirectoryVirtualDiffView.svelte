@@ -39,6 +39,7 @@
   import {
     removeCommentAnnotation,
     renderCommentAnnotationElement,
+    addDraftBeforeButtons,
     reviewThreadsToAnnotations,
     type DifflyCommentAnnotation,
   } from './directory-code-view-comments'
@@ -168,7 +169,7 @@
   let interactionMessage = ''
   let interactionMessageTimer: number | null = null
   let hydratedReviewEntryKey = ''
-  const hydratedReviewItems = new Map<string, string>()
+  const hydratedReviewItems = new Map<string, { key: string; buttons: boolean }>()
 
   const parsedDiffs = new Map<string, CachedCodeViewDiff>()
   const placeholderItems = new Map<string, CachedPlaceholderItem>()
@@ -418,21 +419,42 @@
     return [reviewSessionId, entryId, text?.leftCacheKey, text?.rightCacheKey, text?.patchCacheKey, ...actions].join(':')
   }
 
+  function needsReviewLoad(itemId: string, key: string) {
+    const loaded = hydratedReviewItems.get(itemId)
+    return loaded?.key !== key || (reviewModeEnabled && !loaded.buttons)
+  }
+
+  function loadReviewItem(itemId: string) {
+    const entryId = entryByPath.get(itemId)?.entry.diffEntryId
+    if (!reviewSessionId || !entryId) return
+    const key = reviewAnnotationKey(itemId, entryId)
+    if (needsReviewLoad(itemId, key)) void hydrateReviewAnnotations(itemId, entryId, key)
+  }
+
   async function hydrateReviewAnnotations(itemId: string, entryId: string, key: string) {
     if (!reviewSessionId) return
     const comparison = compareKey
-    hydratedReviewItems.set(itemId, key)
+    // The buttons are hidden while Review is closed, so they load when it opens.
+    const request = { key, buttons: reviewModeEnabled }
+    hydratedReviewItems.set(itemId, request)
     try {
       const entry = entryByPath.get(itemId)?.entry
       const changeEntry = entry?.changeEntry
       const [threads, hunks] = await Promise.all([
         listReviewThreads(reviewSessionId, entryId),
-        loadInlineHunks(reviewSessionId, changeEntry?.id ?? entryId, reviewSourceKind,
-          changeEntry ? changeEntry.gitReviewCapabilities : entry?.gitReviewCapabilities, onReviewRefresh, changeEntry?.partlyStaged),
+        request.buttons ? loadInlineHunks(reviewSessionId, changeEntry?.id ?? entryId, reviewSourceKind,
+          changeEntry ? changeEntry.gitReviewCapabilities : entry?.gitReviewCapabilities, onReviewRefresh, changeEntry?.partlyStaged) : [],
       ])
+      // An older response may lack buttons or comments that are there now.
+      if (hydratedReviewItems.get(itemId) !== request) return
       if (comparison !== compareKey || reviewAnnotationKey(itemId, entryId) !== key) return
-      updateAnnotations(itemId, [...hunks, ...reviewThreadsToAnnotations(threads, reviewSessionId, entryId, annotationsFor(itemId)), ...annotationsFor(itemId).filter(item => item.metadata.draft)])
+      const previous = annotationsFor(itemId)
+      const next = [...reviewThreadsToAnnotations(threads, reviewSessionId, entryId, previous), ...previous.filter(item => item.metadata.draft), ...hunks]
+      if (next.length || previous.length) updateAnnotations(itemId, next)
     } catch (error) {
+      if (hydratedReviewItems.get(itemId) !== request) return
+      // Try again when Review opens, but not while it stays open: that could fail again and again.
+      if (!reviewModeEnabled) request.buttons = false
       setInteractionMessage(error instanceof Error ? error.message : 'Unable to load review threads.')
     }
   }
@@ -456,18 +478,15 @@
       return
     }
 
-    updateAnnotations(itemId, [
-      ...annotationsFor(itemId),
-      {
-        side,
-        lineNumber,
-        metadata: {
-          id: `comment-${commentId += 1}-${Math.random().toString(36).slice(2, 8)}`,
-          text: '',
-          draft: true,
-        },
+    updateAnnotations(itemId, addDraftBeforeButtons(annotationsFor(itemId), {
+      side,
+      lineNumber,
+      metadata: {
+        id: `comment-${commentId += 1}-${Math.random().toString(36).slice(2, 8)}`,
+        text: '',
+        draft: true,
       },
-    ])
+    }))
   }
 
   function renderCommentAnnotation(
@@ -593,14 +612,8 @@
       scheduleVisibleEntryRequest,
     })
     finishFirstRenderedDiff(args)
-    if (reviewModeEnabled && reviewSessionId) {
-      const itemId = getCodeViewItemContext(args)?.item?.id
-      const entryId = itemId ? entryByPath.get(itemId)?.entry.diffEntryId : null
-      if (itemId && entryId) {
-        const key = reviewAnnotationKey(itemId, entryId)
-        if (hydratedReviewItems.get(itemId) !== key) void hydrateReviewAnnotations(itemId, entryId, key)
-      }
-    }
+    const itemId = getCodeViewItemContext(args)?.item?.id
+    if (reviewModeEnabled && itemId) loadReviewItem(itemId)
   }
 
   function finishFirstRenderedDiff(args: unknown[]) {
@@ -1659,13 +1672,20 @@
   $: compareKey, resetReviewAnnotations()
 
   $: {
+    // Svelte does not see that needsReviewLoad reads this.
+    void reviewModeEnabled
     const loaded = entryByPath.get(selectedRelativePath)
     const entryId = loaded?.entry.diffEntryId
     const key = reviewSessionId && entryId ? reviewAnnotationKey(selectedRelativePath, entryId) : ''
-    if (key && hydratedReviewEntryKey !== key) {
+    if (key && (hydratedReviewEntryKey !== key || needsReviewLoad(selectedRelativePath, key))) {
       hydratedReviewEntryKey = key
       void hydrateReviewAnnotations(selectedRelativePath, entryId!, key)
     }
+  }
+
+  // A refresh can change only the actions of a file. Its row is not drawn again then.
+  $: if (reviewModeEnabled && entryByPath) {
+    for (const item of codeView?.getRenderedItems() ?? []) loadReviewItem(item.id)
   }
 
   $: host,

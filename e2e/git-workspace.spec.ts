@@ -84,6 +84,65 @@ test('stages and unstages a change in every tab and updates its buttons', async 
   await expect.poll(staged).toBe('file.txt')
 })
 
+for (const opened of ['after', 'during'] as const) test(`refreshes the buttons when Review opens ${opened} the refresh of an undone change`, async () => {
+  const names = ['first.txt', 'second.txt']
+  for (const name of names) await writeFile(join(root, name), 'base\n')
+  await git(['add', '.'])
+  await git(['commit', '-m', 'base'])
+  for (const name of names) await writeFile(join(root, name), 'changed\n')
+  const staged = async () => (await git(['diff', '--cached', '--name-only'])).stdout.trim()
+
+  await launchGitWorkspace()
+  const review = page.getByRole('button', { name: 'Review', exact: true })
+  const stage = page.getByRole('button', { name: 'Stage change', exact: true })
+  const unstage = page.getByRole('button', { name: 'Unstage change', exact: true })
+  await review.click()
+  await expect(stage).toHaveCount(2)
+  await stage.first().click()
+  await expect(unstage).toHaveCount(1)
+  await expect(stage).toHaveCount(1)
+  await expect.poll(staged).toBe('first.txt')
+  await page.locator('.directory-tree-host button[data-item-path="second.txt"]').click()
+
+  // Search still offers Undo after Review is closed. With both open, a narrow toolbar has no room for its buttons.
+  await review.click()
+  await expect(review).toHaveAttribute('aria-pressed', 'false')
+  await page.getByRole('button', { name: 'Search', exact: true }).click()
+  await app.evaluate(({ ipcMain }, hold) => {
+    type Handler = (event: unknown, payload: unknown) => unknown
+    const handlers = (ipcMain as unknown as { _invokeHandlers: Map<string, Handler> })._invokeHandlers
+    const listHunks = handlers.get('diffly:review:listHunks')!
+    const refresh = handlers.get('diffly:refreshDiffSession')!
+    const released = new Promise<void>((release) => Object.assign(globalThis, { hunkLoads: 0, refreshed: false, releaseRefresh: release }))
+    handlers.set('diffly:refreshDiffSession', async (event, payload) => {
+      const result = await refresh(event, payload)
+      Object.assign(globalThis, { refreshed: true })
+      if (hold) await released
+      return result
+    })
+    handlers.set('diffly:review:listHunks', (event, payload) => {
+      (globalThis as unknown as { hunkLoads: number }).hunkLoads += 1
+      return listHunks(event, payload)
+    })
+  }, opened === 'during')
+  await page.getByRole('button', { name: 'Undo last change', exact: true }).click()
+  await expect.poll(staged).toBe('')
+  await expect(page.getByRole('button', { name: 'Undo last change', exact: true })).toHaveCount(0)
+  expect(await app.evaluate(() => (globalThis as unknown as { hunkLoads: number }).hunkLoads)).toBe(0)
+
+  await expect.poll(() => app.evaluate(() => (globalThis as unknown as { refreshed: boolean }).refreshed)).toBe(true)
+
+  await review.click()
+  if (opened === 'during') {
+    // The view is drawn again when the search bar closes. The refresh must not need that.
+    await expect(unstage).toHaveCount(1)
+    await page.waitForTimeout(1000)
+    await app.evaluate(() => (globalThis as unknown as { releaseRefresh(): void }).releaseRefresh())
+  }
+  await expect(stage).toHaveCount(2)
+  await expect(unstage).toHaveCount(0)
+})
+
 test('resolves a merge conflict with Current and stages the result', async () => {
   const path = join(root, 'file.txt')
   await createConflict(path)

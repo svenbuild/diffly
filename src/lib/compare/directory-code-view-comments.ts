@@ -58,6 +58,17 @@ export function removeCommentAnnotation(
   }
 }
 
+/**
+ * Pierre builds an element again when its position in the list changes. The change buttons come and go
+ * with Review, so they stay behind the comments.
+ */
+export function addDraftBeforeButtons(
+  annotations: Array<DiffLineAnnotation<DifflyCommentAnnotation>>,
+  draft: DiffLineAnnotation<DifflyCommentAnnotation>,
+) {
+  return [...annotations.filter(item => !item.metadata.render), draft, ...annotations.filter(item => item.metadata.render)]
+}
+
 interface CommentCallbacks {
   onSave: (annotation: CommentAnnotation) => void | Promise<void>
   onDelete: (annotation: CommentAnnotation) => void | Promise<void>

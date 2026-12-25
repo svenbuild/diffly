@@ -762,17 +762,7 @@ test('recovers a debounced editor draft after an unclean shutdown', async () => 
 test('reviews inline with gutter comments, replies, and local hunk confirmation', async () => {
   await page.getByRole('button', { name: 'Review', exact: true }).click()
   await expect(page.getByRole('complementary', { name: 'Review workspace' })).toHaveCount(0)
-  // The gutter button only appears on pointermove and is replaced while review mode re-renders the diff,
-  // so hover and click again until the comment form opens.
-  const lineNumber = page.locator('[data-column-number]').first()
-  const commentButton = page.locator('[data-utility-button]').first()
-  const commentInput = page.getByRole('textbox', { name: 'Comment', exact: true })
-  await expect(async () => {
-    await page.mouse.move(0, 0)
-    await lineNumber.hover({ timeout: 2000 })
-    await commentButton.click({ timeout: 2000 })
-    await expect(commentInput).toBeVisible({ timeout: 1000 })
-  }).toPass()
+  const commentInput = await openCommentForm(page.locator('[data-column-number]').first())
   await commentInput.fill('Inline review\nSecond line')
   await page.getByRole('button', { name: 'Save comment', exact: true }).click()
   const thread = page.getByRole('region', { name: 'Review thread', exact: true })
@@ -789,6 +779,185 @@ test('reviews inline with gutter comments, replies, and local hunk confirmation'
   await page.getByRole('button', { name: 'Confirm', exact: true }).click()
   await expect.poll(() => readFile(join(right, 'app.ts'), 'utf8')).toContain('old')
 })
+test('loads the change buttons only while Review is open and keeps comments and drafts', async () => {
+  await writeFile(join(left, 'second.ts'), 'before\n')
+  await writeFile(join(right, 'second.ts'), 'after\n')
+  await recordReviewLoads()
+  await reloadPage()
+  const file = (name: string) => page.locator('diffs-container').filter({ has: page.locator(`[data-diffly-entry-path="${name}"]`) })
+  const buttons = (name: string) => file(name).locator('.diffly-hunk-actions')
+  const review = page.getByRole('button', { name: 'Review', exact: true })
+  for (const name of ['app.ts', 'second.ts']) {
+    const threads = await reviewLoadCount('listThreads')
+    await page.locator(`.directory-tree-host button[data-item-path="${name}"]`).click()
+    if (name === 'second.ts') await expect.poll(() => reviewLoadCount('listThreads')).toBeGreaterThan(threads)
+    await expect(file(name).locator('[data-line]').first()).toBeVisible()
+  }
+  await expect(page.locator('.diffly-hunk-actions')).toHaveCount(0)
+  expect(await reviewLoadCount('listHunks')).toBe(0)
+
+  // Close Review again before the buttons of both files are loaded, or fail to load.
+  for (const [index, failed] of [true, false].entries()) {
+    await holdReviewLoads('listHunks')
+    await review.click()
+    await expect.poll(() => reviewLoadCount('listHunks')).toBe(2 * (index + 1))
+    await review.click()
+    await expect(review).toHaveAttribute('aria-pressed', 'false')
+    await holdReviewLoads(null)
+    await releaseReviewLoads(2, failed)
+    await expect(page.locator('.diffly-hunk-actions:visible')).toHaveCount(0)
+  }
+
+  await review.click()
+  await expect(buttons('second.ts')).toBeVisible()
+  await expect(buttons('app.ts')).toBeVisible()
+
+  expect(await reviewLoadCount('listHunks')).toBe(4)
+
+  await (await openCommentForm(file('second.ts').locator('[data-column-number]').first())).fill('Saved comment')
+  await page.getByRole('button', { name: 'Save comment', exact: true }).click()
+  const thread = page.getByRole('region', { name: 'Review thread', exact: true })
+  const reply = thread.getByRole('textbox', { name: 'Reply', exact: true })
+  await reply.fill('Half a reply')
+  const draft = await openCommentForm(file('app.ts').locator('[data-column-number]').first())
+  await draft.fill('Half a comment')
+  for (const pressed of ['false', 'true']) {
+    await review.click()
+    await expect(review).toHaveAttribute('aria-pressed', pressed)
+    for (const name of ['app.ts', 'second.ts']) await expect(buttons(name)).toBeVisible({ visible: pressed === 'true' })
+    await expect(thread.getByText('Saved comment')).toBeVisible()
+    await expect(reply).toHaveValue('Half a reply')
+    await expect(draft).toHaveValue('Half a comment')
+  }
+})
+
+test('loads the change buttons of a file comparison only while Review is open', async () => {
+  await recordReviewLoads()
+  await openFileComparison()
+  await expect.poll(() => reviewLoadCount('listThreads')).toBeGreaterThan(0)
+  expect(await reviewLoadCount('listHunks')).toBe(0)
+
+  const review = page.getByRole('button', { name: 'Review', exact: true })
+  const buttons = page.locator('.diffly-hunk-actions')
+  await holdReviewLoads('listHunks')
+  await review.click()
+  await expect.poll(() => reviewLoadCount('listHunks')).toBe(1)
+  await review.click()
+  await holdReviewLoads(null)
+  await releaseReviewLoads(1)
+  await expect(buttons).toBeHidden()
+  await review.click()
+  await expect(buttons).toBeVisible()
+
+  const draft = await openCommentForm(page.locator('[data-column-number]').first())
+  await draft.fill('Half a comment')
+  await review.click()
+  await expect(buttons).toBeHidden()
+  await expect(draft).toHaveValue('Half a comment')
+  await review.click()
+  await expect(buttons).toBeVisible()
+  await expect(draft).toHaveValue('Half a comment')
+})
+
+for (const view of ['folder', 'file'] as const) {
+  test(`keeps the comment boxes of a ${view} comparison when Review opens and closes`, async () => {
+    const lines = (text: string) => Array.from({ length: 200 }, (_, line) => `${text} ${line}\n`).join('')
+    await writeFile(join(left, 'app.ts'), lines('before'))
+    await writeFile(join(right, 'app.ts'), lines('after'))
+    await recordReviewLoads()
+    if (view === 'folder') await reloadPage()
+    else await openFileComparison()
+    const host = page.locator(view === 'folder' ? '.directory-code-view-host' : '.pierre-diff-host')
+    // Diffs that are still loading can move the view back.
+    const scrollTo = (top: number, target: Locator) => expect(async () => {
+      await host.evaluate((element, top) => { element.scrollTop = top }, top)
+      await waitForFrames()
+      await expect(target).toBeInViewport({ timeout: 500 })
+    }).toPass()
+    const topLine = page.locator('[data-column-number="3"]').first()
+    const lastLine = page.locator('[data-column-number="200"]').last()
+    const review = page.getByRole('button', { name: 'Review', exact: true })
+    const buttons = page.locator('.diffly-hunk-actions')
+    await expect(host.locator('[data-line]').first()).toBeVisible()
+    const threadLoads = await reviewLoadCount('listThreads')
+    await holdReviewLoads('listThreads')
+    await review.click()
+    await expect.poll(() => reviewLoadCount('listThreads')).toBeGreaterThan(threadLoads)
+    await holdReviewLoads(null)
+
+    // The buttons are at the last line. A comment there goes above them.
+    await scrollTo(1e6, lastLine)
+    await (await openCommentForm(lastLine)).fill('Saved comment')
+    await page.getByRole('button', { name: 'Save comment', exact: true }).click()
+    const thread = page.getByRole('region', { name: 'Review thread', exact: true })
+    const reply = thread.getByRole('textbox', { name: 'Reply', exact: true })
+    await expect(buttons).toBeVisible()
+    await reply.fill('Half a reply')
+    // This response is older than the comment and does not contain it.
+    await releaseReviewLoads(1)
+    await expect(reply).toHaveValue('Half a reply')
+    const expectButtonsBelowComment = async () => {
+      const [buttonsBox, threadBox] = [await buttons.boundingBox(), await thread.boundingBox()]
+      expect(buttonsBox!.y).toBeGreaterThanOrEqual(threadBox!.y + threadBox!.height)
+    }
+    await expectButtonsBelowComment()
+
+    // A draft must not reset the buttons, which ask for confirmation here.
+    await buttons.getByRole('button', { name: 'Copy left → right', exact: true }).click()
+    await scrollTo(0, topLine)
+    // The comment button stays at the selected line.
+    await topLine.click()
+    await (await openCommentForm(topLine)).fill('Half a comment')
+    // Not by role: the draft is out of view later.
+    const draft = page.locator('.diffly-comment-composer textarea')
+    if (view === 'file') await expect(buttons.locator('button', { hasText: 'Confirm' })).toHaveCount(1)
+
+    await app.evaluate(({ ipcMain }) => {
+      ipcMain.removeHandler('diffly:review:reply')
+      ipcMain.handle('diffly:review:reply', () => { throw new Error('Reply failed') })
+    })
+    await scrollTo(1e6, lastLine)
+    await thread.getByRole('button', { name: 'Reply', exact: true }).click()
+    await expect(thread.getByRole('alert')).toContainText('Reply failed')
+
+    await review.focus()
+    const top = await host.evaluate((element) => element.scrollTop)
+    expect(top).toBeGreaterThan(1000)
+    for (const open of [false, true, false]) {
+      await page.keyboard.press('Space')
+      await expect(review).toHaveAttribute('aria-pressed', String(open))
+      await expect(buttons).toBeVisible({ visible: open })
+      await waitForFrames()
+      await expect(review).toBeFocused()
+      expect(Math.abs(await host.evaluate((element) => element.scrollTop) - top)).toBeLessThan(50)
+      await expect(draft).toHaveValue('Half a comment')
+      await expect(reply).toHaveValue('Half a reply')
+      await expect(thread.getByRole('alert')).toContainText('Reply failed')
+    }
+
+    // Typing goes on while the buttons load.
+    if (view === 'folder') await reloadPage()
+    else {
+      await page.reload()
+      await page.locator('.setup-launcher').getByRole('button', { name: 'Compare', exact: true }).click()
+    }
+    await expect(host.locator('[data-line]').first()).toBeVisible()
+    await scrollTo(1e6, lastLine)
+    await expect(thread).toBeVisible()
+    await expect(buttons).toHaveCount(0)
+    await holdReviewLoads('listHunks')
+    await review.click()
+    await reply.fill('Typed')
+    await holdReviewLoads(null)
+    await releaseReviewLoads(1)
+    await expect(buttons).toHaveCount(1)
+    await waitForFrames()
+    await page.keyboard.type(' on')
+    await expect(reply).toHaveValue('Typed on')
+    await expectButtonsBelowComment()
+  })
+}
+
 test('copies just one visible block when nearby changes share a patch hunk', async () => {
   await page.evaluate(() => window.diffly.workspaceLifecycle.respondToClose(true)).catch(() => undefined)
   await app.close().catch(() => undefined)
@@ -933,6 +1102,89 @@ test('keeps the selected file in place when diffs replace their placeholders', a
   await expect.poll(async () => ((await file('file-04.txt'))?.below ?? 0) < 0).toBe(true)
   expect(Math.abs((await file('file-04.txt'))!.top - collapsedTop - 100)).toBeLessThan(40)
 })
+
+async function openCommentForm(lineNumber: Locator) {
+  // The gutter button only appears on pointermove and is replaced while review mode re-renders the diff,
+  // so hover and click again until the comment form opens.
+  const commentButton = page.locator('[data-utility-button]').first()
+  const commentInput = page.getByRole('textbox', { name: 'Comment', exact: true })
+  await expect(async () => {
+    await page.mouse.move(0, 0)
+    await lineNumber.hover({ timeout: 2000 })
+    await commentButton.click({ timeout: 2000 })
+    await expect(commentInput).toBeVisible({ timeout: 1000 })
+  }).toPass()
+  return commentInput
+}
+
+/** Leaves the folder comparison and compares both versions of app.ts. */
+async function openFileComparison() {
+  const pane = (folder: string) => ({
+    currentPath: folder, history: [folder], historyIndex: 0,
+    selectedTargetPath: join(folder, 'app.ts'), selectedTargetKind: 'file' as const,
+  })
+  await app.evaluate(async ({ ipcMain }, panes) => {
+    type Handler = (event: unknown, payload: unknown) => unknown
+    const handlers = (ipcMain as unknown as { _invokeHandlers: Map<string, Handler> })._invokeHandlers
+    const save = handlers.get('diffly:saveSessionState')!
+    // The app saves its own session a little later and would replace this one.
+    handlers.set('diffly:saveSessionState', () => undefined)
+    await save(null, { session: { mode: 'file', setupMode: 'local', ignoreWhitespace: false, ignoreCase: false, ...panes } })
+  }, { leftPane: pane(left), rightPane: pane(right) })
+  await page.evaluate(() => { location.search = '' })
+  await page.locator('.setup-launcher').getByRole('button', { name: 'Compare', exact: true }).click()
+  await expect(page.locator('.pierre-diff-host [data-line]').first()).toBeVisible()
+}
+
+/** Counts the loads of buttons and comments, and can hold back their responses. */
+async function recordReviewLoads() {
+  await app.evaluate(({ ipcMain }) => {
+    type Handler = (event: unknown, payload: unknown) => unknown
+    const handlers = (ipcMain as unknown as { _invokeHandlers: Map<string, Handler> })._invokeHandlers
+    const loads = { listHunks: 0, listThreads: 0, hold: null as string | null, waiting: [] as Array<(failed: boolean) => void> }
+    Object.assign(globalThis, { reviewLoads: loads })
+    for (const name of ['listHunks', 'listThreads'] as const) {
+      const handler = handlers.get(`diffly:review:${name}`)!
+      handlers.set(`diffly:review:${name}`, async (event, payload) => {
+        loads[name] += 1
+        const held = loads.hold === name
+        const result = await handler(event, payload)
+        if (held && await new Promise<boolean>((release) => loads.waiting.push(release))) throw new Error('Load failed')
+        return result
+      })
+    }
+  })
+}
+async function reviewLoadCount(name: 'listHunks' | 'listThreads') {
+  return app.evaluate((_, name) =>
+    (globalThis as unknown as { reviewLoads: Record<string, number> }).reviewLoads[name], name)
+}
+
+async function holdReviewLoads(name: 'listHunks' | 'listThreads' | null) {
+  await app.evaluate((_, name) => {
+    (globalThis as unknown as { reviewLoads: { hold: string | null } }).reviewLoads.hold = name
+  }, name)
+}
+
+/** Waits for this many held responses, releases all and waits until the page has shown them. */
+async function releaseReviewLoads(count: number, failed = false) {
+  const waiting = () => app.evaluate(() =>
+    (globalThis as unknown as { reviewLoads: { waiting: unknown[] } }).reviewLoads.waiting.length)
+  await expect.poll(waiting).toBeGreaterThanOrEqual(count)
+  await app.evaluate((_, failed) => {
+    const { reviewLoads } = globalThis as unknown as { reviewLoads: { waiting: Array<(failed: boolean) => void> } }
+    reviewLoads.waiting.splice(0).forEach((release) => release(failed))
+  }, failed)
+  // Its response comes after the released ones.
+  await page.evaluate(() => window.diffly.loadSessionState())
+  await waitForFrames()
+}
+
+async function waitForFrames() {
+  await page.evaluate(async () => {
+    for (let frame = 0; frame < 3; frame += 1) await new Promise(requestAnimationFrame)
+  })
+}
 
 /** Keeps every request for a diff waiting until `releaseDiffLoads`. */
 const holdDiffLoads = () => holdRequests('diffly:openDiffEntry', 'diffly:openCompareItem')

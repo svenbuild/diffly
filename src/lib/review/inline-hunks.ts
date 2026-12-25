@@ -28,14 +28,18 @@ export async function loadInlineHunks(
   const operations = inlineHunkOperations(source, capabilities)
   if (!operations.length) return []
   const hunks = await listReviewHunks(sessionId, entryId)
-  return hunks.flatMap(hunk => hunk.changes.map(change => ({
-    ...changeAnchor(change, partlyStaged),
-    metadata: {
-      id: `hunk-${entryId}-${hunk.index}-${change.changeIndex}-${hunk.fingerprint.changeHash}`,
-      text: hunk.header,
-      render: () => renderActions(sessionId, entryId, hunk, change, operations, refresh),
-    },
-  })))
+  return hunks.flatMap(hunk => hunk.changes.map(change => {
+    let row: HTMLElement | undefined
+    return {
+      ...changeAnchor(change, partlyStaged),
+      metadata: {
+        id: `hunk-${entryId}-${hunk.index}-${change.changeIndex}-${hunk.fingerprint.changeHash}`,
+        text: hunk.header,
+        // Keeps an open confirmation when the row gets another position.
+        render: () => row ??= renderActions(sessionId, entryId, hunk, change, operations, refresh),
+      },
+    }
+  }))
 }
 
 /** The line of the diff that shows the actions of a change. */

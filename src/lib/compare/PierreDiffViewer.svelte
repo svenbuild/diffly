@@ -41,6 +41,7 @@
   } from '../types'
   import {
     renderCommentAnnotationElement,
+    addDraftBeforeButtons,
     reviewThreadsToAnnotations,
     type DifflyCommentAnnotation,
   } from './directory-code-view-comments'
@@ -109,6 +110,7 @@
   let leftFileCache: { key: string; file: FileContents } | null = null
   let rightFileCache: { key: string; file: FileContents } | null = null
   let reviewHydrationKey = ''
+  let newestReviewRequest = { buttons: false }
 
   installFastLineDiff()
 
@@ -201,30 +203,35 @@
       return
     }
 
-    commentAnnotations = [
-      ...commentAnnotations,
-      {
-        side,
-        lineNumber: range.end,
-        metadata: {
-          id: `comment-${commentId += 1}-${Math.random().toString(36).slice(2, 8)}`,
-          text: '',
-          draft: true,
-        },
+    commentAnnotations = addDraftBeforeButtons(commentAnnotations, {
+      side,
+      lineNumber: range.end,
+      metadata: {
+        id: `comment-${commentId += 1}-${Math.random().toString(36).slice(2, 8)}`,
+        text: '',
+        draft: true,
       },
-    ]
+    })
   }
 
   async function hydrateReviewAnnotations(key: string) {
     if (!reviewSessionId) return
+    // The buttons are hidden while Review is closed, so they load when it opens.
+    const request = { buttons: reviewModeEnabled }
+    newestReviewRequest = request
     try {
       const [threads, hunks] = await Promise.all([
         listReviewThreads(reviewSessionId, reviewEntryId),
-        loadInlineHunks(reviewSessionId, reviewEntryId, reviewSourceKind, null, onReviewRefresh),
+        request.buttons ? loadInlineHunks(reviewSessionId, reviewEntryId, reviewSourceKind, null, onReviewRefresh) : [],
       ])
-      if (`${reviewSessionId}:${reviewEntryId}:${textKey()}` !== key) return
-      commentAnnotations = [...hunks, ...reviewThreadsToAnnotations(threads, reviewSessionId, reviewEntryId, commentAnnotations), ...commentAnnotations.filter(item => item.metadata.draft)]
+      // An older response may lack buttons or comments that are there now.
+      if (request !== newestReviewRequest || `${reviewSessionId}:${reviewEntryId}:${textKey()}` !== key) return
+      const next = [...reviewThreadsToAnnotations(threads, reviewSessionId, reviewEntryId, commentAnnotations), ...commentAnnotations.filter(item => item.metadata.draft), ...hunks]
+      if (next.length || commentAnnotations.length) commentAnnotations = next
     } catch (error) {
+      if (request !== newestReviewRequest) return
+      // Try again when Review opens, but not while it stays open: that could fail again and again.
+      if (!reviewModeEnabled) request.buttons = false
       setInteractionMessage(error instanceof Error ? error.message : 'Unable to load review threads.')
     }
   }
@@ -691,7 +698,7 @@
     // textKey() reads it, which Svelte cannot see.
     text
     const key = reviewSessionId ? `${reviewSessionId}:${reviewEntryId}:${textKey()}` : ''
-    if (key && reviewHydrationKey !== key) {
+    if (key && (reviewHydrationKey !== key || (reviewModeEnabled && !newestReviewRequest.buttons))) {
       reviewHydrationKey = key
       void hydrateReviewAnnotations(key)
     }
