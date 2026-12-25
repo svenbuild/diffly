@@ -3,6 +3,7 @@ import {
   Virtualizer,
   parseDiffFromFile,
   type FileContents,
+  type FileDiff,
   type FileDiffMetadata,
   type FileDiffOptions,
   type Position,
@@ -157,11 +158,13 @@ export function createLargeEditorDiff(
   options: FileDiffOptions<undefined>,
   lineHeight: number,
   editor: Editor<undefined>,
+  beforeRender: (fileDiff: FileDiff<undefined>) => void,
 ) {
   const { container, virtualizer, dispose } = createWindow(host)
   const parsed = parseDiffFromFile(baseline, file)
   const unsafeCSS = (options.unsafeCSS ?? '') + buildLargeFileCss(parsed, true)
   const fileDiff = new EditedFileDiff({ ...options, unsafeCSS }, virtualizer, { lineHeight })
+  beforeRender(fileDiff)
   fileDiff.render({ oldFile: baseline, newFile: file, fileDiff: parsed, fileContainer: container })
   const releaseSelection = keepSelectionRendered(host, container, virtualizer, fileDiff)
   const { select, dispose: releaseEditorSelection } = createEditorSelection(host, editor, container)
@@ -448,7 +451,7 @@ function handlePageKeys(
   return () => host.removeEventListener('keydown', handleKeydown, { capture: true })
 }
 
-function textOffset(row: HTMLElement, node: Node, offset: number) {
+export function textOffset(row: HTMLElement, node: Node, offset: number) {
   const range = document.createRange()
   range.setStart(row, 0)
   range.setEnd(node, offset)
@@ -634,7 +637,7 @@ function keepSelectionRendered<LAnnotation>(
   }
 }
 
-function shadowSelection(container: HTMLElement) {
+export function shadowSelection(container: HTMLElement) {
   const root = container.shadowRoot as (ShadowRoot & { getSelection?: () => Selection | null }) | null
   return root?.getSelection?.() ?? null
 }
@@ -658,7 +661,7 @@ function describeCaret(node: Node, offset: number) {
 }
 
 /** The text node and offset of a character in a rendered row. */
-function textPosition(row: HTMLElement, character: number) {
+export function textPosition(row: HTMLElement, character: number) {
   const walker = document.createTreeWalker(row, NodeFilter.SHOW_TEXT)
   let rest = character
   while (walker.nextNode()) {

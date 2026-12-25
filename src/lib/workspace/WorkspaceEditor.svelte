@@ -8,6 +8,7 @@
   import { buildPierreDiffUnsafeCss, resolvePierreDiffTheme } from '../theme/pierre'
   import { workspaceDocumentController } from './document-controller'
   import { editorBaseline } from './editor-baseline'
+  import { createEditorColors } from './editor-colors'
   import type { WorkspaceDocumentState } from './document-store'
 
   export let state: WorkspaceDocumentState
@@ -26,6 +27,7 @@
   let editor: Editor<undefined> | null = null
   let disposeFileView: (() => void) | null = null
   let detach: (() => void) | null = null
+  const colors = createEditorColors()
   let surface: 'diff' | 'file' = 'diff'
   $: onSurfaceChange(surface)
   let baseline: FileContents | null = null
@@ -97,6 +99,7 @@
   onDestroy(() => {
     generation += 1
     if (readyFrame !== null) cancelAnimationFrame(readyFrame)
+    colors.dispose()
     detach?.()
     editor?.cleanUp()
     disposeFileView?.()
@@ -165,6 +168,7 @@
   }
 
   function removeView() {
+    colors.cancel()
     detach?.()
     disposeFileView?.()
     detach = disposeFileView = null
@@ -192,12 +196,13 @@
     let fileView: File | FileDiff
     if (surface === 'diff' && isLargeFile(file.contents, baseline.contents)) {
       const largeDiff = createLargeEditorDiff(
-        host, baseline, file, diffOptions, appearanceSettings.codeFontSize + 5, editor,
+        host, baseline, file, diffOptions, appearanceSettings.codeFontSize + 5, editor, colors.attach,
       )
       fileView = largeDiff.fileDiff
       disposeFileView = largeDiff.dispose
     } else if (surface === 'diff') {
       const view = new FileDiff(diffOptions)
+      colors.attach(view)
       view.render({ oldFile: baseline, newFile: file, containerWrapper: host })
       fileView = view
       disposeFileView = () => view.cleanUp()

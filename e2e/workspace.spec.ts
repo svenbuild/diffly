@@ -516,6 +516,228 @@ for (const outcome of ['never answers', 'fails late', 'arrives late'] as const) 
   })
 }
 
+/** Opens a long file for editing whose colors wait for `release`, which ends in an answer or an error of the worker. */
+async function editLongFile(lines: string[], outcome: 'arrive' | 'fail' = 'arrive') {
+  const text = `${lines.join('\n')}\n`
+  await writeFile(join(left, 'long.ts'), text)
+  await writeFile(join(right, 'long.ts'), text.replace(lines[500]!, '// changed'))
+  await reloadPage()
+  await page.getByRole('treeitem', { name: /long.ts/ }).click()
+  await expect(page.locator('.directory-code-view-host [data-line]').first()).toBeVisible()
+  // Only the worker of the editor starts after this.
+  await page.evaluate((outcome) => {
+    const answers: (() => void)[] = []
+    const Original = window.Worker
+    Object.assign(window, { heldColors: answers })
+    window.Worker = class extends Original {
+      override addEventListener(type: string, listener: EventListenerOrEventListenerObject) {
+        super.addEventListener(type, (event) => {
+          const answer = () => (listener as EventListener)(event)
+          if (type !== 'message' || (event as MessageEvent<{ requestType: string }>).data.requestType !== 'diff') answer()
+          else if (outcome === 'arrive') answers.push(answer)
+          else answers.push(() => { this.dispatchEvent(new ErrorEvent('error', { message: 'broken on purpose' })) })
+        })
+      }
+    }
+  }, outcome)
+  await page.getByRole('button', { name: 'Edit', exact: true }).click()
+  const editor = page.getByRole('region', { name: /Editing.*long.ts/ })
+  const row = (side: 'deletions' | 'additions', line: number) =>
+    editor.locator(`[data-${side}] [data-content] [data-line="${line}"]`)
+  const colors = (side: 'deletions' | 'additions', line: number) => row(side, line).locator('[style]').evaluateAll(
+    (spans) => new Set(spans.map((span) => (span as HTMLElement).style.cssText)).size)
+  // The editor has set its caret in the first line.
+  await expect.poll(() => page.evaluate(() => document.activeElement?.tagName)).toBe('DIFFS-CONTAINER')
+  await expect(row('deletions', 1)).toHaveText(lines[0]!)
+  await page.waitForFunction(() => (window as unknown as { heldColors: unknown[] }).heldColors.length > 0)
+  expect(await colors('deletions', 1)).toBe(0)
+  return {
+    editor, row, colors, text: text.replace(lines[500]!, '// changed'),
+    release: () => page.evaluate(() => (window as unknown as { heldColors: (() => void)[] }).heldColors.splice(0).forEach(answer => answer())),
+    /** Where the character of a line in the edited file is on the screen. */
+    point: (line: number, character: number) => row('additions', line).evaluate((element, character) => {
+      const texts = document.createTreeWalker(element, NodeFilter.SHOW_TEXT)
+      let rest = character
+      while (texts.nextNode() && rest >= texts.currentNode.textContent!.length) rest -= texts.currentNode.textContent!.length
+      const range = document.createRange()
+      range.setStart(texts.currentNode, rest)
+      range.setEnd(texts.currentNode, rest + 1)
+      const box = range.getBoundingClientRect()
+      return { x: box.left + 1, y: box.top + box.height / 2 }
+    }, character),
+  }
+}
+
+const longFile = (length: number) => Array.from({ length }, (_, index) => `const value${index + 1} = "${index}" + other(${index}) // note`)
+
+test('edits a long file as plain text until its colors arrive', async () => {
+  const lines = longFile(1500)
+  const { editor, row, colors, release, text } = await editLongFile(lines)
+  await page.keyboard.type('// typed')
+  await page.keyboard.press('Enter')
+  await page.keyboard.type('const early = 1;')
+  await expect(row('additions', 2)).toHaveText(`const early = 1;${lines[0]}`)
+
+  await release()
+  await expect.poll(() => colors('deletions', 1)).toBeGreaterThan(1)
+  expect(await colors('additions', 4)).toBeGreaterThan(1)
+  await page.keyboard.type(' late()')
+  await expect(row('additions', 2)).toHaveText(`const early = 1; late()${lines[0]}`)
+  await expect(row('additions', 3)).toHaveText(lines[1]!)
+  await editor.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect.poll(() => readFile(join(right, 'long.ts'), 'utf8')).toBe(`// typed\nconst early = 1; late()${text}`)
+})
+
+test('keeps a long file as plain text when its colors fail, and colors the next one', async () => {
+  const lines = longFile(1500)
+  await writeFile(join(left, 'next.ts'), `${lines.join('\n')}\n// left\n`)
+  await writeFile(join(right, 'next.ts'), `${lines.join('\n')}\n`)
+  const { row, colors, release } = await editLongFile(lines, 'fail')
+  const failed = page.waitForEvent('console', (message) => message.type() === 'error')
+  await release()
+  await failed
+  await page.keyboard.type('const typed = 1;')
+  await expect(row('additions', 1)).toHaveText(`const typed = 1;${lines[0]}`)
+  expect(await colors('deletions', 1)).toBe(0)
+
+  await page.getByRole('treeitem', { name: /next.ts/ }).click()
+  const next = page.getByRole('region', { name: /Editing.*next.ts/ })
+  await expect(next.locator('[data-deletions] [data-line="1"] [style]').first()).toBeVisible()
+})
+
+test('gives the next file its colors from a worker after one took too long', async () => {
+  const lines = longFile(1500)
+  await writeFile(join(left, 'next.ts'), `${lines.join('\n')}\n// left\n`)
+  await writeFile(join(right, 'next.ts'), `${lines.join('\n')}\n`)
+  // Long waits end when the test says so: a slow machine needs seconds for the colors alone.
+  await page.addInitScript(() => {
+    const wait = window.setTimeout.bind(window)
+    const longWaits: (() => void)[] = []
+    Object.assign(window, { longWaits })
+    window.setTimeout = ((run: () => void, ms = 0) => {
+      if (ms >= 30_000) longWaits.push(run)
+      return wait(run, ms)
+    }) as typeof window.setTimeout
+  })
+  const gaveUp = page.waitForEvent('console', (message) => /does not answer/.test(message.text()))
+  const { colors, release } = await editLongFile(lines)
+  await page.evaluate(() => (window as unknown as { longWaits: (() => void)[] }).longWaits.splice(0).forEach(run => run()))
+  await gaveUp
+  expect(await colors('deletions', 1)).toBe(0)
+  await page.evaluate(() => { (window as unknown as { heldColors: unknown[] }).heldColors.length = 0 })
+
+  await page.getByRole('treeitem', { name: /next.ts/ }).click()
+  await expect(page.getByRole('region', { name: /Editing.*next.ts/ })).toBeVisible()
+  await page.waitForFunction(() => (window as unknown as { heldColors: unknown[] }).heldColors.length > 0)
+  await release()
+  await expect(page.getByRole('region', { name: /Editing.*next.ts/ }).locator('[data-deletions] [data-line="1"] [style]').first()).toBeVisible()
+})
+
+test('leaves a mouse selection alone while the button is pressed and the colors arrive', async () => {
+  const lines = longFile(3500)
+  const { editor, row, colors, release, point, text } = await editLongFile(lines)
+  const from = await point(5, 15)
+  const to = await point(5, 29)
+  await page.mouse.move(from.x, from.y)
+  await page.mouse.down()
+  await page.mouse.move(to.x - 20, to.y, { steps: 3 })
+  await release()
+  await page.waitForTimeout(500)
+  expect(await colors('deletions', 1)).toBe(0)
+  await page.mouse.move(to.x, to.y, { steps: 3 })
+  await page.mouse.up()
+  await expect.poll(() => colors('deletions', 1)).toBeGreaterThan(1)
+  await page.keyboard.type('XY')
+  await expect(row('additions', 5)).toHaveText('const value5 = XY // note')
+  await editor.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect.poll(() => readFile(join(right, 'long.ts'), 'utf8')).toBe(text.replace('"4" + other(4)', 'XY'))
+})
+
+for (const [input, length] of [['mouse', 600], ['pen', 3500], ['key', 600]] as const) {
+  test(`follows a ${input} press right behind the arriving colors in ${length} lines`, async () => {
+    const lines = longFile(length)
+    const { editor, row, colors, release, point, text } = await editLongFile(lines)
+    const devTools = await page.context().newCDPSession(page)
+    const edit = page.getByRole('button', { name: 'Edit', exact: true })
+    const expected = text.split('\n')
+    for (const line of [12, 4, 9]) {
+      const caret = await point(line - 1, 5)
+      await page.mouse.click(caret.x, caret.y)
+      const { x, y } = await point(line, 5)
+      await page.mouse.move(x, y)
+      // Blocks the window right behind the new rows, so that the press waits for them.
+      await page.evaluate(() => {
+        const root = document.querySelector('.workspace-editor-host diffs-container')!.shadowRoot!
+        const observer = new MutationObserver(() => {
+          if (!root.querySelector('[data-deletions] [data-line] [style]')) return
+          observer.disconnect()
+          console.info('colored')
+          const end = performance.now() + 300
+          while (performance.now() < end);
+        })
+        observer.observe(root, { childList: true, subtree: true })
+      })
+      const colored = page.waitForEvent('console', (message) => message.text() === 'colored')
+      await release()
+      await colored
+      if (input === 'key') await page.keyboard.press('ArrowDown')
+      else {
+        const press = { x, y, button: 'left', clickCount: 1, pointerType: input } as const
+        await devTools.send('Input.dispatchMouseEvent', { ...press, type: 'mousePressed', buttons: 1 })
+        // Nobody releases the button in the same moment.
+        await page.waitForTimeout(80)
+        await devTools.send('Input.dispatchMouseEvent', { ...press, type: 'mouseReleased', buttons: 0 })
+      }
+      expect(await colors('deletions', 1)).toBeGreaterThan(1)
+      await page.waitForTimeout(100)
+      await page.keyboard.type('Q')
+      expected[line - 1] = `${lines[line - 1]!.slice(0, 5)}Q${lines[line - 1]!.slice(5)}`
+      await expect(row('additions', line)).toHaveText(expected[line - 1]!)
+      if (line === 9) continue
+      // The next round starts as plain text again.
+      await edit.click()
+      await expect(editor).toHaveCount(0)
+      await edit.click()
+      await page.waitForFunction(() => (window as unknown as { heldColors: unknown[] }).heldColors.length > 0)
+      await expect.poll(() => page.evaluate(() => document.activeElement?.tagName)).toBe('DIFFS-CONTAINER')
+    }
+    await editor.getByRole('button', { name: 'Save', exact: true }).click()
+    await expect.poll(() => readFile(join(right, 'long.ts'), 'utf8')).toBe(expected.join('\n'))
+  })
+}
+
+test('types at a caret that has scrolled away when the colors arrive', async () => {
+  const lines = longFile(3500)
+  const { editor, row, colors, release, point, text } = await editLongFile(lines)
+  const caret = await point(5, 5)
+  await page.mouse.click(caret.x, caret.y)
+  await expect(editor.locator('[data-caret]')).toBeInViewport()
+  await editor.locator('.workspace-editor-host').evaluate((host) => { host.scrollTop = 9000 })
+  await expect(row('additions', 5)).toHaveCount(0)
+  await release()
+  await expect.poll(() => editor.locator('[data-deletions] [data-line] [style]').count()).toBeGreaterThan(0)
+  await page.keyboard.type('Q')
+  await expect(row('additions', 5)).toHaveText(`constQ${lines[4]!.slice(5)}`)
+  expect(await colors('additions', 5)).toBeGreaterThan(1)
+  await editor.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect.poll(() => readFile(join(right, 'long.ts'), 'utf8')).toBe(text.replace('const value5 ', 'constQ value5 '))
+})
+
+test('leaves the focus outside of the editor alone when the colors arrive', async () => {
+  const { editor, row, colors, release } = await editLongFile(longFile(1500))
+  await page.keyboard.type('// typed ')
+  const text = await row('additions', 1).textContent()
+  const save = editor.getByRole('button', { name: 'Save', exact: true })
+  await save.focus()
+  await release()
+  await expect.poll(() => colors('deletions', 1)).toBeGreaterThan(1)
+  // The editor takes the focus a frame later.
+  await page.waitForTimeout(300)
+  await expect(save).toBeFocused()
+  await page.keyboard.type('x')
+  await expect(row('additions', 1)).toHaveText(text!)
+})
+
 test('keeps text typed while the next file loads in the file that is still shown', async () => {
   await writeFile(join(left, 'second.py'), 'before = 1\n')
   await writeFile(join(right, 'second.py'), 'after = 1\n')
