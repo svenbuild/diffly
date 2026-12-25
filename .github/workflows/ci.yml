@@ -56,7 +56,11 @@ jobs:
       - name: Ensure Electron binary
         run: node scripts/ensure-electron.mjs
       - name: Electron E2E
-        run: npx playwright test
+        env:
+          DIFFLY_E2E_NO_GPU: 1
+        run: npx playwright test --workers=2
+      - name: Electron E2E with the graphics card
+        run: npx playwright test -g @gpu
 
   # Packages the Apple silicon app on an Intel runner, which has its own queue.
   package-mac:
@@ -98,7 +102,7 @@ jobs:
       - name: Check and unit tests
         run: node scripts/run-parallel.mjs check test:unit
 
-  # Split over machines: with two tests at a time on one Windows or macOS machine, some fail now and then.
+  # Split over machines: with two tests at a time on one Windows machine, some fail now and then.
   e2e-windows:
     name: Electron E2E (windows-latest, ${{ matrix.shard }}/3)
     strategy:

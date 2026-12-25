@@ -5,6 +5,7 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
+import { electronArgs, reloadAndWait } from './app'
 
 const execFileAsync = promisify(execFile)
 let app: ElectronApplication
@@ -27,7 +28,7 @@ test.afterEach(async () => {
   await rm(userData, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
 })
 
-test('stages a selected hunk and refreshes only the active review entry', async () => {
+test('stages a selected hunk and refreshes only the active review entry', { tag: '@gpu' }, async () => {
   const path = join(root, 'file.txt')
   const original = Array.from({ length: 24 }, (_, index) => `line ${index + 1}`)
   await writeFile(path, `${original.join('\n')}\n`)
@@ -523,7 +524,8 @@ test('goes on typing at the same place after a reload that failed', async () => 
   await launchGitWorkspace()
   await page.getByRole('button', { name: 'Edit', exact: true }).click()
   const text = page.locator('.workspace-editor [contenteditable="true"]').first()
-  await text.click()
+  // Without a click: its late selection change could move the caret back.
+  await expect(page.locator('.workspace-editor [data-caret]')).toBeVisible()
   await page.keyboard.press('ControlOrMeta+Home')
   for (let step = 0; step < 3; step += 1) await page.keyboard.press('ArrowRight')
   await app.evaluate(({ ipcMain }) => {
@@ -964,28 +966,13 @@ async function selectFile(name: string) {
   await expect.poll(selectedPath).toBe(name)
 }
 
-async function reloadComparison(reload = () => page.keyboard.press('F5')) {
-  // Watched in the page, because the loading screen of a small repository is gone at once.
-  await page.evaluate(() => {
-    const state = window as unknown as { loadingShown: boolean }
-    state.loadingShown = false
-    const observer = new MutationObserver(() => {
-      if (!document.querySelector('.compare-loading-overlay')) return
-      state.loadingShown = true
-      observer.disconnect()
-    })
-    observer.observe(document.body, { childList: true, subtree: true })
-  })
-  await reload()
-  await page.waitForFunction(() => (window as unknown as { loadingShown: boolean }).loadingShown)
-  await expect(page.locator('.compare-loading-overlay')).toHaveCount(0)
-}
+const reloadComparison = (reload?: () => Promise<unknown>) => reloadAndWait(page, reload)
 
 async function launchGitWorkspace() {
   const environment = { ...process.env }
   delete environment.ELECTRON_RUN_AS_NODE
   app = await electron.launch({
-    args: ['.'],
+    args: electronArgs,
     env: {
       ...environment,
       DIFFLY_E2E_GIT: root,

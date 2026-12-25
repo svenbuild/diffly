@@ -1,10 +1,11 @@
 import { expect, test, type ElectronApplication, type Locator, type Page } from '@playwright/test'
 import { _electron as electron } from 'playwright'
 import { execFile } from 'node:child_process'
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
+import { electronArgs, reloadAndWait } from './app'
 
 let app: ElectronApplication
 let page: Page
@@ -21,7 +22,7 @@ async function launchWorkspace() {
   const appEnvironment = { ...process.env }
   delete appEnvironment.ELECTRON_RUN_AS_NODE
   app = await electron.launch({
-    args: ['.'],
+    args: electronArgs,
     env: {
       ...appEnvironment,
       DIFFLY_E2E_LEFT: left,
@@ -312,7 +313,7 @@ test('edits, undoes, redoes, and saves through the shared document workspace', a
   await expect.poll(() => readFile(join(right, 'app.ts'), 'utf8')).toContain('// diff edit')
 })
 
-test('compares many files and edits the end of a large file', async () => {
+test('compares many files and edits the end of a large file', { tag: '@gpu' }, async () => {
   const lines = Array.from({ length: 3000 }, (_, index) => `const value${index} = ${index}`)
   await writeFile(join(left, 'app.ts'), `${lines.join('\n')}\n`)
   const rightText = `${lines.join('\n').replace('= 1500', '= 0')}\n`
@@ -327,12 +328,13 @@ test('compares many files and edits the end of a large file', async () => {
   expect(await entries()).toBe(101)
 
   await page.getByRole('button', { name: 'Edit', exact: true }).click()
-  const editable = page.locator('[contenteditable="true"]').first()
-  await editable.click()
+  // The editor sets a caret when it opens and shows it once it has the focus.
+  const caret = page.locator('.workspace-editor-host [data-caret]')
+  await expect(caret).toBeVisible()
   await page.keyboard.press(editorEndShortcut)
   await expect(page.locator('.workspace-editor-host').getByText('const value2999 = 2999').first()).toBeVisible()
   // The rows can be there before the caret has moved.
-  await expect(page.locator('.workspace-editor-host [data-caret]')).toBeInViewport()
+  await expect(caret).toBeInViewport()
   await page.keyboard.type('// the end')
   await page.getByRole('button', { name: 'Save', exact: true }).click()
   await expect.poll(async () => (await readFile(join(right, 'app.ts'), 'utf8')).trimEnd())
@@ -400,7 +402,7 @@ test('selects lines of a large file that are far apart', async () => {
   }))
   const appEnvironment: Record<string, string | undefined> = { ...process.env, DIFFLY_USER_DATA_DIR: join(root, 'user-data') }
   delete appEnvironment.ELECTRON_RUN_AS_NODE
-  app = await electron.launch({ args: ['.'], env: appEnvironment as Record<string, string> })
+  app = await electron.launch({ args: electronArgs, env: appEnvironment as Record<string, string> })
   page = await app.firstWindow()
   page.on('pageerror', error => rendererErrors.push(error.stack ?? error.message))
   await page.locator('.setup-compare-button').click()
@@ -804,6 +806,8 @@ test('keeps text typed while the next file loads in the file that is still shown
   editor = page.getByRole('region', { name: /Editing.*second.py/ })
   await expect(editor.locator('.workspace-editor-host')).toHaveAttribute('aria-busy', 'true')
   await editor.locator('[contenteditable="true"]').first().focus()
+  // Text that arrives before the caret is there gets lost.
+  await expect(editor.locator('[data-caret]')).toBeVisible()
   // In one step: the editor waits only a few seconds for the language.
   await page.keyboard.insertText('// typed late')
   await expect(editor.getByText('// typed late')).toBeVisible()
@@ -1236,12 +1240,13 @@ test('keeps a comment beside a line that was typed right before a reload or a re
   await page.getByRole('button', { name: 'Review', exact: true }).click()
   await openCommentForm(page.locator('[data-column-number]').first())
   await input().fill('typed beside a line')
-  await page.keyboard.press('F5')
-  await expect(page.locator('.compare-loading-overlay')).toHaveCount(0)
+  await reloadAndWait(page)
   await expect(input()).toHaveValue('typed beside a line')
 
   await input().fill('typed before a restart')
-  await page.waitForTimeout(500)
+  const reviews = join(root, 'user-data', 'reviews')
+  await expect.poll(async () => (await Promise.all((await readdir(reviews)).map(name => readFile(join(reviews, name), 'utf8').catch(() => '')))).join())
+    .toContain('typed before a restart')
   await page.evaluate(() => window.diffly.workspaceLifecycle.respondToClose(true)).catch(() => undefined)
   await app.close().catch(() => undefined)
   await launchWorkspace()
@@ -1255,8 +1260,7 @@ test('keeps a comment beside a line that was typed right before a reload or a re
   await input().fill('cancelled')
   await page.waitForTimeout(500)
   await page.getByRole('button', { name: 'Cancel', exact: true }).click()
-  await page.keyboard.press('F5')
-  await expect(page.locator('.compare-loading-overlay')).toHaveCount(0)
+  await reloadAndWait(page)
   await expect(page.getByRole('region', { name: 'Review thread', exact: true })).toBeVisible()
   await expect(input()).toHaveCount(0)
 })
