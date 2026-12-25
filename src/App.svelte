@@ -162,7 +162,8 @@
     SettingsSection,
     Side,
   } from './lib/ui-types'
-  import { workspaceConflictController } from './lib/conflicts/conflict-controller'
+  import { STARTED_RESOLUTION_MESSAGE, workspaceConflictController } from './lib/conflicts/conflict-controller'
+  import { reviewThreadController } from './lib/review/thread-controller'
   import {
     documentWorkspace,
     getWorkspaceSnapshot,
@@ -173,8 +174,6 @@
   const SESSION_SAVE_DELAY_MS = 180
   const THEME_SWITCH_DURATION_MS = 140
   const DIRECTORY_COMPARE_POLL_INTERVAL_MS = 50
-  const STARTED_RESOLUTION_MESSAGE =
-    'The conflict has a started resolution. Finish it or press Reset, then reload again.'
   const DEFAULT_UPDATE_CHANNEL: UpdateChannel = 'stable'
 
   type Screen = 'setup' | 'compare' | 'settings'
@@ -569,7 +568,7 @@
 
   async function requestUnsavedDecision(): Promise<boolean> {
     if (hasUnsavedDocuments() && !(await askAboutUnsavedDocuments())) return false
-    await workspaceDocumentController.settled()
+    await Promise.all([workspaceDocumentController.settled(), reviewThreadController.flushDrafts()])
     // The user can go on typing until here.
     return hasUnsavedDocuments() ? requestUnsavedDecision() : true
   }
@@ -1633,6 +1632,7 @@
       })
       return
     }
+    void reviewThreadController.flushDrafts()
     const previousSessionId = activeDiffSessionId
     activeDiffSource = null
     activeDiffSessionId = null
@@ -1645,6 +1645,14 @@
     compareDirtyReason = null
     screen = 'setup'
     errorMessage = ''
+  }
+
+  function leaveComparison() {
+    if (workspaceConflictController.hasStartedResolution()) {
+      errorMessage = STARTED_RESOLUTION_MESSAGE
+      return
+    }
+    goToSetup()
   }
 
   function resetPreferenceState() {
@@ -2953,7 +2961,7 @@
     {runCompare}
     refreshSession={refreshActiveSession}
     {openSettings}
-    {goToSetup}
+    goToSetup={leaveComparison}
     {errorMessage}
     {compareSidebarResizeActive}
     {PierreDirectoryTreeComponent}

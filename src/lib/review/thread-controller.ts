@@ -21,7 +21,7 @@ import { reviewThreads, type ReviewThreadFilter } from './thread-store'
 
 export class ThreadController {
   private generation = 0
-  private draftTimers = new Map<string, number>()
+  private pendingDrafts = new Map<string, { timer: number; save: () => Promise<void> }>()
 
   async load(sessionId: string, entryId?: string) {
     const generation = ++this.generation
@@ -73,26 +73,34 @@ export class ThreadController {
   saveDraft(key: string, body: string) {
     const sessionId = get(reviewThreads).sessionId
     if (!sessionId) return
-    const pending = this.draftTimers.get(key)
-    if (pending !== undefined) window.clearTimeout(pending)
-    this.draftTimers.set(key, window.setTimeout(() => {
-      this.draftTimers.delete(key)
-      void saveReviewDraft(sessionId, key, body).then((draft) => {
+    this.cancelPendingDraft(key)
+    const save = () => {
+      this.cancelPendingDraft(key)
+      return saveReviewDraft(sessionId, key, body).then((draft) => {
         reviewThreads.update((state) => {
           const drafts = new Map(state.drafts)
           drafts.set(key, draft)
           return { ...state, drafts }
         })
       }).catch((error) => reviewThreads.update((state) => ({ ...state, error: message(error) })))
-    }, 400))
+    }
+    this.pendingDrafts.set(key, { timer: window.setTimeout(save, 400), save })
+  }
+
+  /** Saves typed comments at once. To be called while their session still exists. */
+  async flushDrafts() {
+    await Promise.all(Array.from(this.pendingDrafts.values(), ({ save }) => save()))
+  }
+
+  private cancelPendingDraft(key: string) {
+    window.clearTimeout(this.pendingDrafts.get(key)?.timer)
+    this.pendingDrafts.delete(key)
   }
 
   deleteDraft(key: string) {
     const sessionId = get(reviewThreads).sessionId
     if (!sessionId) return
-    const pending = this.draftTimers.get(key)
-    if (pending !== undefined) window.clearTimeout(pending)
-    this.draftTimers.delete(key)
+    this.cancelPendingDraft(key)
     reviewThreads.update((state) => {
       const drafts = new Map(state.drafts)
       drafts.delete(key)
