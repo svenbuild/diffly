@@ -688,6 +688,8 @@
   $: tokenHoverLanguage = getFiletypeFromFileName(fileName(rightLabel || leftLabel))
 
   $: {
+    // textKey() reads it, which Svelte cannot see.
+    text
     const key = reviewSessionId ? `${reviewSessionId}:${reviewEntryId}:${textKey()}` : ''
     if (key && reviewHydrationKey !== key) {
       reviewHydrationKey = key
