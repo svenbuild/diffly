@@ -129,3 +129,168 @@ describe('document switching', () => {
     controller.dispose()
   })
 })
+
+describe('drafts on disk', () => {
+  /** Keeps the drafts like the main process does: one per document, the last write wins. */
+  function controllerWithDrafts(overrides: Record<string, unknown> = {}) {
+    const drafts = new Map<string, string>()
+    const api = {
+      open: async (item: DocumentTarget) => documentFor(item),
+      save: async (request: { target: DocumentTarget; contents: string }) => (
+        { ok: true, value: { document: { ...documentFor(request.target), contents: request.contents } } }
+      ),
+      saveAll: async (request: { documents: Array<{ target: DocumentTarget; contents: string }> }) => (
+        { ok: true, value: request.documents.map((item) => ({ ...documentFor(item.target), contents: item.contents })) }
+      ),
+      saveDraft: async (draft: { target: DocumentTarget; contents: string }) => {
+        const id = `draft of ${workspaceDocumentId(draft.target)}`
+        drafts.set(id, draft.contents)
+        return { id }
+      },
+      deleteDraft: async (id: string) => { drafts.delete(id) },
+      ...overrides,
+    } as unknown as ConstructorParameters<typeof DocumentController>[0]
+    return { controller: new DocumentController(api), drafts }
+  }
+  const contents = (drafts: Map<string, string>) => Array.from(drafts.values())
+
+  beforeEach(() => {
+    vi.useFakeTimers()
+    vi.stubGlobal('window', { setTimeout, clearTimeout })
+  })
+  afterEach(() => vi.useRealTimers())
+
+  it('are deleted once the text is saved', async () => {
+    const { controller, drafts } = controllerWithDrafts()
+    const ids: string[] = []
+    for (const name of ['first', 'second', 'third']) {
+      ids.push((await controller.open(target(name))).id)
+      controller.updateContents(ids.at(-1)!, `typed in ${name}`)
+    }
+    await vi.advanceTimersByTimeAsync(1500)
+    expect(drafts.size).toBe(3)
+
+    await controller.save(ids[0]!)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(contents(drafts)).toEqual(['typed in second', 'typed in third'])
+    await controller.saveAll()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(contents(drafts)).toEqual([])
+    controller.dispose()
+  })
+  it('are deleted when the edit is undone or discarded', async () => {
+    const { controller, drafts } = controllerWithDrafts()
+    const first = await controller.open(target('first'))
+    const second = await controller.open(target('second'))
+    controller.updateContents(first.id, 'typed')
+    controller.updateContents(second.id, 'typed')
+    await vi.advanceTimersByTimeAsync(1500)
+
+    controller.updateContents(first.id, 'original')
+    controller.close(second.id, true)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(contents(drafts)).toEqual([])
+    controller.dispose()
+  })
+  it('stay when the save fails', async () => {
+    const { controller, drafts } = controllerWithDrafts({
+      save: async () => ({ ok: false, error: { code: 'STALE_DOCUMENT' } }),
+    })
+    const { id } = await controller.open(target('first'))
+    controller.updateContents(id, 'typed')
+    await vi.advanceTimersByTimeAsync(1500)
+
+    await controller.save(id)
+    await vi.advanceTimersByTimeAsync(1500)
+    expect(contents(drafts)).toEqual(['typed'])
+    controller.dispose()
+  })
+  it('stay for text typed while the save was running', async () => {
+    let completeSave!: () => void
+    const { controller, drafts } = controllerWithDrafts({
+      save: (request: { contents: string }) => new Promise((resolve) => {
+        completeSave = () => resolve({ ok: true, value: { document: { ...documentFor(target('first')), contents: request.contents } } })
+      }),
+    })
+    const { id } = await controller.open(target('first'))
+    controller.updateContents(id, 'typed')
+    await vi.advanceTimersByTimeAsync(1500)
+    const saving = controller.save(id)
+    controller.updateContents(id, 'typed and more')
+    completeSave()
+    await saving
+    expect(contents(drafts)).toEqual(['typed'])
+
+    await vi.advanceTimersByTimeAsync(1500)
+    expect(contents(drafts)).toEqual(['typed and more'])
+    controller.dispose()
+  })
+  it('stay when newer typing was stored before a slow older write ended', async () => {
+    const drafts: string[] = []
+    let endFirstWrite!: () => void
+    const { controller } = controllerWithDrafts({
+      saveDraft: (draft: { contents: string }) => new Promise((resolve) => {
+        drafts.splice(0, 1, draft.contents)
+        if (draft.contents === 'typed') endFirstWrite = () => resolve({ id: 'draft' })
+        else resolve({ id: 'draft' })
+      }),
+      deleteDraft: async () => { drafts.length = 0 },
+    })
+    const { id } = await controller.open(target('first'))
+    controller.updateContents(id, 'typed')
+    await vi.advanceTimersByTimeAsync(1500)
+    await controller.save(id)
+    controller.updateContents(id, 'typed again')
+    await vi.advanceTimersByTimeAsync(1500)
+    endFirstWrite()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(drafts).toEqual(['typed again'])
+    controller.dispose()
+  })
+})
+
+describe('changes by other programs', () => {
+  const changed = (contents: string): EditableDocument => ({
+    ...documentFor(target('first')), contents,
+    revision: { ...documentFor(target('first')).revision, sha256: contents },
+  })
+  async function openWithPendingRead() {
+    vi.stubGlobal('window', { setTimeout, clearTimeout })
+    const reads: Array<(document: EditableDocument) => void> = []
+    let opened = false
+    const api = {
+      open: (item: DocumentTarget) => {
+        if (opened) return new Promise<EditableDocument>((resolve) => reads.push(resolve))
+        opened = true
+        return Promise.resolve(documentFor(item))
+      },
+      save: async (request: { contents: string }) => ({ ok: true, value: { document: changed(request.contents) } }),
+      saveDraft: async () => ({ id: 'draft' }), deleteDraft: async () => {},
+    } as unknown as ConstructorParameters<typeof DocumentController>[0]
+    const controller = new DocumentController(api)
+    const { id } = await controller.open(target('first'))
+    return { controller, id, reads, state: () => get(documentWorkspace).documents.get(id) }
+  }
+
+  it('do not replace text typed while the file is read', async () => {
+    const { controller, id, reads, state } = await openWithPendingRead()
+    const handling = controller.handleExternalChange(target('first'))
+    controller.updateContents(id, 'typed')
+    reads[0]!(changed('foreign'))
+    await handling
+    expect(state()).toMatchObject({ contents: 'typed', dirty: true, externalChanged: true })
+    controller.dispose()
+  })
+  it('do not bring back older text when a save ends while the file is read', async () => {
+    const { controller, id, reads, state } = await openWithPendingRead()
+    const handling = controller.handleExternalChange(target('first'))
+    controller.updateContents(id, 'saved')
+    await controller.save(id)
+    reads[0]!(changed('older'))
+    await vi.waitFor(() => expect(reads).toHaveLength(2))
+    reads[1]!(changed('saved'))
+    await handling
+    expect(state()).toMatchObject({ contents: 'saved', dirty: false, externalChanged: false })
+    controller.dispose()
+  })
+})

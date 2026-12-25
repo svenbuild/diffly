@@ -633,6 +633,21 @@ test('guards window close while an editor draft is dirty', async () => {
   await closed
 })
 
+test('forgets the draft of a saved file and still notices changes by other programs', async () => {
+  await page.getByRole('button', { name: 'Edit', exact: true }).click()
+  const editor = page.getByRole('region', { name: /Editing/ })
+  await editor.locator('[contenteditable="true"]').first().click()
+  await page.keyboard.press(editorEndShortcut)
+  await page.keyboard.type('// saved text')
+  await expect.poll(storedDraftCount).toBe(1)
+  await editor.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect.poll(() => readFile(join(right, 'app.ts'), 'utf8')).toContain('// saved text')
+  await expect.poll(storedDraftCount).toBe(0)
+
+  await writeFile(join(right, 'app.ts'), 'export const message = "from another program"\n')
+  await expect(editor.getByText('"from another program"', { exact: true })).toBeVisible()
+})
+
 test('recovers a debounced editor draft after an unclean shutdown', async () => {
   await page.getByRole('button', { name: 'Edit', exact: true }).click()
   const editable = page.locator('[contenteditable="true"]').first()
@@ -640,14 +655,7 @@ test('recovers a debounced editor draft after an unclean shutdown', async () => 
   await page.keyboard.press(editorEndShortcut)
   await page.keyboard.type('// crash draft')
 
-  const manifest = join(root, 'user-data', 'drafts', 'manifest.json')
-  await expect.poll(async () => {
-    try {
-      return (JSON.parse(await readFile(manifest, 'utf8')) as { drafts?: unknown[] }).drafts?.length ?? 0
-    } catch {
-      return 0
-    }
-  }).toBe(1)
+  await expect.poll(storedDraftCount).toBe(1)
 
   await terminateWorkspaceAbruptly()
   await launchWorkspace()
@@ -835,4 +843,13 @@ async function holdDiffLoads() {
 
 async function releaseDiffLoads() {
   await app.evaluate(() => (globalThis as unknown as { releaseDiffLoads(): void }).releaseDiffLoads())
+}
+
+async function storedDraftCount() {
+  try {
+    const manifest = await readFile(join(root, 'user-data', 'drafts', 'manifest.json'), 'utf8')
+    return (JSON.parse(manifest) as { drafts?: unknown[] }).drafts?.length ?? 0
+  } catch {
+    return 0
+  }
 }
