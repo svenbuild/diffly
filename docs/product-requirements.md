@@ -9,7 +9,6 @@ The application is intended for developers reviewing changes and anyone reconcil
 - Compare two local text files or recursively compare two directory trees.
 - Identify modified content, files present on only one side, and optionally unchanged files.
 - Reverse the comparison direction for local sources.
-- Support comparison options for ignoring whitespace and letter case.
 - Calculate file counts, additions, deletions, and line statistics, with partial totals distinguished from completed results.
 - Retain file paths, relative directory structure, and available size information.
 - Detect binary content, images, oversized text, missing files, and read errors. Report these explicitly when a text diff cannot be produced.
@@ -20,7 +19,7 @@ Image comparison and hexadecimal inspection are outside the text comparison scop
 
 | Source | Built-in capabilities |
 | --- | --- |
-| Local Git working tree | Compare all, staged, unstaged, or untracked changes; edit supported working files or index content; stage, unstage, or discard eligible changes |
+| Local Git working tree | Compare all, staged, unstaged, or untracked changes; edit supported working files or index content; stage, unstage, or discard eligible hunks and changed blocks |
 | Git history | Compare a single commit or a range of branches, tags, or commit references; support direct two-dot and merge-base three-dot comparisons |
 | Public GitHub sources | Load pull requests, commit comparisons, and individual commits from supported URLs without requiring a local clone |
 
@@ -45,7 +44,7 @@ File and path filtering help narrow large comparisons. Differences can be analyz
 - Undo and redo text edits, or reset content to its saved version.
 - Preserve supported text encoding, line endings, and trailing-newline information when saving.
 - Copy supported hunks or changed blocks between local files in either direction.
-- Stage, unstage, or discard eligible Git changes at file and supported partial-change levels.
+- Stage, unstage, or discard eligible Git changes at hunk or changed-block level.
 - Undo the last supported change-application operation when the underlying file state still permits it.
 
 Partial operations must affect only the selected changes. Before writing, the application checks whether the target has changed since it was loaded. Stale edits or patches must fail without silently overwriting newer content or unrelated changes.
