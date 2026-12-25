@@ -681,7 +681,7 @@
   </AppTopBar>
 
   {#if errorMessage || saveAllError}
-    <p class="error-banner">{errorMessage || saveAllError}</p>
+    <p class="error-banner">{[errorMessage, saveAllError].filter(Boolean).join(' ')}</p>
   {/if}
 
   <section

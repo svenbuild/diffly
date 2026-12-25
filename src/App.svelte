@@ -593,7 +593,7 @@
       if (choice === 'save') {
         const result = await workspaceDocumentController.saveAll()
         if (result && !result.ok) {
-          unsavedDialogError = `Save failed: ${result.error.code}`
+          if (!('canceled' in result)) unsavedDialogError = `Save failed: ${result.error.code}`
           return
         }
       } else {
