@@ -2665,10 +2665,11 @@
       await runCompare()
       return
     }
-    const previousSelectedPath = selectedRelativePath
     try {
       const session = await refreshDiffSession(sessionId)
       if (activeDiffSessionId !== sessionId) return
+      // Read after the wait, so that a file selected in the meantime counts.
+      const previousSelectedPath = selectedRelativePath
       const targetedRefresh = mode === 'directory' && Boolean(invalidateRelativePath)
       if (targetedRefresh) {
         invalidatedEntryPath = invalidateRelativePath!
@@ -2695,7 +2696,10 @@
       ensureDirectorySelection()
       const nextEntry = directoryEntries.find((entry) => entry.relativePath === previousSelectedPath)
         ?? defaultDirectoryEntry(directoryEntries)
-      if (nextEntry) await selectEntry(nextEntry, compareRevision)
+      if (targetedRefresh && nextEntry?.relativePath === previousSelectedPath) {
+        // Selecting the file again would scroll to its start.
+        errorMessage = ''
+      } else if (nextEntry) await selectEntry(nextEntry, compareRevision)
       else {
         selectedRelativePath = ''
         activeDiff = null

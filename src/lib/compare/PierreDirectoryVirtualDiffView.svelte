@@ -1,3 +1,17 @@
+<script context="module" lang="ts">
+  interface PositionBeforeEdit {
+    sessionId: string
+    path: string
+    lineNumber: number
+    side?: 'deletions' | 'additions'
+    viewportOffset: number
+  }
+
+  // The line at the top of the view when Edit was opened, because Edit replaces this component.
+  // It stays until the user moves on: a refresh after a save can load the diff once more.
+  let positionBeforeEdit: PositionBeforeEdit | null = null
+</script>
+
 <script lang="ts">
   import { loadInlineHunks } from "../review/inline-hunks"
   import { loadInlineDrafts, moveToSession, withStoredDrafts } from '../review/inline-drafts'
@@ -57,8 +71,10 @@
     renderReviewActionButtons,
   } from './diff-header-renderers'
   import type { CompareSourceKind } from '../actions/compare-actions'
+  import { getWorkspaceSnapshot } from '../workspace/document-store'
   import { resolveDiffWorkerPoolSize } from './diff-concurrency'
   import { installFastLineDiff } from './fast-line-diff'
+  import { installCurrentLinePosition } from './line-position'
   import {
     reviewActionsForSource,
     reviewEntryInfoFromEntry,
@@ -132,6 +148,7 @@
   } = (relativePath) => ({ leftBase: '', rightBase: '', relativePath })
 
   installFastLineDiff()
+  installCurrentLinePosition()
 
   let host: HTMLDivElement | null = null
   let codeView: CodeView<DifflyCommentAnnotation> | null = null
@@ -144,6 +161,9 @@
   let lastVisibleRequestAt = 0
   let placeholderRequestTimer: number | null = null
   let layoutRetryFrame: number | null = null
+  let positionRestoreFrame: number | null = null
+  // The diff that already shows positionBeforeEdit. Only a newly loaded one is scrolled again.
+  let positionRestoredDiff: FileDiffMetadata | null = null
   let scrollHost: HTMLDivElement | null = null
   let lastRequestedVisibleKey = ''
   let lastOptionsKey = ''
@@ -189,6 +209,7 @@
   const DIRECTORY_CODE_VIEW_INITIAL_PARSED_DIFF_COUNT = 1
   const DIRECTORY_CODE_VIEW_VISIBLE_PARSE_BATCH = 1
   const DIFF_RENDER_CACHE_SIZE = 100
+  const POSITION_RESTORE_MAX_FRAMES = 600
   const placeholderBlankLineSuffixes = new Map<number, string>()
 
   function workerPoolSize() {
@@ -241,8 +262,13 @@
       return
     }
     view['scrollDirty'] = true
-    if (scrollTop !== noticedScrollTop) heldPath = ''
+    if (scrollTop !== noticedScrollTop) releaseFile()
     noticedScrollTop = scrollTop
+  }
+
+  function releaseFile() {
+    heldPath = ''
+    positionBeforeEdit = null
   }
 
   function holdFile(path: string) {
@@ -553,6 +579,7 @@
       entryByPath,
       schedulePlaceholderEntryRequest,
       toggleEntry: (path) => {
+        positionBeforeEdit = null
         holdFile(path)
         toggleEntry(path)
       },
@@ -1327,10 +1354,10 @@
     view.render(true)
 
     // The file became shorter than the position in it: show its header if the user
-    // toggled it, otherwise continue with the next file.
+    // selected or toggled it, otherwise continue with the next file.
     const next = renderedItems[(itemIndexByPath.get(anchor.id) ?? renderedItems.length) + 1]
     if (anchor.viewportOffset <= -1 && next && view.getTopForItem(next.id)! < view.getScrollTop()) {
-      const id = anchor.id === heldPath ? anchor.id : next.id
+      const id = anchor.id === heldPath || anchor.id === selectedRelativePath ? anchor.id : next.id
       view.scrollTo({ type: 'item', id, align: 'start', behavior: 'instant' })
       view.render(true)
     }
@@ -1560,6 +1587,7 @@
 
     if (canPatchChangedItems && syncChangedItems(changedEntryPaths)) {
       lastChangedEntryRevision = changedEntryRevision
+      restorePositionBeforeEdit()
       if (viewerSettings.controlledSelection) {
         codeView.setSelectedLines(selectedLineSelection, { notify: false })
       }
@@ -1589,6 +1617,7 @@
       hasRenderedItems = true
       lastRequestedVisibleKey = ''
       replaceCodeViewItems(items)
+      restorePositionBeforeEdit()
     }
 
     if (viewerSettings.controlledSelection) {
@@ -1617,6 +1646,8 @@
     }
 
     if (codeView?.getItem(targetPath)) {
+      // Not the first scroll of this view: the file was selected again or the comparison changed.
+      if (appliedScrollTargetRevision > 0) positionBeforeEdit = null
       appliedScrollTargetRevision = targetRevision
       holdFile(targetPath)
       codeView.scrollTo({
@@ -1625,8 +1656,62 @@
         align: 'start',
         behavior: 'instant',
       })
+      restorePositionBeforeEdit()
       scheduleVisibleEntryRequest()
     }
+  }
+
+  function rememberPositionBeforeEdit() {
+    const sessionId = reviewSessionId
+    const editing = getWorkspaceSnapshot().mode === 'edit'
+    // The user has not moved on since then, and it may still be waiting to be restored.
+    if (
+      editing &&
+      positionBeforeEdit?.sessionId === sessionId &&
+      positionBeforeEdit.path === selectedRelativePath
+    ) return
+    const anchor = editing ? codeView?.['getScrollAnchor'](codeView.getScrollTop()) : null
+    positionBeforeEdit = sessionId && anchor?.type === 'line' && anchor.id === selectedRelativePath
+      ? { sessionId, path: anchor.id, lineNumber: anchor.lineNumber, side: anchor.side, viewportOffset: anchor.viewportOffset }
+      : null
+  }
+
+  function restorePositionBeforeEdit(framesLeft = POSITION_RESTORE_MAX_FRAMES) {
+    if (positionRestoreFrame !== null) window.cancelAnimationFrame(positionRestoreFrame)
+    positionRestoreFrame = null
+    if (!positionBeforeEdit || !codeView || scrollTargetRevision > appliedScrollTargetRevision) return
+    const { sessionId, path, lineNumber, side, viewportOffset } = positionBeforeEdit
+    if (sessionId !== reviewSessionId || path !== selectedRelativePath) {
+      positionBeforeEdit = null
+      return
+    }
+    syncUserScroll(codeView)
+    // Comes again after the scroll to the start of the file and after its diff has loaded.
+    if (heldPath !== path) return
+    const item = codeView.getItem(path)
+    if (item?.type !== 'diff') {
+      positionRestoredDiff = null
+      return
+    }
+    if (item.fileDiff === positionRestoredDiff) return
+
+    const rendered = codeView.getRenderedItems().find(({ id }) => id === path)
+    if (!rendered?.instance.getVirtualizedHeight()) {
+      if (framesLeft > 0) {
+        positionRestoreFrame = window.requestAnimationFrame(() => restorePositionBeforeEdit(framesLeft - 1))
+      }
+      return
+    }
+    positionRestoredDiff = item.fileDiff
+    codeView.scrollTo({
+      type: 'line',
+      id: path,
+      lineNumber,
+      side,
+      align: 'start',
+      offset: viewportOffset - codeView['getStickyHeaderOffset'](),
+      behavior: 'instant',
+    })
   }
 
   function handleReviewThreadNavigation(event: Event) {
@@ -1639,7 +1724,7 @@
     const item = entries.find((candidate) => candidate.entry.diffEntryId === detail.entryId)
     const id = item?.entry.relativePath ?? selectedRelativePath
     if (!id || !codeView?.getItem(id)) return
-    heldPath = ''
+    releaseFile()
     codeView.scrollTo({
       type: 'line',
       id,
@@ -1730,6 +1815,12 @@
       layoutRetryFrame = null
     }
 
+    if (positionRestoreFrame !== null) {
+      window.cancelAnimationFrame(positionRestoreFrame)
+      positionRestoreFrame = null
+    }
+
+    rememberPositionBeforeEdit()
     unsubscribeScroll?.()
     unsubscribeScroll = null
     unsubscribeNativeScroll?.()

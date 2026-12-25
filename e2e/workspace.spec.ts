@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { electronArgs, reloadAndWait } from './app'
+import { expectFileStart, expectTopLine, leaveEditBeforeRefresh, leaveEditWithoutRefresh, rightNumber, saveLineAbove, scrollInto, topLine } from './top-line'
 
 let app: ElectronApplication
 let page: Page
@@ -1449,6 +1450,138 @@ test('keeps the selected file in place when diffs replace their placeholders', a
   await expect.poll(async () => ((await file('file-04.txt'))?.below ?? 0) < 0).toBe(true)
   expect(Math.abs((await file('file-04.txt'))!.top - collapsedTop - 100)).toBeLessThan(40)
 })
+
+test('shows the same line of the same file again after the editor is closed', async () => {
+  await launchLongFiles()
+  const edit = page.getByRole('button', { name: 'Edit', exact: true })
+  const editor = page.getByRole('region', { name: /Editing/ })
+  const select = (name: string) => page.locator(`.directory-tree-host button[data-item-path="${name}"]`).click()
+
+  await select('file-3.txt')
+  await expectFileStart(page, 'file-3.txt')
+  const line = await scrollInto(page, 4000)
+  expect(line.file).toBe('file-3.txt')
+  await edit.click()
+  await expect(editor).toBeVisible()
+  await edit.click()
+  await expectTopLine(page, line)
+
+  // A saved line above it moves the line down in the file, not on the screen.
+  await app.evaluate(({ ipcMain }) => {
+    type Handler = (event: unknown, payload: unknown) => unknown
+    const handlers = (ipcMain as unknown as { _invokeHandlers: Map<string, Handler> })._invokeHandlers
+    const refresh = handlers.get('diffly:refreshDiffSession')!
+    handlers.set('diffly:refreshDiffSession', async (event, payload) => {
+      const result = await refresh(event, payload)
+      Object.assign(globalThis, { refreshed: true })
+      return result
+    })
+  })
+  await edit.click()
+  await saveLineAbove(page)
+  await expect.poll(() => readFile(join(right, 'file-3.txt'), 'utf8')).toMatch(/^saved above\n/)
+  await expect.poll(() => app.evaluate(() => (globalThis as unknown as { refreshed?: boolean }).refreshed)).toBe(true)
+  // Its response comes after the one of the refresh.
+  await page.evaluate(() => window.diffly.loadSessionState())
+  await waitForFrames()
+  await edit.click()
+  await expectTopLine(page, line)
+
+  // Another file that is selected in the meantime decides on its own.
+  await edit.click()
+  await expect(editor).toBeVisible()
+  await select('file-1.txt')
+  await expect(page.getByRole('region', { name: /Editing.*file-1.txt/ })).toBeVisible()
+  await edit.click()
+  await expectFileStart(page, 'file-1.txt')
+})
+
+test('keeps the line when the refresh after a save ends after the editor is closed', async () => {
+  await launchLongFiles()
+  const edit = page.getByRole('button', { name: 'Edit', exact: true })
+  await page.locator('.directory-tree-host button[data-item-path="file-3.txt"]').click()
+  await expectFileStart(page, 'file-3.txt')
+  const line = await scrollInto(page, 4000)
+  await edit.click()
+  await leaveEditBeforeRefresh(app, page, line, 'folder')
+})
+
+test('leaves the view alone when the user scrolls before the edited file has loaded again', async () => {
+  await launchLongFiles()
+  const edit = page.getByRole('button', { name: 'Edit', exact: true })
+  const view = page.locator('.directory-code-view-host')
+  await page.locator('.directory-tree-host button[data-item-path="file-0.txt"]').click()
+  await expectFileStart(page, 'file-0.txt')
+  await scrollInto(page, 4000)
+  await edit.click()
+  await expect(page.getByRole('region', { name: /Editing/ })).toBeVisible()
+  await holdDiffLoads()
+  await edit.click()
+  await expect(view.locator('diffs-container[data-diffly-placeholder]').first()).toBeVisible()
+  await expect.poll(waitingRequests).toBeGreaterThan(0)
+  await waitForFrames()
+  await view.evaluate((host) => { host.scrollTop = 300 })
+  await waitForFrames()
+  await expect.poll(async () => {
+    await releaseDiffLoads()
+    return (await topLine(page))?.file
+  }).toBe('file-0.txt')
+  await waitForFrames()
+  // The place from before was around line 200.
+  await expect.poll(async () => Number((await topLine(page))?.text?.match(/line (\d+)/)?.[1])).toBeLessThan(50)
+})
+
+test('stays in the file when the user scrolls far down before the refresh after a save ends', async () => {
+  await launchLongFiles()
+  await page.locator('.directory-tree-host button[data-item-path="file-2.txt"]').click()
+  await expectFileStart(page, 'file-2.txt')
+  const line = await scrollInto(page, 4000)
+  await page.getByRole('button', { name: 'Edit', exact: true }).click()
+  const { release } = await leaveEditWithoutRefresh(app, page, line)
+  // Further down than the placeholder of the file is tall.
+  const deep = await scrollInto(page, 2000)
+  expect(deep.file).toBe('file-2.txt')
+
+  await release('refresh')
+  await expect.poll(() => rightNumber(page, deep)).toBe(null)
+  await release('load')
+  await expect.poll(async () => (await topLine(page))?.file).toBe('file-2.txt')
+  await waitForFrames()
+  await expect.poll(async () => (await topLine(page))?.file).toBe('file-2.txt')
+})
+
+test('keeps a file that was selected while the refresh after a save was running', async () => {
+  await launchLongFiles()
+  const row = (name: string) => page.locator(`.directory-tree-host button[data-item-path="${name}"]`)
+  await row('file-2.txt').click()
+  await expectFileStart(page, 'file-2.txt')
+  const line = await scrollInto(page, 4000)
+  await page.getByRole('button', { name: 'Edit', exact: true }).click()
+  const { release } = await leaveEditWithoutRefresh(app, page, line)
+  await row('file-1.txt').click()
+  await expectFileStart(page, 'file-1.txt')
+
+  await release('refresh')
+  // Its response comes after the released one.
+  await page.evaluate(() => window.diffly.loadSessionState())
+  await waitForFrames()
+  await release('load')
+  await expect(row('file-1.txt')).toHaveAttribute('aria-selected', 'true')
+  await expectFileStart(page, 'file-1.txt')
+})
+
+/** Compares folders with files that are much longer than the view. */
+async function launchLongFiles() {
+  await page.evaluate(() => window.diffly.workspaceLifecycle.respondToClose(true)).catch(() => undefined)
+  await app.close().catch(() => undefined)
+  await Promise.all(Array.from({ length: 5 }, async (_, file) => {
+    const name = `file-${file}.txt`
+    const lines = Array.from({ length: 500 }, (_, line) => `${name} line ${line}`)
+    await writeFile(join(left, name), `${lines.join('\n')}\n`)
+    await writeFile(join(right, name), `${lines.map((line, index) => index % 10 === 5 ? `${line} changed` : line).join('\n')}\n`)
+  }))
+  await launchWorkspace()
+}
 
 async function openCommentForm(lineNumber: Locator) {
   // The gutter button only appears on pointermove and is replaced while review mode re-renders the diff,

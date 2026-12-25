@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { electronArgs, reloadAndWait } from './app'
+import { expectTopLine, holdHighlighting, leaveEditBeforeRefresh, leaveEditWithoutRefresh, scrollInto } from './top-line'
 
 const execFileAsync = promisify(execFile)
 let app: ElectronApplication
@@ -1109,6 +1110,64 @@ async function expectNeverShown(texts: string[], action: () => Promise<unknown>)
   }, texts)
   await action()
   expect(await page.evaluate(() => [...(window as unknown as { seenTexts: Set<string> }).seenTexts])).toEqual([])
+}
+
+test('shows the same line again after the editor is closed', async () => {
+  await writeLongFile()
+  await launchGitWorkspace()
+  await expect(page.locator('.directory-code-view-host').getByText('const value0 = 0 // new')).toBeVisible()
+  const line = await scrollInto(page, 4000)
+
+  const edit = page.getByRole('button', { name: 'Edit', exact: true })
+  await edit.click()
+  await expect(page.getByRole('region', { name: /Editing/ })).toBeVisible()
+  await edit.click()
+  await expectTopLine(page, line)
+
+  await edit.click()
+  await leaveEditBeforeRefresh(app, page, line, 'git')
+})
+
+test('keeps the line when the old diff is highlighted only after the refresh', async () => {
+  await writeLongFile()
+  await launchGitWorkspace()
+  const highlighting = await holdHighlighting(page)
+  await expect(page.locator('.directory-code-view-host').getByText('const value0 = 0 // new')).toBeVisible()
+  const line = await scrollInto(page, 4000)
+
+  await page.getByRole('button', { name: 'Edit', exact: true }).click()
+  await leaveEditBeforeRefresh(app, page, line, 'git', highlighting)
+  // Pierre draws the old diff again until the new one is highlighted too. That must not move the view.
+  await highlighting.releaseFirst()
+  await highlighting.releaseAll()
+  await expectTopLine(page, line)
+})
+
+test('keeps a file that was selected while the refresh after a save was running', async () => {
+  await writeLongFile()
+  await writeFile(join(root, 'other.txt'), 'other\n')
+  await launchGitWorkspace()
+  await selectFile('file.ts')
+  await expect(page.locator('.directory-code-view-host').getByText('const value0 = 0 // new')).toBeVisible()
+  const line = await scrollInto(page, 4000)
+  await page.getByRole('button', { name: 'Edit', exact: true }).click()
+  const { release } = await leaveEditWithoutRefresh(app, page, line)
+  await selectFile('other.txt')
+  await release('refresh')
+  // Its response comes after the released one.
+  await page.evaluate(() => window.diffly.loadSessionState())
+  await release('load')
+  await expect(page.locator('.directory-code-view-host').getByText('other', { exact: true })).toBeVisible()
+  expect(await selectedPath()).toBe('other.txt')
+})
+
+/** A changed file that is much longer than the view. */
+async function writeLongFile() {
+  const lines = Array.from({ length: 1500 }, (_, line) => `const value${line} = ${line}`)
+  await writeFile(join(root, 'file.ts'), `${lines.join('\n')}\n`)
+  await git(['add', '.'])
+  await git(['commit', '-m', 'base'])
+  await writeFile(join(root, 'file.ts'), `${lines.map((line, index) => index % 20 ? line : `${line} // new`).join('\n')}\n`)
 }
 
 async function createConflict(...paths: string[]) {
