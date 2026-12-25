@@ -49,6 +49,13 @@ describe('hunk patch operations', () => {
     expect(applySelectedHunks(newText, patch, [{ fingerprint }], 'reverse')).toBe(oldText)
   })
 
+  it('keeps the line endings of lines that do not change', () => {
+    const selection = [{ fingerprint: parseSingleFilePatch(patch).hunks[0]!.fingerprint, changeIndex: 1 }]
+    const before = 'one\nold-a\r\nmiddle\nold-b\r\ntail\nlast'
+    expect(applySelectedHunks(before, patch, selection, 'forward')).toBe('one\nold-a\r\nmiddle\nnew-b\r\ntail\nlast')
+    expect(applySelectedHunksBoth(before, patch, selection, 'left')).toBe('one\nold-a\r\nmiddle\nold-b\r\nnew-b\r\ntail\nlast')
+  })
+
   it('isolates an individual change block with corrected hunk counts', () => {
     const fingerprint = parseSingleFilePatch(patch).hunks[0]!.fingerprint
     const selection = [{ fingerprint, changeIndex: 1 }]

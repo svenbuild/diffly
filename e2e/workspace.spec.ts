@@ -544,6 +544,73 @@ test('keeps text typed while the next file loads in the file that is still shown
   await expect(editor.getByText('// typed late')).toBeVisible()
 })
 
+test('puts a slow paste only into the file where it started', async () => {
+  await writeFile(join(left, 'second.ts'), 'export const second = "before"\n')
+  await writeFile(join(right, 'second.ts'), 'export const second = "after"\n')
+  await page.getByRole('button', { name: 'Reload compare', exact: true }).click()
+  await page.getByRole('treeitem', { name: /app.ts/ }).click()
+  await page.getByRole('button', { name: 'Edit', exact: true }).click()
+  let editor = page.getByRole('region', { name: /Editing.*app.ts/ })
+  await editor.locator('[contenteditable="true"]').first().click()
+  await page.keyboard.press(editorEndShortcut)
+  await holdRequests('diffly:clipboard:readText')
+  await app.evaluate(({ clipboard }) => clipboard.writeText('// pasted'))
+  await page.keyboard.press('ControlOrMeta+v')
+  await expect.poll(waitingRequests).toBe(1)
+
+  await page.getByRole('treeitem', { name: /second.ts/ }).click()
+  editor = page.getByRole('region', { name: /Editing.*second.ts/ })
+  await expect(editor.getByText('"before"', { exact: true })).toBeVisible()
+  await expect(editor.locator('.workspace-editor-host')).toHaveAttribute('aria-busy', 'false')
+  await releaseRequests()
+  await page.waitForTimeout(300)
+  await expect(editor.getByText('// pasted')).toHaveCount(0)
+  await expect(editor.getByRole('button', { name: 'Save', exact: true })).toBeDisabled()
+})
+
+test('keeps the editor usable after a quick switch to another file and back', async () => {
+  await writeFile(join(left, 'second.ts'), 'export const second = "before"\n')
+  await writeFile(join(right, 'second.ts'), 'export const second = "after"\n')
+  await page.getByRole('button', { name: 'Reload compare', exact: true }).click()
+  await page.getByRole('treeitem', { name: /app.ts/ }).click()
+  await page.getByRole('button', { name: 'Edit', exact: true }).click()
+  const editor = page.getByRole('region', { name: /Editing.*app.ts/ })
+  await editor.locator('[contenteditable="true"]').first().click()
+  await page.keyboard.press(editorEndShortcut)
+  await page.keyboard.type('// first')
+  const save = editor.getByRole('button', { name: 'Save', exact: true })
+  await expect(save).toBeEnabled()
+
+  await holdDiffLoads()
+  await page.getByRole('treeitem', { name: /second.ts/ }).click()
+  await expect(page.getByRole('region', { name: /Editing.*second.ts/ })).toBeVisible()
+  await page.getByRole('treeitem', { name: /app.ts/ }).click()
+  await expect(editor).toBeVisible()
+  await expect.poll(async () => {
+    await releaseDiffLoads()
+    return save.isEnabled()
+  }).toBe(true)
+  await expect(editor.getByText('// first')).toBeVisible()
+  await editor.getByRole('button', { name: 'Undo', exact: true }).click()
+  await expect(editor.getByText('// first')).toHaveCount(0)
+})
+
+test('shows a file whose diff cannot be read', async () => {
+  await app.evaluate(({ ipcMain }) => {
+    type Handler = (event: unknown, payload: unknown) => unknown
+    const handlers = (ipcMain as unknown as { _invokeHandlers: Map<string, Handler> })._invokeHandlers
+    for (const channel of ['diffly:openDiffEntry', 'diffly:openCompareItem']) {
+      const handler = handlers.get(channel)!
+      handlers.set(channel, async (event, payload) => {
+        const diff = await handler(event, payload) as { text?: { patchText?: string | null; patchCacheKey?: string | null } | null }
+        return diff.text ? { ...diff, text: { ...diff.text, patchText: 'not a patch', patchCacheKey: 'broken' } } : diff
+      })
+    }
+  })
+  await page.getByRole('button', { name: 'Reload compare', exact: true }).click()
+  await expect(page.locator('.directory-code-view-host').getByText('This diff could not be read.')).toBeVisible()
+})
+
 test('switches editable files without losing unsaved drafts or comparing the wrong side', async () => {
   await writeFile(join(left, 'second.ts'), 'export const second = "before"\n')
   await writeFile(join(right, 'second.ts'), 'export const second = "after"\n')
@@ -827,24 +894,34 @@ test('keeps the selected file in place when diffs replace their placeholders', a
 })
 
 /** Keeps every request for a diff waiting until `releaseDiffLoads`. */
-async function holdDiffLoads() {
-  await app.evaluate(({ ipcMain }) => {
+const holdDiffLoads = () => holdRequests('diffly:openDiffEntry', 'diffly:openCompareItem')
+const releaseDiffLoads = () => releaseRequests()
+
+async function holdRequests(...channels: string[]) {
+  await app.evaluate(({ ipcMain }, channels) => {
     type Handler = (event: unknown, payload: unknown) => unknown
     const handlers = (ipcMain as unknown as { _invokeHandlers: Map<string, Handler> })._invokeHandlers
     const waiting: Array<() => void> = []
-    Object.assign(globalThis, { releaseDiffLoads: () => waiting.splice(0).forEach((release) => release()) })
-    for (const channel of ['diffly:openDiffEntry', 'diffly:openCompareItem']) {
+    Object.assign(globalThis, {
+      releaseRequests: () => waiting.splice(0).forEach((release) => release()),
+      waitingRequests: () => waiting.length,
+    })
+    for (const channel of channels) {
       const handler = handlers.get(channel)!
       handlers.set(channel, async (event, payload) => {
         await new Promise<void>((release) => waiting.push(release))
         return handler(event, payload)
       })
     }
-  })
+  }, channels)
 }
 
-async function releaseDiffLoads() {
-  await app.evaluate(() => (globalThis as unknown as { releaseDiffLoads(): void }).releaseDiffLoads())
+function releaseRequests() {
+  return app.evaluate(() => (globalThis as unknown as { releaseRequests(): void }).releaseRequests())
+}
+
+function waitingRequests() {
+  return app.evaluate(() => (globalThis as unknown as { waitingRequests(): number }).waitingRequests())
 }
 
 async function storedDraftCount() {

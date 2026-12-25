@@ -348,6 +348,18 @@ describe('searching and replacing', () => {
     sessions.dispose(sessionId)
   })
 
+  it('keeps mixed line endings in the file and its staged version, also with undo', async () => {
+    const { sessions, sessionId, replaceAll, texts, undo } = await openWorkingTree({
+      'a.txt': ['x\n', 'a\r\ncat\nb\r\n', 'a\r\ncat\nc\r\n'],
+    })
+    const before = await texts()
+    expect(await replaceAll(query('cat'), 'owl')).toMatchObject({ ok: true })
+    expect(await texts()).toEqual({ 'a.txt': ['a\r\nowl\nb\r\n', 'a\r\nowl\nc\r\n'] })
+    await undo()
+    expect(await texts()).toEqual(before)
+    sessions.dispose(sessionId)
+  })
+
   it('replaces in all lines that the search lists for a scope', async () => {
     const { sessions, sessionId, search, replaceAll, texts } = await openWorkingTree({
       'a.txt': ['cat\n', 'dog\n', 'cat\n'],

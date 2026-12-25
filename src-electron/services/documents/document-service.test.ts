@@ -302,6 +302,37 @@ describe('DocumentService watches', () => {
     expect((await writeDocumentAs(path, 'mine\n', format)).contents).toBe('mine\n')
   })
 
+  it('keeps mixed line endings on save, and unifies foreign ones in other files', async () => {
+    const { documents, sessionId, target, path } = await watchedFile()
+    const save = async (text: string, contents: string) => {
+      await writeFile(path, text)
+      const { revision, format } = await documents.open(target)
+      const result = await documents.save({ target, contents, expectedRevision: revision, format })
+      expect(result).toMatchObject({ ok: true, value: { document: { contents: await readFile(path, 'utf8') } } })
+      return readFile(path, 'utf8')
+    }
+    expect(await save('one\r\ntwo\nthree\r\n', 'one\r\ntwo\nTHREE\r\n')).toBe('one\r\ntwo\nTHREE\r\n')
+    expect(await save('one\r\ntwo\r\n', 'one\r\nnew\ntwo\r\n')).toBe('one\r\nnew\r\ntwo\r\n')
+    documents.disposeSession(sessionId)
+  })
+
+  it('puts a file with mixed line endings back when Save All fails', async () => {
+    const { documents, sessionId, target, path } = await watchedFile()
+    const mixed = 'one\r\ntwo\n'
+    await writeFile(path, mixed)
+    const left = { ...target, side: 'left' as const }
+    const { revision } = await documents.open(target)
+    const other = await documents.open(left)
+    const failing = vi.mocked(replaceFile).getMockImplementation()!
+    vi.mocked(replaceFile).mockImplementationOnce(failing).mockRejectedValueOnce(new Error('disk full'))
+    await expect(documents.saveAll({ documents: [
+      { target, contents: 'ONE\r\ntwo\n', expectedRevision: revision },
+      { target: left, contents: 'changed\n', expectedRevision: other.revision },
+    ] })).rejects.toThrow('disk full')
+    expect(await readFile(path, 'utf8')).toBe(mixed)
+    documents.disposeSession(sessionId)
+  })
+
   it('does not call a file saved that another program overwrote at once', async () => {
     const { documents, sessionId, target, path } = await watchedFile()
     const { revision } = await documents.open(target)
