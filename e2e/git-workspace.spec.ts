@@ -398,7 +398,7 @@ test('opens the file again when unsaved text was discarded on the way to the set
   await page.keyboard.type('unsaved ')
   await page.getByRole('button', { name: 'Settings', exact: true }).click()
   await page.getByRole('dialog', { name: 'Unsaved changes' }).getByRole('button', { name: 'Discard All', exact: true }).click()
-  await page.getByRole('button', { name: 'Back', exact: true }).first().click()
+  await page.locator('.settings-view').getByRole('button', { name: /Close/ }).first().click()
   await expect(text).toContainText('changed a.txt')
   await expect(text).not.toContainText('unsaved')
 })
