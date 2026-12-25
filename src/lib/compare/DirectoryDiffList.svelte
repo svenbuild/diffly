@@ -907,6 +907,12 @@
     )
   }
 
+  function entryHasLinesToDraw(entry: DirectoryEntryResult, state: EntryDiffState | null | undefined) {
+    if (entryUsesNativeGitPatch(entry)) return Boolean(entry.diffPatchText?.includes('\n@@ '))
+    const text = state?.diff?.text
+    return Boolean(text && text.leftText !== text.rightText)
+  }
+
   function rebuildVisibleEntries(states = entryStates) {
     const nextTextEntries: LoadedDirectoryDiff[] = []
     const nextTextEntryIndexByPath = new Map<string, number>()
@@ -1083,10 +1089,15 @@
     })
   }
   // A reload does not have to redraw anything, so there it is enough that the selected
-  // file is loaded. The first comparison waits until its diff is drawn.
-  $: if (!loading && detailLoader.kind === 'diffSession' && revision !== firstRevision) {
+  // file is loaded. The first comparison waits until its diff is drawn, if it has one.
+  $: if (!loading && detailLoader.kind === 'diffSession') {
     const selectedEntry = entryByPath.get(selectedRelativePath)
-    if (selectedEntry && entryStateIsResolved(selectedEntry, entryStates.get(selectedRelativePath))) {
+    const state = entryStates.get(selectedRelativePath)
+    if (
+      selectedEntry &&
+      entryStateIsResolved(selectedEntry, state) &&
+      (revision !== firstRevision || !entryHasLinesToDraw(selectedEntry, state))
+    ) {
       finishCompareTimingOnNextFrame('selected-entry-ready', { path: selectedRelativePath })
     }
   }

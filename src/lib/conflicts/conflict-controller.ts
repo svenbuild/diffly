@@ -1,25 +1,35 @@
 import { get } from 'svelte/store'
 import { openConflict, resolveConflict, saveDocumentDraft, undoConflictResolution } from '../api'
-import { conflictStore } from './conflict-store'
+import type { ConflictDocument } from '../conflict-types'
+import { conflictStore, emptyConflictState } from './conflict-store'
 
 export class ConflictController {
+  private openGeneration = 0
+
+  /** Returns null when another conflict was opened, or this one closed, in the meantime. */
   async open(sessionId: string, entryId: string) {
-    conflictStore.set({ document: null, draft: '', renderRevision: 0, loading: true, resolving: false, error: null })
+    const generation = ++this.openGeneration
+    conflictStore.set({ ...emptyConflictState, loading: true })
     try {
       const document = await openConflict(sessionId, entryId)
-      conflictStore.set({
-        document,
-        draft: document.markerContents ?? document.workingFile?.contents ?? document.current?.contents ?? document.incoming?.contents ?? '',
-        renderRevision: 0,
-        loading: false,
-        resolving: false,
-        error: null,
-      })
+      if (generation !== this.openGeneration) return null
+      conflictStore.set({ ...emptyConflictState, document, draft: initialDraft(document) })
       return document
     } catch (error) {
+      if (generation !== this.openGeneration) return null
       conflictStore.update((state) => ({ ...state, loading: false, error: message(error) }))
       throw error
     }
+  }
+
+  close() {
+    this.openGeneration += 1
+    conflictStore.set(emptyConflictState)
+  }
+
+  hasStartedResolution() {
+    const { document, draft } = get(conflictStore)
+    return document !== null && draft !== initialDraft(document)
   }
 
   updateDraft(contents: string) {
@@ -38,8 +48,7 @@ export class ConflictController {
   resetDraft() {
     conflictStore.update((state) => ({
       ...state,
-      draft: state.document?.markerContents ?? state.document?.workingFile?.contents ??
-        state.document?.current?.contents ?? state.document?.incoming?.contents ?? '',
+      draft: state.document ? initialDraft(state.document) : '',
       renderRevision: state.renderRevision + 1,
       error: null,
     }))
@@ -85,6 +94,11 @@ export class ConflictController {
   undo(sessionId: string) {
     return undoConflictResolution(sessionId)
   }
+}
+
+function initialDraft(document: ConflictDocument) {
+  return document.markerContents ?? document.workingFile?.contents ??
+    document.current?.contents ?? document.incoming?.contents ?? ''
 }
 
 function message(error: unknown) {

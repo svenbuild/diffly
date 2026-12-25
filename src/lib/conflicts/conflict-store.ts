@@ -10,11 +10,13 @@ export interface ConflictState {
   error: string | null
 }
 
-export const conflictStore = writable<ConflictState>({
+export const emptyConflictState: ConflictState = {
   document: null,
   draft: '',
   renderRevision: 0,
   loading: false,
   resolving: false,
   error: null,
-})
+}
+
+export const conflictStore = writable<ConflictState>(emptyConflictState)

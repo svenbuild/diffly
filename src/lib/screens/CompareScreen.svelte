@@ -148,7 +148,7 @@
   let editSurface: 'diff' | 'file' = 'diff'
   let editorOpenError = ''
   let requestedEditableKey = ''
-  let settledEditableKey = ''
+  let settledDocumentKey = ''
   let reviewThreadCounts: Record<string, ReviewThreadCount> = {}
   let reviewThreadCountsSession = ''
   let reviewThreadCountsGeneration = 0
@@ -216,26 +216,21 @@
     compareLoadingState.active &&
     !loading &&
     ($documentWorkspace.mode === 'resolve' ||
-      ($documentWorkspace.mode === 'edit' && settledEditableKey === editableKey))
+      ($documentWorkspace.mode === 'edit' && (editorOpenError ||
+        settledDocumentKey === `${$activeWorkspaceDocument?.id}:${activeDiffSessionId}:${selectedEntryId}`)))
   ) finishCompareTimingOnNextFrame('editor-ready')
 
   async function openSelectedDocument(side: 'left' | 'right' = editSide) {
     const requestKey = requestedEditableKey
     const target = selectedDocumentTarget(side)
     editorOpenError = ''
-    if (!target) {
-      editorOpenError = 'Select a text file to edit.'
-      settledEditableKey = requestKey
-      return
-    }
+    if (!target) { editorOpenError = 'Select a text file to edit.'; return }
     try {
       await workspaceDocumentController.open(target)
     } catch (error) {
       if (requestKey === requestedEditableKey && $documentWorkspace.mode === 'edit') {
         editorOpenError = error instanceof Error ? error.message : 'Unable to open this file for editing.'
       }
-    } finally {
-      if (requestKey === requestedEditableKey) settledEditableKey = requestKey
     }
   }
 
@@ -751,6 +746,7 @@
         state={$activeWorkspaceDocument}
         opening={$documentWorkspace.loading}
         onSurfaceChange={(surface) => editSurface = surface}
+        onSettled={(documentKey) => settledDocumentKey = documentKey}
         {appearanceSettings}
         {resolvedThemeMode}
         {viewMode}

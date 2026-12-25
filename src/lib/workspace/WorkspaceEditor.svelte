@@ -18,6 +18,8 @@
   export let reviewEntryId = ''
   export let opening = false
   export let onSurfaceChange: (surface: 'diff' | 'file') => void = () => {}
+  /** Called with the key of the shown document, once it can be edited or its error is visible. */
+  export let onSettled: (documentKey: string) => void = () => {}
 
   let host: HTMLDivElement
   let editor: Editor<undefined> | null = null
@@ -51,6 +53,7 @@
   }
   $: renderKey = `${documentKey}:${state.renderRevision}:${surface}:${viewMode}:${resolvedThemeMode}:${JSON.stringify(appearanceSettings)}`
   $: if (editor && baseline && !loading && renderKey !== renderedKey) renderDocument(renderKey)
+  $: if (ready || error) onSettled(documentKey)
   $: if (ready && editor && handledFocusRevision !== state.focusRevision) {
     handledFocusRevision = state.focusRevision
     editor.setState({ selections: state.selections })
@@ -137,18 +140,27 @@
         lang: documentLanguage(),
       }
     } catch (cause) {
-      if (request === generation) error = message(cause)
+      if (request === generation) {
+        error = message(cause)
+        // The previous file is still shown, and text typed there belongs to another document.
+        removeView()
+      }
     } finally {
       if (request === generation) loading = false
     }
+  }
+
+  function removeView() {
+    detach?.()
+    disposeFileView?.()
+    detach = disposeFileView = null
   }
 
   function renderDocument(key: string) {
     if (!host || !editor || !baseline) return
     if (readyFrame !== null) cancelAnimationFrame(readyFrame)
     ready = false
-    detach?.()
-    disposeFileView?.()
+    removeView()
     const file: FileContents = {
       name: state.document.name, contents: state.contents,
       cacheKey: state.document.cacheKey, lang: documentLanguage(),
@@ -206,7 +218,8 @@
       if (request !== generation || !editor || !host.isConnected) return
       // A search hit that was opened meanwhile has already set the focus.
       if (framesLeft < 10 && state.focusRevision !== focusRevision) return
-      if (framesLeft > 0 && !hasVisibleLine()) {
+      // The loading screen blocks the focus until the frame after `ready`.
+      if (framesLeft > 0 && (!hasVisibleLine() || host.closest('[inert]'))) {
         readyFrame = requestAnimationFrame(() => focusFirstVisibleLine(framesLeft - 1))
         return
       }

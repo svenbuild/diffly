@@ -86,17 +86,7 @@ test('stages and unstages a change in every tab and updates its buttons', async 
 
 test('resolves a merge conflict with Current and stages the result', async () => {
   const path = join(root, 'file.txt')
-  await writeFile(path, 'base\n')
-  await git(['add', '--', 'file.txt'])
-  await git(['commit', '-m', 'base'])
-  const mainBranch = (await git(['branch', '--show-current'])).stdout.trim()
-  await git(['checkout', '-b', 'incoming'])
-  await writeFile(path, 'incoming\n')
-  await git(['commit', '-am', 'incoming'])
-  await git(['checkout', mainBranch])
-  await writeFile(path, 'current\n')
-  await git(['commit', '-am', 'current'])
-  await git(['merge', 'incoming'], true)
+  await createConflict(path)
   const conflictContents = await readFile(path, 'utf8')
   const expectedEol = conflictContents.includes('\r\n') ? '\r\n' : '\n'
 
@@ -208,9 +198,12 @@ test('accepts no text in the editor while the comparison reloads', async () => {
   const text = page.getByRole('region', { name: /Editing.*c.txt/ }).locator('[contenteditable="true"]').first()
   await text.click()
 
+  const release = await holdBack('diffly:createDiffSession')
   await reloadComparison(async () => {
     await page.keyboard.press('F5')
+    await page.locator('.compare-loading-overlay').waitFor()
     await page.keyboard.insertText('typed too late')
+    await release()
   })
   await expect(text).toContainText('changed c.txt')
   const dirty = () => page.evaluate(() =>
@@ -221,6 +214,119 @@ test('accepts no text in the editor while the comparison reloads', async () => {
   await page.keyboard.type('typed after ')
   expect(await dirty()).toBe(true)
 })
+
+test('keeps loading after a reload until the editor shows the new document', async () => {
+  await writeChangedFiles(['a.txt', 'b.txt', 'c.txt'])
+  await launchGitWorkspace()
+  await selectFile('c.txt')
+  await page.getByRole('button', { name: 'Edit', exact: true }).click()
+  const text = page.getByRole('region', { name: /Editing.*c.txt/ }).locator('[contenteditable="true"]').first()
+  await text.click()
+
+  const release = await holdBack('diffly:openDiffEntry')
+  await page.keyboard.press('F5')
+  await release.called()
+  // The document is open by now, only its comparison is still missing.
+  await page.waitForTimeout(500)
+  await expect(page.locator('.compare-loading-overlay')).toBeVisible()
+  await release()
+  await expect(page.locator('.compare-loading-overlay')).toHaveCount(0)
+
+  await expect(text).toBeFocused()
+  await page.keyboard.type('typed after ')
+  await page.keyboard.press('ControlOrMeta+s')
+  await expect.poll(() => readFile(join(root, 'c.txt'), 'utf8')).toContain('typed after ')
+})
+
+test('ends loading after a reload when the editor cannot show the file', async () => {
+  await writeChangedFiles(['a.txt', 'b.txt', 'c.txt'])
+  await launchGitWorkspace()
+  await selectFile('c.txt')
+  await page.getByRole('button', { name: 'Edit', exact: true }).click()
+  await expect(page.locator('.workspace-editor [contenteditable="true"]').first()).toBeVisible()
+  await writeFile(join(root, 'c.txt'), Buffer.from([0, 1, 2, 0, 255, 0]))
+
+  await reloadComparison()
+  await expect(page.getByRole('alert').first()).toBeVisible()
+})
+
+test('leaves no old editor behind when the comparison cannot be loaded again', async () => {
+  await writeChangedFiles(['a.txt'])
+  await launchGitWorkspace()
+  await page.getByRole('button', { name: 'Edit', exact: true }).click()
+  await expect(page.locator('.workspace-editor [contenteditable="true"]').first()).toBeVisible()
+  await app.evaluate(({ ipcMain }) => {
+    ipcMain.removeHandler('diffly:openDiffEntry')
+    ipcMain.handle('diffly:openDiffEntry', () => { throw new Error('Comparison failed') })
+  })
+
+  await reloadComparison()
+  await expect(page.getByRole('alert').filter({ hasText: 'Comparison failed' })).toBeVisible()
+  await expect(page.locator('.workspace-editor [contenteditable="true"]')).toHaveCount(0)
+})
+
+test('reloads an untouched conflict and never drops a started resolution', async () => {
+  const path = join(root, 'file.txt')
+  await createConflict(path)
+  await launchGitWorkspace()
+  await page.getByRole('button', { name: 'Resolve', exact: true }).click()
+  await expect(page.getByText('0 of 1 conflicts resolved')).toBeVisible()
+
+  await writeFile(path, (await readFile(path, 'utf8')).replace('current', 'changed outside'))
+  await reloadComparison()
+  await expect(page.locator('.merge-conflict-viewer').getByText('changed outside')).toBeVisible()
+
+  await page.getByRole('button', { name: 'Accept current change', exact: true }).click()
+  await expect(page.getByText('1 of 1 conflicts resolved')).toBeVisible()
+  await page.keyboard.press('F5')
+  await expect(page.getByText(/started resolution/)).toBeVisible()
+  await expect(page.locator('.compare-loading-overlay')).toHaveCount(0)
+  await expect(page.getByText('1 of 1 conflicts resolved')).toBeVisible()
+
+  await page.getByRole('button', { name: 'Resolve & Stage', exact: true }).click()
+  await expect.poll(async () => (await git(['ls-files', '--unmerged'])).stdout).toBe('')
+  expect(await readFile(path, 'utf8')).toContain('changed outside')
+  await expect(page.getByText(/started resolution/)).toHaveCount(0)
+  await reloadComparison()
+  await expect(page.getByText(/started resolution/)).toHaveCount(0)
+})
+
+test('keeps a resolution that is started while the comparison reloads', async () => {
+  await createConflict(join(root, 'file.txt'))
+  await launchGitWorkspace()
+  await page.getByRole('button', { name: 'Resolve', exact: true }).click()
+  const accept = page.getByRole('button', { name: 'Accept current change', exact: true })
+  await expect(accept).toBeVisible()
+
+  const release = await holdBack('diffly:createDiffSession')
+  await reloadComparison(async () => {
+    await page.keyboard.press('F5')
+    await page.locator('.compare-loading-overlay').waitFor()
+    // The loading screen covers the button for the mouse, not for the keyboard.
+    await accept.evaluate((button) => (button as HTMLButtonElement).click())
+    await release()
+  })
+  await expect(page.getByText(/started resolution/)).toBeVisible()
+  await expect(page.getByText('1 of 1 conflicts resolved')).toBeVisible()
+})
+
+for (const [name, prepare] of [
+  ['an untracked binary file', async () => {
+    await writeFile(join(root, 'a.bin'), Buffer.from([0, 1, 2, 0, 255, 0]))
+  }],
+  ['a renamed file', async () => {
+    await writeFile(join(root, 'a.txt'), 'same\n')
+    await git(['add', '.'])
+    await git(['commit', '-m', 'base'])
+    await git(['mv', 'a.txt', 'b.txt'])
+  }],
+] as const) {
+  test(`ends loading when the only change is ${name}`, async () => {
+    await prepare()
+    await launchGitWorkspace()
+    await expect(page.locator('.compare-loading-overlay')).toHaveCount(0)
+  })
+}
 
 test('keeps a staged and unstaged file in the Staged tab on reload', async () => {
   await writeChangedFiles(['a.txt', 'b.txt', 'c.txt'])
@@ -280,6 +386,42 @@ test('keeps the selected file of a commit on reload but not when it is opened ag
   await page.getByRole('button', { name: 'Open diff', exact: true }).click()
   await expect.poll(selectedPath).toBe('a.txt')
 })
+
+async function createConflict(path: string) {
+  await writeFile(path, 'base\n')
+  await git(['add', '.'])
+  await git(['commit', '-m', 'base'])
+  const mainBranch = (await git(['branch', '--show-current'])).stdout.trim()
+  await git(['checkout', '-b', 'incoming'])
+  await writeFile(path, 'incoming\n')
+  await git(['commit', '-am', 'incoming'])
+  await git(['checkout', mainBranch])
+  await writeFile(path, 'current\n')
+  await git(['commit', '-am', 'current'])
+  await git(['merge', 'incoming'], true)
+}
+
+/** Makes calls of the channel wait until the returned function is called. */
+async function holdBack(channel: string) {
+  await app.evaluate(({ ipcMain }, name) => {
+    type Handler = (...args: unknown[]) => unknown
+    const handlers = (ipcMain as unknown as { _invokeHandlers: Map<string, Handler> })._invokeHandlers
+    const original = handlers.get(name)!
+    const held = { calls: 0, release: () => {} }
+    const released = new Promise<void>((resolve) => { held.release = resolve })
+    ;(globalThis as unknown as { held: typeof held }).held = held
+    handlers.set(name, async (...args) => {
+      held.calls += 1
+      await released
+      return original(...args)
+    })
+  }, channel)
+  const calls = () => app.evaluate(() => (globalThis as unknown as { held: { calls: number } }).held.calls)
+  return Object.assign(
+    () => app.evaluate(() => (globalThis as unknown as { held: { release(): void } }).held.release()),
+    { called: () => expect.poll(calls).toBeGreaterThan(0) },
+  )
+}
 
 async function writeChangedFiles(names: string[]) {
   for (const name of names) await writeFile(join(root, name), `base ${name}\n`)

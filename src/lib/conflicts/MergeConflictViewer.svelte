@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onDestroy, onMount } from 'svelte'
+  import { onDestroy } from 'svelte'
   import { UnresolvedFile, type FileContents } from '@pierre/diffs'
   import type { AppearanceSettings } from '../theme'
   import { buildPierreDiffUnsafeCss, resolvePierreDiffTheme } from '../theme/pierre'
@@ -23,17 +23,22 @@
   $: solved = Math.max(0, initialConflictCount - remaining)
   $: canResolveContents = Boolean($conflictStore.document) && remaining === 0
 
-  onMount(() => {
-    let cancelled = false
-    void workspaceConflictController.open(sessionId, entryId).then(document => {
-      if (cancelled) return
-      initialConflictCount = countMarkers(document.markerContents ?? '')
-      renderUnresolved()
-    }).catch(() => {})
-    return () => { cancelled = true }
+  // A reload keeps this view but brings a new session.
+  $: void openConflict(sessionId, entryId)
+
+  onDestroy(() => {
+    unresolved?.cleanUp()
+    workspaceConflictController.close()
   })
 
-  onDestroy(() => unresolved?.cleanUp())
+  async function openConflict(session: string, entry: string) {
+    manual = false
+    renderedDraft = ''
+    const document = await workspaceConflictController.open(session, entry).catch(() => null)
+    if (!document) return
+    initialConflictCount = countMarkers(document.markerContents ?? '')
+    renderUnresolved()
+  }
 
   function renderUnresolved() {
     const document = $conflictStore.document

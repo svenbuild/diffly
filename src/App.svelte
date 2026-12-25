@@ -162,6 +162,7 @@
     SettingsSection,
     Side,
   } from './lib/ui-types'
+  import { workspaceConflictController } from './lib/conflicts/conflict-controller'
   import {
     documentWorkspace,
     getWorkspaceSnapshot,
@@ -172,6 +173,8 @@
   const SESSION_SAVE_DELAY_MS = 180
   const THEME_SWITCH_DURATION_MS = 140
   const DIRECTORY_COMPARE_POLL_INTERVAL_MS = 50
+  const STARTED_RESOLUTION_MESSAGE =
+    'The conflict has a started resolution. Finish it or press Reset, then reload again.'
   const DEFAULT_UPDATE_CHANNEL: UpdateChannel = 'stable'
 
   type Screen = 'setup' | 'compare' | 'settings'
@@ -2332,10 +2335,13 @@
         entries: session.entries.length,
         sessionId: session.sessionId,
       })
-      // The editors belong to the old session, so text typed meanwhile would be lost with it.
-      if (hasUnsavedDocuments()) {
+      // Both belong to the old session, so anything typed meanwhile would be lost with it.
+      const conflictStarted = workspaceConflictController.hasStartedResolution()
+      if (conflictStarted || hasUnsavedDocuments()) {
         disposeDiffSessionQuietly(session.sessionId)
-        throw new Error('New unsaved changes were made. Reload again to continue.')
+        throw new Error(conflictStarted
+          ? STARTED_RESOLUTION_MESSAGE
+          : 'New unsaved changes were made. Reload again to continue.')
       }
       const entries = session.entries
       const mappedSessionEntries = mapSessionDiffEntries(entries)
@@ -2443,6 +2449,10 @@
   }
 
   async function runCompare() {
+    if (workspaceConflictController.hasStartedResolution()) {
+      errorMessage = STARTED_RESOLUTION_MESSAGE
+      return
+    }
     if (activeDiffSessionId && !(await requestUnsavedDecision())) return
     // On the compare screen, Refresh follows the active source; the setup-mode
     // slider only matters while the setup screen chooses what to compare next.
