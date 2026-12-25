@@ -1671,13 +1671,13 @@
       })
       return
     }
-    void reviewThreadController.flushDrafts()
     const previousSessionId = activeDiffSessionId
     activeDiffSource = null
     activeDiffSessionId = null
     gitScopeEntries = []
     gitScope = 'all'
-    disposeDiffSessionQuietly(previousSessionId)
+    // A comment can still be on its way, and it needs the session.
+    void reviewThreadController.flushDrafts().then(() => disposeDiffSessionQuietly(previousSessionId))
     compareRevision += 1
     sessionCompareRun += 1
     stopDirectoryComparePolling(false)
