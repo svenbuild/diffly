@@ -1485,6 +1485,12 @@
       return
     }
 
+    if (workspaceConflictController.hasStartedResolution()) {
+      errorMessage = STARTED_RESOLUTION_MESSAGE
+      screen = 'compare'
+      return
+    }
+
     const startupTarget = await resolveStartupTarget(overridePath, pathInfo)
 
     if (startupTarget) {

@@ -297,8 +297,9 @@
       return
     }
 
-    toolbarReloadPending = true
     resolutionError = ''
+    if (keepsStartedResolution()) return
+    toolbarReloadPending = true
     const sessionId = activeDiffSessionId
     let focused = document.activeElement
     while (focused?.shadowRoot?.activeElement) focused = focused.shadowRoot.activeElement
