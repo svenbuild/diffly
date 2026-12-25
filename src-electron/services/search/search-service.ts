@@ -77,7 +77,8 @@ export class SearchService {
       if (document.readOnly && descriptor.target.kind !== 'scratch') continue
       const allowed = request.query.scope === 'all'
         ? null
-        : await getLineScopes(this.sessions, lineScopes, request.sessionId, descriptor.entryId)
+        : await Promise.all(descriptor.entryIds.map((entryId) =>
+          getLineScopes(this.sessions, lineScopes, request.sessionId, entryId)))
       const result = replaceDocument(document.contents, request.query, request.replacement, descriptor.side, allowed)
       if (result.count === 0) continue
       totalMatches += result.count
@@ -116,16 +117,15 @@ export class SearchService {
         await this.journal.fail(journalId)
         return result
       }
-      const indexPaths = new Set(files.filter((file) => file.target.kind === 'gitIndex').map((file) => file.path))
-      const documents = []
-      for (const [index, file] of files.entries()) {
-        const { format, revision: afterRevision } = result.value[index]!
-        if (file.target.kind === 'gitWorktree' && indexPaths.has(file.path)) {
-          // The staged version was written later, and undo compares it too.
-          afterRevision.indexOid = (await this.sessions.openDocument(file.target)).revision.indexOid
-        }
-        documents.push({ target: file.target, contents: file.before, format, afterRevision })
-      }
+      const saved = result.value
+      // A staged version is written after the file itself, whose revision contains its id too.
+      const indexOids = new Map(files.flatMap((file, index) =>
+        file.target.kind === 'gitIndex' ? [[file.path, saved[index]!.revision.indexOid]] : []))
+      const documents = files.map((file, index) => {
+        const { format, revision } = saved[index]!
+        const indexOid = indexOids.get(file.path) ?? revision.indexOid
+        return { target: file.target, contents: file.before, format, afterRevision: { ...revision, indexOid } }
+      })
       await this.journal.complete(journalId, { type: 'documents', documents })
       await this.sessions.refresh(request.sessionId)
       return result
@@ -179,14 +179,14 @@ export class SearchService {
    * between load and result stay below READ_AHEAD_BYTES, except for a single
    * larger one. `load` must not reject.
    */
-  private async *loadInOrder<Result>(
-    documents: SearchDocumentDescriptor[],
-    load: (document: SearchDocumentDescriptor) => Promise<Result>,
-  ): AsyncGenerator<[SearchDocumentDescriptor, Result]> {
+  private async *loadInOrder<Document extends SearchDocumentDescriptor, Result>(
+    documents: Document[],
+    load: (document: Document) => Promise<Result>,
+  ): AsyncGenerator<[Document, Result]> {
     let heldBytes = 0
     let resume: () => void = () => undefined
     let admitted = Promise.resolve()
-    const start = (document: SearchDocumentDescriptor) => {
+    const start = (document: Document) => {
       const bytes = this.documentBytes(document.target)
       admitted = admitted.then(async () => {
         const size = await bytes
@@ -253,18 +253,23 @@ export class SearchService {
   }
 }
 
+/** Every document that a replace can write, once, with the ids of all entries that show it. */
 function writableSearchDocuments(sessions: DiffSessionService, request: PreviewComparisonReplaceRequest) {
-  const seen = new Set<string>()
-  return sessions.listSearchDocuments(request.sessionId)
-    .filter((document) => pathMatchesFilter(document.path, request.query.pathFilter))
-    .filter((document) => sideMatchesScope(document.side, request.query.scope))
-    .filter((document) => {
-      // A working tree file is in the scope "all" and in "unstaged" or "untracked".
-      const key = document.target.kind === 'gitWorktree' ? `worktree:${document.path}` : targetKey(document.target)
-      if (seen.has(key)) return false
-      seen.add(key)
-      return true
-    })
+  const source = sessions.getSource(request.sessionId)
+  // Next to files that can be written, a replace leaves the old versions alone.
+  const skipScratch = source.kind === 'git' && source.selection.kind === 'workingTree'
+  const writable = new Map<string, SearchDocumentDescriptor & { entryIds: string[] }>()
+  for (const document of sessions.listSearchDocuments(request.sessionId)) {
+    if (skipScratch && document.target.kind === 'scratch') continue
+    if (!pathMatchesFilter(document.path, request.query.pathFilter)) continue
+    if (!sideMatchesScope(document.side, request.query.scope)) continue
+    // A working tree file is in the scope "all" and in "unstaged" or "untracked".
+    const key = document.target.kind === 'gitWorktree' ? `worktree:${document.path}` : targetKey(document.target)
+    const known = writable.get(key)
+    if (known) known.entryIds.push(document.entryId)
+    else writable.set(key, { ...document, entryIds: [document.entryId] })
+  }
+  return [...writable.values()]
 }
 
 function replaceDocument(
@@ -272,13 +277,13 @@ function replaceDocument(
   query: ComparisonSearchQuery,
   replacement: string,
   side: 'left' | 'right',
-  scopes: LineScopes | null,
+  scopes: LineScopes[] | null,
 ) {
   const parts = contents.split(/(\r\n|\r|\n)/)
   let lineNumber = 1
   let count = 0
   for (let index = 0; index < parts.length; index += 2) {
-    if (!scopes || lineAllowed(scopes, side, lineNumber, query.scope)) {
+    if (!scopes || scopes.some((lines) => lineAllowed(lines, side, lineNumber, query.scope))) {
       const result = replaceSearchMatches(parts[index] ?? '', query, replacement)
       parts[index] = result.contents
       count += result.count

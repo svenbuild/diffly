@@ -218,49 +218,85 @@ describe('searching and replacing', () => {
     expect(await preview({ text: 'missing' })).toEqual([])
   })
 
-  it.each(['all', 'changed'] as const)('replaces in every kind of working tree file, writes each once and undoes it (%s)', async (scope) => {
+  // Every value is the text in HEAD, in the index and in the working tree.
+  async function openWorkingTree(files: Record<string, [head: string | null, index: string | null, worktree: string]>) {
     await git_('init', '-q')
     await git_('config', 'user.name', 'Test')
     await git_('config', 'user.email', 'test@example.com')
     await git_('config', 'core.autocrlf', 'false')
-    const names = ['both.txt', 'staged.txt', 'unstaged.txt']
-    for (const name of names) await writeFile(join(root, name), 'cat head\n')
-    await git_('add', '.')
-    await git_('commit', '-q', '-m', 'first')
-    await writeFile(join(root, 'both.txt'), 'cat index\n')
-    await writeFile(join(root, 'staged.txt'), 'cat staged\n')
-    await git_('add', '.')
-    await writeFile(join(root, 'both.txt'), 'cat worktree\n')
-    await writeFile(join(root, 'unstaged.txt'), 'cat unstaged\n')
-    await writeFile(join(root, 'new.txt'), 'cat new\n')
-    const texts = async () => ({
-      worktree: await Promise.all([...names, 'new.txt'].map((name) => readFile(join(root, name), 'utf8'))),
-      index: await Promise.all(names.map(async (name) => (await git_('show', `:${name}`)).stdout)),
-    })
-    const before = await texts()
-
+    for (const version of [0, 1, 2]) {
+      for (const [name, texts] of Object.entries(files)) {
+        if (texts[version] !== null) await writeFile(join(root, name), texts[version]!)
+      }
+      if (version < 2) await git_('add', '.')
+      if (version === 0) await git_('commit', '-q', '-m', 'first')
+    }
     const sessions = new DiffSessionService({ localProvider: new LocalProvider(), gitProvider: new GitProvider() })
     const { sessionId } = await sessions.create({
       kind: 'git', repoPath: root, repositoryRoot: root, selection: { kind: 'workingTree', initialScope: 'all' },
     }, OPTIONS)
     const journal = new OperationJournal(await mkdtemp(join(root, '.git', 'journal-')))
     const search = new SearchService(sessions, new DocumentService(sessions), journal)
-    const request = { sessionId, query: query('cat', { scope }), replacement: 'owl' }
-    // The panel only sends the files that can be written.
-    const files = (await search.previewReplace(request)).files.filter((file) => file.target.kind !== 'scratch')
-    const result = await search.replaceAll({
-      ...request, documents: files.map((file) => ({ target: file.target, expectedRevision: file.revision })),
-    })
+    const replaceAll = async (searchQuery: ComparisonSearchQuery, replacement: string) => {
+      const request = { sessionId, query: searchQuery, replacement }
+      const { files } = await search.previewReplace(request)
+      return search.replaceAll({
+        ...request, documents: files.map((file) => ({ target: file.target, expectedRevision: file.revision })),
+      })
+    }
+    const texts = async () => Object.fromEntries(await Promise.all(Object.keys(files).map(async (name) => [name, [
+      await git_('show', `:${name}`).then(({ stdout }) => stdout, () => null),
+      await readFile(join(root, name), 'utf8'),
+    ]])))
+    const undo = () => new PartialApplyService(sessions, journal).undoLast(sessionId)
+    return { sessions, sessionId, search, replaceAll, texts, undo }
+  }
 
-    expect(result).toMatchObject({ ok: true })
-    // An untracked file has no patch and so no changed lines.
-    const untracked = scope === 'all' ? 'owl new\n' : 'cat new\n'
-    expect(await texts()).toEqual({
-      worktree: ['owl worktree\n', 'owl staged\n', 'owl unstaged\n', untracked],
-      index: ['owl index\n', 'owl staged\n', 'cat head\n'],
+  it.each(['all', 'changed'] as const)('replaces in every kind of working tree file, writes each once and undoes it (%s)', async (scope) => {
+    const { sessions, sessionId, replaceAll, texts, undo } = await openWorkingTree({
+      'both.txt': ['cat head\n', 'cat index\n', 'cat worktree\n'],
+      'staged.txt': ['cat head\n', 'cat staged\n', 'cat staged\n'],
+      'unstaged.txt': ['cat head\n', 'cat head\n', 'cat unstaged\n'],
+      'new.txt': [null, null, 'cat new\n'],
     })
-    await new PartialApplyService(sessions, journal).undoLast(sessionId)
+    const before = await texts()
+
+    expect(await replaceAll(query('cat', { scope }), 'owl')).toMatchObject({ ok: true })
+    expect(await texts()).toEqual({
+      'both.txt': ['owl index\n', 'owl worktree\n'],
+      'staged.txt': ['owl staged\n', 'owl staged\n'],
+      'unstaged.txt': ['cat head\n', 'owl unstaged\n'],
+      // An untracked file has no patch and so no changed lines.
+      'new.txt': [null, scope === 'all' ? 'owl new\n' : 'cat new\n'],
+    })
+    await undo()
     expect(await texts()).toEqual(before)
+    sessions.dispose(sessionId)
+  })
+
+  it('undoes a replace that made a file or its staged version equal to the last commit', async () => {
+    const { sessions, sessionId, replaceAll, texts, undo } = await openWorkingTree({
+      'a.txt': ['owl\n', 'owl\n', 'cat\n'],
+      'b.txt': ['x\n', 'x\n', 'cat b\n'],
+      'c.txt': ['owl\n', 'cat\n', 'cat c\n'],
+    })
+    const before = await texts()
+
+    expect(await replaceAll(query('cat'), 'owl')).toMatchObject({ ok: true })
+    await undo()
+    expect(await texts()).toEqual(before)
+    sessions.dispose(sessionId)
+  })
+
+  it('replaces in all lines that the search lists for a scope', async () => {
+    const { sessions, sessionId, search, replaceAll, texts } = await openWorkingTree({
+      'a.txt': ['cat\n', 'dog\n', 'cat\n'],
+    })
+    const added = query('cat', { scope: 'added' })
+    expect(summarize(await run(search, sessionId, added))).toEqual(['a.txt right 1:0-3'])
+
+    expect(await replaceAll(added, 'owl')).toMatchObject({ ok: true })
+    expect(await texts()).toEqual({ 'a.txt': ['dog\n', 'owl\n'] })
     sessions.dispose(sessionId)
   })
 })

@@ -186,7 +186,8 @@ export class DiffSessionService {
       ...existing,
       updatedAt: Date.now(),
       entries: providerData.entries,
-      entryData: providerData.entryData,
+      // An open or undone file can equal its other version by now, but must still be found.
+      entryData: new Map([...existing.entryData, ...providerData.entryData]),
     }
 
     this.sessions.set(session.id, session)

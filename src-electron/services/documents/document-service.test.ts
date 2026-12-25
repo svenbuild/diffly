@@ -274,7 +274,7 @@ describe('DocumentService watches', () => {
     changes.length = 0
 
     await writeFile(path, 'back\n')
-    await expect.poll(() => changes, { timeout: 3000 }).toMatchObject([{ revision: null }])
+    await expect.poll(() => changes, { timeout: 3000 }).toMatchObject([{ revision: { size: 5 } }])
     documents.disposeSession(sessionId)
   })
 
