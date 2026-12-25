@@ -17,54 +17,6 @@ export interface GitRawNumstatResult {
   binaryPaths: Set<string>
 }
 
-export function parseGitNameStatusOutput(output: string): GitNameStatusEntry[] {
-  if (output === '') {
-    return []
-  }
-
-  const fields = output.split('\0')
-  if (fields[fields.length - 1] === '') {
-    fields.pop()
-  }
-
-  const entries: GitNameStatusEntry[] = []
-  let index = 0
-
-  while (index < fields.length) {
-    const statusToken = fields[index]
-    index += 1
-
-    if (!statusToken) {
-      throw new Error('Git name-status output contains an empty status field.')
-    }
-
-    const parsedStatus = parseStatusToken(statusToken)
-    if (parsedStatus.status === 'renamed' || parsedStatus.status === 'copied') {
-      const oldPath = readPathField(fields, index, statusToken)
-      const path = readPathField(fields, index + 1, statusToken)
-      index += 2
-
-      entries.push({
-        ...parsedStatus,
-        oldPath,
-        path,
-      })
-      continue
-    }
-
-    const path = readPathField(fields, index, statusToken)
-    index += 1
-
-    entries.push({
-      ...parsedStatus,
-      oldPath: null,
-      path,
-    })
-  }
-
-  return entries
-}
-
 export function parseGitRawNumstatOutput(output: string): GitRawNumstatResult {
   if (output === '') {
     return {
