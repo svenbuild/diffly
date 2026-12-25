@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from 'svelte'
+  import { onMount, tick } from 'svelte'
   import AppTopBar from '../AppTopBar.svelte'
   import CompareLoadingOverlay from '../compare/CompareLoadingOverlay.svelte'
   import CompareDirectorySidebar from '../compare/CompareDirectorySidebar.svelte'
@@ -281,10 +281,19 @@
     }
 
     toolbarReloadPending = true
+    resolutionError = ''
+    const sessionId = activeDiffSessionId
+    let focused = document.activeElement
+    while (focused?.shadowRoot?.activeElement) focused = focused.shadowRoot.activeElement
     try {
       await runCompare()
     } finally {
       toolbarReloadPending = false
+    }
+    // `inert` took the focus from the editor, and after a failed reload it is still the same editor.
+    await tick()
+    if (sessionId === activeDiffSessionId && document.activeElement === document.body && focused instanceof HTMLElement) {
+      focused.focus({ preventScroll: true })
     }
   }
 
@@ -692,8 +701,8 @@
     {/snippet}
   </AppTopBar>
 
-  {#if errorMessage || saveAllError}
-    <p class="error-banner" role={saveAllError ? 'alert' : undefined}>{[errorMessage, saveAllError].filter(Boolean).join(' ')}</p>
+  {#if errorMessage || saveAllError || resolutionError}
+    <p class="error-banner" role={saveAllError ? 'alert' : undefined}>{[errorMessage, saveAllError, resolutionError].filter(Boolean).join(' ')}</p>
   {/if}
 
   <section
@@ -762,9 +771,11 @@
           this={MergeConflictViewerComponent}
           sessionId={activeDiffSessionId}
           entryId={selectedEntryId}
+          selectedPath={selectedRelativePath}
           {appearanceSettings}
           {resolvedThemeMode}
           onResolved={handleConflictResolved}
+          onLateError={(message) => resolutionError = message}
         />
       {:else}
         <section class="compare-viewer"><div class="compare-viewer-state">Opening conflict view…</div></section>
@@ -774,7 +785,6 @@
         <div class="compare-viewer-state">
           <p>Select a conflicted file to resolve.</p>
           {#if canUndoResolution}<button type="button" on:click={undoLastResolution}>Undo last resolution</button>{/if}
-          {#if resolutionError}<p class="error-banner">{resolutionError}</p>{/if}
         </div>
       </section>
     {:else if CompareViewerComponent}

@@ -309,6 +309,70 @@ test('leaves no old editor behind when the comparison cannot be loaded again', a
   await expect(page.locator('.workspace-editor [contenteditable="true"]')).toHaveCount(0)
 })
 
+test('shows a file again after one that cannot be edited as text', async () => {
+  await writeFile(join(root, 'b.txt'), Buffer.from([0, 1, 2, 0, 255, 0]))
+  await writeChangedFiles(['a.txt'])
+  await writeFile(join(root, 'b.txt'), 'text now\n')
+  await launchGitWorkspace()
+  await selectFile('a.txt')
+  await page.getByRole('button', { name: 'Edit', exact: true }).click()
+  const text = page.locator('.workspace-editor [contenteditable="true"]').first()
+  await text.click()
+  await page.keyboard.type('typed ')
+
+  await selectFile('b.txt')
+  await expect(page.getByRole('alert').first()).toBeVisible()
+  await expect(text).toHaveCount(0)
+  await selectFile('a.txt')
+  await expect(text).toContainText('typed ')
+})
+
+test('keeps loading in the editor when the reloaded file turned binary', async () => {
+  await writeFile(join(root, 'a.txt'), 'base\n')
+  await git(['add', '.'])
+  await git(['commit', '-m', 'base'])
+  await writeFile(join(root, 'a.txt'), 'changed\n')
+  await launchGitWorkspace()
+  await page.getByRole('button', { name: 'Edit', exact: true }).click()
+  await page.locator('.workspace-editor [contenteditable="true"]').first().click()
+  await writeFile(join(root, 'a.txt'), Buffer.from([0, 1, 2, 0, 255, 0]))
+
+  const release = await holdBack('diffly:documents:open')
+  await page.keyboard.press('F5')
+  // A file watcher may open the document too, so wait for the new session itself.
+  await expect.poll(() => page.evaluate(() =>
+    (window as unknown as { __difflyE2E: { getState(): { loading: boolean } } }).__difflyE2E.getState().loading)).toBe(false)
+  await release.called()
+  await page.waitForTimeout(500)
+  await expect(page.locator('.compare-loading-overlay')).toBeVisible()
+  await release()
+  await expect(page.locator('.compare-loading-overlay')).toHaveCount(0)
+  await expect(page.getByRole('alert').first()).toBeVisible()
+})
+
+test('goes on typing at the same place after a reload that failed', async () => {
+  await writeChangedFiles(['a.txt'])
+  await launchGitWorkspace()
+  await page.getByRole('button', { name: 'Edit', exact: true }).click()
+  const text = page.locator('.workspace-editor [contenteditable="true"]').first()
+  await text.click()
+  await page.keyboard.press('ControlOrMeta+Home')
+  for (let step = 0; step < 3; step += 1) await page.keyboard.press('ArrowRight')
+  await app.evaluate(({ ipcMain }) => {
+    ipcMain.removeHandler('diffly:createDiffSession')
+    // Slow enough for the loading screen to take the focus.
+    ipcMain.handle('diffly:createDiffSession', async () => {
+      await new Promise((resolve) => setTimeout(resolve, 300))
+      throw new Error('Reload failed')
+    })
+  })
+
+  await reloadComparison()
+  await expect(page.getByText(/Reload failed/)).toBeVisible()
+  await page.keyboard.type('X')
+  await expect(text).toContainText('chaXnged a.txt')
+})
+
 test('reloads an untouched conflict and never drops a started resolution', async () => {
   const path = join(root, 'file.txt')
   await createConflict(path)
@@ -386,6 +450,7 @@ test('opens the selected conflict as soon as the started one is resolved or rese
 
   await selectFile('b.txt')
   await expect(shown).toHaveText('a.txt')
+  await expect(viewer.getByText('Finish or reset this conflict to open b.txt')).toBeVisible()
   await viewer.getByRole('button', { name: 'Resolve & Stage', exact: true }).click()
   await expect(shown).toHaveText('b.txt')
   await expect(viewer.getByText('0 of 1 conflicts resolved')).toBeVisible()
@@ -400,14 +465,7 @@ test('opens the selected conflict as soon as the started one is resolved or rese
 })
 
 test('protects a resolution that is started while the previous one is still being saved', async () => {
-  await createConflict(join(root, 'a.txt'), join(root, 'b.txt'))
-  // A deleted file can be resolved without starting a draft.
-  await git(['merge', '--abort'])
-  await git(['checkout', 'incoming'])
-  await git(['rm', 'a.txt'])
-  await git(['commit', '-m', 'delete'])
-  await git(['checkout', '-'])
-  await git(['merge', 'incoming'], true)
+  await createDeletedAndChangedConflict()
   await launchGitWorkspace()
   await selectFile('a.txt')
   await page.getByRole('button', { name: 'Resolve', exact: true }).click()
@@ -419,10 +477,30 @@ test('protects a resolution that is started while the previous one is still bein
   await selectFile('b.txt')
   await page.getByRole('button', { name: 'Accept current change', exact: true }).click()
   await release()
-  await expect.poll(unmergedFiles).toEqual(['b.txt'])
+  await expect(page.getByRole('treeitem', { name: /a.txt/ })).toHaveCount(0)
   await page.keyboard.press('F5')
   await expect(page.getByText(/started resolution/)).toBeVisible()
   await expect(viewer.getByText('1 of 1 conflicts resolved')).toBeVisible()
+})
+
+test('names the file when resolving fails after another conflict was opened', async () => {
+  await createDeletedAndChangedConflict()
+  await launchGitWorkspace()
+  await selectFile('a.txt')
+  await page.getByRole('button', { name: 'Resolve', exact: true }).click()
+  const viewer = page.locator('.merge-conflict-viewer')
+  const release = await holdBack('diffly:conflicts:resolve')
+  await viewer.getByRole('button', { name: 'Keep Current', exact: true }).click()
+  await release.called()
+  // Resolving expects the content that was opened.
+  await writeFile(join(root, 'a.txt'), 'changed outside\n')
+  await selectFile('b.txt')
+  await expect(viewer.locator('header strong')).toHaveText('b.txt')
+  await release()
+
+  await expect(page.locator('.error-banner')).toContainText('a.txt: ')
+  await expect(viewer.locator('.conflict-error')).toHaveCount(0)
+  expect(await unmergedFiles()).toEqual(['a.txt', 'b.txt'])
 })
 
 for (const [name, prepare] of [
@@ -513,6 +591,17 @@ async function createConflict(...paths: string[]) {
   await git(['checkout', mainBranch])
   for (const path of paths) await writeFile(path, 'current\n')
   await git(['commit', '-am', 'current'])
+  await git(['merge', 'incoming'], true)
+}
+
+/** a.txt is deleted on one side, so it can be resolved without starting a draft. */
+async function createDeletedAndChangedConflict() {
+  await createConflict(join(root, 'a.txt'), join(root, 'b.txt'))
+  await git(['merge', '--abort'])
+  await git(['checkout', 'incoming'])
+  await git(['rm', 'a.txt'])
+  await git(['commit', '-m', 'delete'])
+  await git(['checkout', '-'])
   await git(['merge', 'incoming'], true)
 }
 

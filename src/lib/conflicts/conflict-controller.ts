@@ -89,7 +89,9 @@ export class ConflictController {
         : value)
       return result
     } catch (error) {
-      conflictStore.update((value) => ({ ...value, resolving: false, error: message(error) }))
+      conflictStore.update((value) => value.document === state.document
+        ? { ...value, resolving: false, error: message(error) }
+        : value)
       throw error
     }
   }

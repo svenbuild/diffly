@@ -154,6 +154,7 @@
     detach?.()
     disposeFileView?.()
     detach = disposeFileView = null
+    renderedKey = ''
   }
 
   function renderDocument(key: string) {

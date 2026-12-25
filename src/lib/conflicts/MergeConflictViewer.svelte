@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onDestroy } from 'svelte'
+  import { get } from 'svelte/store'
   import { UnresolvedFile, type FileContents } from '@pierre/diffs'
   import type { AppearanceSettings } from '../theme'
   import { buildPierreDiffUnsafeCss, resolvePierreDiffTheme } from '../theme/pierre'
@@ -9,9 +10,12 @@
 
   export let sessionId: string
   export let entryId: string
+  export let selectedPath: string
   export let appearanceSettings: AppearanceSettings
   export let resolvedThemeMode: 'light' | 'dark'
   export let onResolved: () => Promise<void> | void = () => {}
+  /** Called when resolving fails after this conflict was left. */
+  export let onLateError: (message: string) => void = () => {}
 
   let host: HTMLDivElement | null = null
   let unresolved: UnresolvedFile | null = null
@@ -79,11 +83,15 @@
   }
 
   async function finish(side?: 'current' | 'incoming' | 'delete') {
+    const document = $conflictStore.document
     try {
       await workspaceConflictController.resolve(openedSessionId, openedEntryId, side)
       await onResolved()
-    } catch {
+    } catch (error) {
       // The controller exposes the error without losing the resolution draft.
+      if (document && get(conflictStore).document !== document) {
+        onLateError(`${document.path}: ${error instanceof Error ? error.message : String(error)}`)
+      }
     }
   }
 
@@ -114,6 +122,7 @@
         <strong>{$conflictStore.document.path}</strong>
         <span>{$conflictStore.document.conflictKind}</span>
         <span>{solved} of {initialConflictCount} conflicts resolved</span>
+        {#if entryId !== openedEntryId}<span>Finish or reset this conflict to open {selectedPath}</span>{/if}
       </div>
       <div class="conflict-actions">
         {#if !$conflictStore.document.binary && !$conflictStore.document.submodule && ($conflictStore.document.conflictKind !== 'UU' && $conflictStore.document.conflictKind !== 'AA')}

@@ -2386,7 +2386,8 @@
       if (nextEntry && (keptEntry || nextIsDiffable)) {
         void selectEntry(nextEntry, compareRevision)
       }
-      if (!nextIsDiffable) {
+      // With the editor open, CompareScreen ends the loading once the editor is ready.
+      if (!nextIsDiffable && $documentWorkspace.mode !== 'edit') {
         finishCompareTiming('compare-ready-empty', {
           entries: mappedEntries.length,
           scope: targetScope ?? 'none',
