@@ -37,7 +37,7 @@ export function encodeForSaving(
   contents: string,
 ) {
   const format = formatForSaving(original.format, requested, contents)
-  const keepLineEndings = hasMixedLineEndings(original.contents)
+  const keepLineEndings = hasMixedLineEndings(original.contents) || hasMixedLineEndings(contents)
   if (keepLineEndings) format.lineEnding = detectLineEnding(contents)
   return { format, bytes: encodeDocument(contents, format, keepLineEndings) }
 }

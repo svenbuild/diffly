@@ -122,7 +122,7 @@ export class ConflictService {
               ...(document.workingFile?.format ?? chosen?.format ?? defaultFormat(stage?.mode ?? null)),
               ...request.resolution.format,
               hasTrailingNewline: request.resolution.format?.hasTrailingNewline ?? /(?:\r\n|\r|\n)$/.test(request.resolution.contents),
-            })
+            }, false)
         await writeAtomic(path, bytes, document.workingFile?.format.mode ?? stage?.mode ?? chosen?.mode ?? 0o100644)
         await runGit(entry.repositoryRoot, ['add', '--', entry.path])
       }

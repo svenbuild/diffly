@@ -185,9 +185,13 @@ export function decodeDocument(bytes: Uint8Array): {
   }
 }
 
-export function encodeDocument(contents: string, format: DocumentFormat, keepLineEndings = false): Uint8Array {
+export function encodeDocument(
+  contents: string,
+  format: DocumentFormat,
+  keepLineEndings = hasMixedLineEndings(contents),
+): Uint8Array {
   const text = setTrailingNewline(contents, format.hasTrailingNewline)
-  const normalized = keepLineEndings || hasMixedLineEndings(text) ? text : normalizeLineEndings(text, format.lineEnding)
+  const normalized = keepLineEndings ? text : normalizeLineEndings(text, format.lineEnding)
 
   switch (format.encoding) {
     case 'utf8':

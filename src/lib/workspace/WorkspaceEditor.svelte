@@ -34,7 +34,6 @@
   // a second on a CPU slowed down 20 times, so only one that hangs gets here.
   const HIGHLIGHTER_WAIT_MS = 5000
   let renderedDocumentId = ''
-  let documentSwitches = 0
   let loading = true
   let error = ''
   let ready = false
@@ -72,10 +71,12 @@
         autoSurround: 'default', enabledSelectionAction: false,
         clipboard: {
           readText: async () => {
-            const switches = documentSwitches
+            // Changes when another file is requested and when it is shown.
+            const view = () => `${generation}:${renderedDocumentId}`
+            const startedIn = view()
             const text = await window.diffly.clipboard.readText()
             // The editor pastes into the file that it shows by then, unless this never ends.
-            return switches === documentSwitches ? text : new Promise<string>(() => {})
+            return view() === startedIn ? text : new Promise<string>(() => {})
           },
         },
         onChange: file => {
@@ -203,7 +204,6 @@
       fileView = view
       disposeFileView = () => view.cleanUp()
     }
-    if (renderedDocumentId !== state.id) documentSwitches += 1
     renderedDocumentId = state.id
     detach = editor.edit(fileView)
     renderedKey = key

@@ -72,6 +72,19 @@ describe('ConflictService integration', () => {
     expect(await readFile(path, 'utf8')).toContain('<<<<<<<')
   })
 
+  it('gives a file merged from two kinds of line endings only one', async () => {
+    const { path, session, entry } = await openConflict()
+    const service = new ConflictService(sessions!, new OperationJournal(join(root, '.journal')))
+    const { revision } = await service.open(session.sessionId, entry!.id)
+    await service.resolve({
+      sessionId: session.sessionId,
+      entryId: entry!.id,
+      expectedRevision: revision,
+      resolution: { kind: 'contents', contents: 'current\nincoming\r\n', format: { lineEnding: 'lf' } },
+    })
+    expect(await readFile(path, 'utf8')).toBe('current\nincoming\n')
+  })
+
   it('keeps the merged text of the user when resolving fails', async () => {
     const { path, session, entry } = await openConflict()
     await writeFile(path, 'merged by hand\n')
