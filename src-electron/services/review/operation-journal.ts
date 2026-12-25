@@ -3,6 +3,7 @@ import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import type { OperationJournalEntry } from '../../../src/lib/review-types'
 import { replaceFile } from '../atomic-file'
+import { isNotFound } from '../type-guards'
 
 const MAX_ENTRIES = 100
 const MAX_BYTES = 128 * 1024 * 1024
@@ -106,8 +107,4 @@ export class OperationJournal {
       throw error
     }
   }
-}
-
-function isNotFound(error: unknown) {
-  return typeof error === 'object' && error !== null && 'code' in error && error.code === 'ENOENT'
 }

@@ -1,6 +1,8 @@
 <script lang="ts">
   import type { CompareTreeSettings } from '../types'
-  import Dropdown from '../components/Dropdown.svelte'
+  import NumberRow from './NumberRow.svelte'
+  import SelectRow from './SelectRow.svelte'
+  import ToggleRow from './ToggleRow.svelte'
   import { PIERRE_SETTING_LABELS } from './pierre-setting-labels'
 
   const labels = PIERRE_SETTING_LABELS
@@ -11,11 +13,6 @@
 
   function updateTreeSettings(patch: Partial<CompareTreeSettings>) {
     onSetTreeSettings({ ...treeSettings, ...patch })
-  }
-
-  function readNumber(event: Event) {
-    const value = (event.currentTarget as HTMLInputElement).valueAsNumber
-    return Number.isFinite(value) ? value : 0
   }
 
   const sortModeOptions = [
@@ -57,141 +54,59 @@
 {#if activeSection === 'structure'}
   <section class="settings-group compare-section-card">
     <div class="settings-group-grid">
-      <div class="settings-row">
-        <div class="settings-row-copy">
-          <strong>Sort mode</strong>
-          <p>Use Diffly path order or Pierre's default tree sorter.</p>
-        </div>
-        <div class="settings-control">
-          <Dropdown
-            ariaLabel="Sort mode"
-            options={sortModeOptions}
-            value={treeSettings.sortMode}
-            onChange={(value) => updateTreeSettings({ sortMode: value as CompareTreeSettings['sortMode'] })}
-          />
-        </div>
-      </div>
+      <SelectRow
+        label="Sort mode" description="Use Diffly path order or Pierre's default tree sorter."
+        options={sortModeOptions}
+        value={treeSettings.sortMode}
+        onChange={(value) => updateTreeSettings({ sortMode: value as CompareTreeSettings['sortMode'] })}
+      />
 
-      <div class="settings-row">
-        <div class="settings-row-copy">
-          <strong>{labels.iconSet.label}</strong>
-          <p>{labels.iconSet.description}</p>
-        </div>
-        <div class="settings-control">
-          <Dropdown
-            ariaLabel={labels.iconSet.label}
-            options={iconSetOptions}
-            value={treeSettings.iconSet}
-            onChange={(value) => updateTreeSettings({ iconSet: value as CompareTreeSettings['iconSet'] })}
-          />
-        </div>
-      </div>
+      <SelectRow
+        {...labels.iconSet}
+        options={iconSetOptions}
+        value={treeSettings.iconSet}
+        onChange={(value) => updateTreeSettings({ iconSet: value as CompareTreeSettings['iconSet'] })}
+      />
 
-      <label class="settings-row settings-row-interactive">
-        <div class="settings-row-copy">
-          <strong>{labels.coloredIcons.label}</strong>
-          <p>{labels.coloredIcons.description}</p>
-        </div>
-        <span class="settings-control">
-          <span class="settings-switch">
-            <input
-              checked={treeSettings.coloredIcons}
-              role="switch"
-              type="checkbox"
-              on:change={() => updateTreeSettings({ coloredIcons: !treeSettings.coloredIcons })}
-            />
-            <span aria-hidden="true" class="settings-switch-ui"></span>
-          </span>
-        </span>
-      </label>
+      <ToggleRow
+        {...labels.coloredIcons}
+        checked={treeSettings.coloredIcons}
+        onToggle={() => updateTreeSettings({ coloredIcons: !treeSettings.coloredIcons })}
+      />
 
-      <div class="settings-row">
-        <div class="settings-row-copy">
-          <strong>{labels.initialExpansion.label}</strong>
-          <p>{labels.initialExpansion.description}</p>
-        </div>
-        <div class="settings-control">
-          <Dropdown
-            ariaLabel={labels.initialExpansion.label}
-            options={initialExpansionOptions}
-            value={treeSettings.initialExpansion}
-            onChange={(value) => updateTreeSettings({ initialExpansion: value as CompareTreeSettings['initialExpansion'] })}
-          />
-        </div>
-      </div>
+      <SelectRow
+        {...labels.initialExpansion}
+        options={initialExpansionOptions}
+        value={treeSettings.initialExpansion}
+        onChange={(value) => updateTreeSettings({ initialExpansion: value as CompareTreeSettings['initialExpansion'] })}
+      />
 
       {#if treeSettings.initialExpansion === 'depth'}
-        <div class="settings-row">
-          <div class="settings-row-copy">
-            <strong>Expansion depth</strong>
-            <p>How many directory levels Pierre opens initially.</p>
-          </div>
-          <div class="settings-control">
-            <input
-              min="0"
-              max="12"
-              type="number"
-              value={treeSettings.initialExpansionDepth}
-              on:input={(event) => updateTreeSettings({ initialExpansionDepth: readNumber(event) })}
-            />
-          </div>
-        </div>
+        <NumberRow
+          label="Expansion depth" description="How many directory levels Pierre opens initially."
+          min={0} max={12}
+          value={treeSettings.initialExpansionDepth}
+          onChange={(value) => updateTreeSettings({ initialExpansionDepth: value })}
+        />
       {/if}
 
-      <label class="settings-row settings-row-interactive">
-        <div class="settings-row-copy">
-          <strong>{labels.flattenEmptyDirectories.label}</strong>
-          <p>{labels.flattenEmptyDirectories.description}</p>
-        </div>
-        <span class="settings-control">
-          <span class="settings-switch">
-            <input
-              checked={treeSettings.flattenEmptyDirectories}
-              role="switch"
-              type="checkbox"
-              on:change={() => updateTreeSettings({ flattenEmptyDirectories: !treeSettings.flattenEmptyDirectories })}
-            />
-            <span aria-hidden="true" class="settings-switch-ui"></span>
-          </span>
-        </span>
-      </label>
+      <ToggleRow
+        {...labels.flattenEmptyDirectories}
+        checked={treeSettings.flattenEmptyDirectories}
+        onToggle={() => updateTreeSettings({ flattenEmptyDirectories: !treeSettings.flattenEmptyDirectories })}
+      />
 
-      <label class="settings-row settings-row-interactive">
-        <div class="settings-row-copy">
-          <strong>{labels.stickyFolders.label}</strong>
-          <p>{labels.stickyFolders.description}</p>
-        </div>
-        <span class="settings-control">
-          <span class="settings-switch">
-            <input
-              checked={treeSettings.stickyFolders}
-              role="switch"
-              type="checkbox"
-              on:change={() => updateTreeSettings({ stickyFolders: !treeSettings.stickyFolders })}
-            />
-            <span aria-hidden="true" class="settings-switch-ui"></span>
-          </span>
-        </span>
-      </label>
+      <ToggleRow
+        {...labels.stickyFolders}
+        checked={treeSettings.stickyFolders}
+        onToggle={() => updateTreeSettings({ stickyFolders: !treeSettings.stickyFolders })}
+      />
 
-      <label class="settings-row settings-row-interactive">
-        <div class="settings-row-copy">
-          <strong>{labels.showUnmodified.label}</strong>
-          <p>{labels.showUnmodified.description}</p>
-        </div>
-        <span class="settings-control">
-          <span class="settings-switch">
-            <input
-              checked={treeSettings.showUnmodified}
-              role="switch"
-              type="checkbox"
-              on:change={() => updateTreeSettings({ showUnmodified: !treeSettings.showUnmodified })}
-            />
-            <span aria-hidden="true" class="settings-switch-ui"></span>
-          </span>
-        </span>
-      </label>
-
+      <ToggleRow
+        {...labels.showUnmodified}
+        checked={treeSettings.showUnmodified}
+        onToggle={() => updateTreeSettings({ showUnmodified: !treeSettings.showUnmodified })}
+      />
     </div>
   </section>
 {/if}
@@ -199,57 +114,28 @@
 {#if activeSection === 'density'}
   <section class="settings-group compare-section-card">
     <div class="settings-group-grid">
-      <div class="settings-row">
-        <div class="settings-row-copy">
-          <strong>{labels.density.label}</strong>
-          <p>{labels.density.description}</p>
-        </div>
-        <div class="settings-control">
-          <Dropdown
-            ariaLabel={labels.density.label}
-            options={densityOptions}
-            value={treeSettings.density}
-            onChange={(value) => updateTreeSettings({ density: value as CompareTreeSettings['density'] })}
-          />
-        </div>
-      </div>
+      <SelectRow
+        {...labels.density}
+        options={densityOptions}
+        value={treeSettings.density}
+        onChange={(value) => updateTreeSettings({ density: value as CompareTreeSettings['density'] })}
+      />
 
       {#if treeSettings.density === 'custom'}
-        <div class="settings-row">
-          <div class="settings-row-copy">
-            <strong>Custom density</strong>
-            <p>Unitless Pierre density scale.</p>
-          </div>
-          <div class="settings-control">
-            <input
-              min="0.5"
-              max="2"
-              step="0.1"
-              type="number"
-              value={treeSettings.customDensity}
-              on:input={(event) => updateTreeSettings({ customDensity: readNumber(event) })}
-            />
-          </div>
-        </div>
+        <NumberRow
+          label="Custom density" description="Unitless Pierre density scale."
+          min={0.5} max={2} step={0.1}
+          value={treeSettings.customDensity}
+          onChange={(value) => updateTreeSettings({ customDensity: value })}
+        />
       {/if}
 
-      <div class="settings-row">
-        <div class="settings-row-copy">
-          <strong>{labels.itemHeight.label}</strong>
-          <p>{labels.itemHeight.description}</p>
-        </div>
-        <div class="settings-control">
-          <input
-            min="18"
-            max="60"
-            type="number"
-            value={treeSettings.itemHeight}
-            on:input={(event) => updateTreeSettings({ itemHeight: readNumber(event) })}
-          />
-        </div>
-      </div>
-
-
+      <NumberRow
+        {...labels.itemHeight}
+        min={18} max={60}
+        value={treeSettings.itemHeight}
+        onChange={(value) => updateTreeSettings({ itemHeight: value })}
+      />
     </div>
   </section>
 {/if}
@@ -257,55 +143,25 @@
 {#if activeSection === 'search'}
   <section class="settings-group compare-section-card">
     <div class="settings-group-grid">
-      <label class="settings-row settings-row-interactive">
-        <div class="settings-row-copy">
-          <strong>{labels.search.label}</strong>
-          <p>{labels.search.description}</p>
-        </div>
-        <span class="settings-control">
-          <span class="settings-switch">
-            <input
-              checked={treeSettings.search}
-              role="switch"
-              type="checkbox"
-              on:change={() => updateTreeSettings({ search: !treeSettings.search })}
-            />
-            <span aria-hidden="true" class="settings-switch-ui"></span>
-          </span>
-        </span>
-      </label>
+      <ToggleRow
+        {...labels.search}
+        checked={treeSettings.search}
+        onToggle={() => updateTreeSettings({ search: !treeSettings.search })}
+      />
 
-      <div class="settings-row">
-        <div class="settings-row-copy">
-          <strong>{labels.fileTreeSearchMode.label}</strong>
-          <p>{labels.fileTreeSearchMode.description}</p>
-        </div>
-        <div class="settings-control">
-          <Dropdown
-            ariaLabel={labels.fileTreeSearchMode.label}
-            options={searchModeOptions}
-            value={treeSettings.searchMode}
-            onChange={(value) => updateTreeSettings({ searchMode: value as CompareTreeSettings['searchMode'] })}
-          />
-        </div>
-      </div>
+      <SelectRow
+        {...labels.fileTreeSearchMode}
+        options={searchModeOptions}
+        value={treeSettings.searchMode}
+        onChange={(value) => updateTreeSettings({ searchMode: value as CompareTreeSettings['searchMode'] })}
+      />
 
-      <div class="settings-row">
-        <div class="settings-row-copy">
-          <strong>{labels.searchBlurBehavior.label}</strong>
-          <p>{labels.searchBlurBehavior.description}</p>
-        </div>
-        <div class="settings-control">
-          <Dropdown
-            ariaLabel={labels.searchBlurBehavior.label}
-            options={searchBlurBehaviorOptions}
-            value={treeSettings.searchBlurBehavior}
-            onChange={(value) => updateTreeSettings({ searchBlurBehavior: value as CompareTreeSettings['searchBlurBehavior'] })}
-          />
-        </div>
-      </div>
-
-
+      <SelectRow
+        {...labels.searchBlurBehavior}
+        options={searchBlurBehaviorOptions}
+        value={treeSettings.searchBlurBehavior}
+        onChange={(value) => updateTreeSettings({ searchBlurBehavior: value as CompareTreeSettings['searchBlurBehavior'] })}
+      />
     </div>
   </section>
 {/if}

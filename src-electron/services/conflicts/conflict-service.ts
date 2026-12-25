@@ -13,6 +13,7 @@ import { replaceFile } from '../atomic-file'
 import { encodeDocument, readMemoryDocument } from '../documents/document-reader'
 import { readGitObjectByOid } from '../git/git-object-store'
 import { runGit } from '../git/git-service'
+import { isNotFound } from '../type-guards'
 import { OperationJournal } from '../review/operation-journal'
 import { inferConflictKind, readUnmergedStages, type UnmergedStage } from './conflict-index'
 
@@ -131,8 +132,21 @@ export class ConflictService {
       await this.journal.complete(journalId, undo)
       return this.sessions.refresh(request.sessionId)
     } catch (error) {
-      await restoreConflict(undo).catch(() => undefined)
+      let restoreError: unknown = null
+      // The file comes first: its text exists nowhere else, while Git still has the stages.
+      await restoreWorkingFile(undo).catch((reason: unknown) => { restoreError = reason })
+      await restoreIndex(undo).catch(async (reason: unknown) => {
+        // A locked index often refused the resolution too, then nothing is missing.
+        const current = await readUnmergedStages(undo.repositoryRoot, undo.path).catch(() => null)
+        if (JSON.stringify(current) !== JSON.stringify(undo.stages)) restoreError ??= reason
+      })
       await this.journal.fail(journalId).catch(() => undefined)
+      if (restoreError) {
+        throw new Error(
+          `${errorText(error)} The conflict could not be restored completely: ${errorText(restoreError)}`,
+          { cause: error },
+        )
+      }
       throw error
     }
   }
@@ -144,7 +158,9 @@ export class ConflictService {
     if (payload.state !== 'complete' || !isConflictUndoData(payload.data)) {
       throw new Error('Conflict operation journal is invalid.')
     }
-    await restoreConflict(payload.data)
+    // The index comes first: if it is locked, the file must stay as it is.
+    await restoreIndex(payload.data)
+    await restoreWorkingFile(payload.data)
     await this.journal.remove(entry.id)
     return this.sessions.refresh(sessionId)
   }
@@ -191,25 +207,34 @@ async function readWorkingSnapshot(path: string): Promise<ConflictUndoData['work
     if (info.isSymbolicLink() || !info.isFile()) throw new Error('Conflict path is not a regular file.')
     return { exists: true, bytes: (await readFile(path)).toString('base64'), mode: info.mode }
   } catch (error) {
-    if (typeof error === 'object' && error !== null && 'code' in error && error.code === 'ENOENT') {
+    if (isNotFound(error)) {
       return { exists: false, bytes: '', mode: null }
     }
     throw error
   }
 }
 
-async function restoreConflict(data: ConflictUndoData) {
-  await runGit(data.repositoryRoot, ['update-index', '--force-remove', '--', data.path], { allowNonZeroExit: true })
-  const indexInfo = data.stages.map((stage) =>
-    `${stage.mode.toString(8)} ${stage.oid} ${stage.stage}\t${data.path}\n`
-  ).join('')
-  await runGit(data.repositoryRoot, ['update-index', '--index-info'], { stdin: indexInfo })
+async function restoreWorkingFile(data: ConflictUndoData) {
   const path = repositoryPath(data.repositoryRoot, data.path)
   if (data.working.exists) {
     await writeAtomic(path, Buffer.from(data.working.bytes, 'base64'), data.working.mode ?? 0o100644)
   } else {
     await rm(path, { force: true })
   }
+}
+
+async function restoreIndex(data: ConflictUndoData) {
+  // Mode 0 removes the resolved entry. One call, so a lock cannot come in between.
+  // With -z Git takes the path as it is, also with quotes in it.
+  const removal = `0 ${'0'.repeat(data.stages[0]?.oid.length ?? 40)}\t${data.path}\0`
+  const indexInfo = removal + data.stages.map((stage) =>
+    `${stage.mode.toString(8)} ${stage.oid} ${stage.stage}\t${data.path}\0`
+  ).join('')
+  await runGit(data.repositoryRoot, ['update-index', '-z', '--index-info'], { stdin: indexInfo })
+}
+
+function errorText(error: unknown) {
+  return error instanceof Error ? error.message : String(error)
 }
 
 async function writeAtomic(path: string, bytes: Uint8Array, mode: number) {

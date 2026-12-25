@@ -3,6 +3,7 @@ import { mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { ReviewBundle, ReviewThread } from '../../../src/lib/review-types'
 import { replaceFile } from '../atomic-file'
+import { isNotFound } from '../type-guards'
 
 const MAX_REVIEW_BYTES = 16 * 1024 * 1024
 
@@ -92,8 +93,4 @@ function validateReviewFile(value: unknown, compareIdentity: string): ReviewFile
     throw new Error('Review file is corrupt or unsupported.')
   }
   return value as ReviewFile
-}
-
-function isNotFound(error: unknown) {
-  return typeof error === 'object' && error !== null && 'code' in error && error.code === 'ENOENT'
 }

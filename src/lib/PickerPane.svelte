@@ -65,8 +65,6 @@
     ? compactPath(pane.selectedTargetPath)
     : `No ${targetKindName} selected`
   $: targetReady = Boolean(pane.selectedTargetPath)
-  $: currentDirectoryCount = pane.currentListing?.directories.length ?? 0
-  $: currentFileCount = pane.currentListing?.files.length ?? 0
   $: selectedTargetPathSet = new Set(
     pane.selectedTargetPaths?.length
       ? pane.selectedTargetPaths
@@ -158,7 +156,7 @@
       rowsHost?.focus({ preventScroll: true })
     }
 
-    scrollHighlightedIntoView()
+    scrollRowIndexIntoView(highlightedIndex)
   }
 
   function scrollRowIndexIntoView(rowIndex: number) {
@@ -193,10 +191,6 @@
 
     highlightedIndex = rowIndex
     scrollRowIndexIntoView(rowIndex)
-  }
-
-  function scrollHighlightedIntoView() {
-    scrollRowIndexIntoView(highlightedIndex)
   }
 
   function handleRowClick(index: number, entry: ExplorerEntry, event: MouseEvent) {
@@ -250,11 +244,9 @@
   }
 
   onMount(() => {
-    if (typeof ResizeObserver !== 'undefined') {
-      resizeObserver = new ResizeObserver(syncRowsViewportHeight)
-      if (rowsHost) {
-        resizeObserver.observe(rowsHost)
-      }
+    resizeObserver = new ResizeObserver(syncRowsViewportHeight)
+    if (rowsHost) {
+      resizeObserver.observe(rowsHost)
     }
 
     syncRowsViewportHeight()
@@ -274,7 +266,6 @@
 
 <section
   class:left-picker-pane={side === 'left'}
-  class:right-picker-pane={side === 'right'}
   class:drop-active={dropActive}
   class="picker-pane"
   use:fileDropZone={{
@@ -304,11 +295,6 @@
 
     <div class="picker-selected-target">
       <code title={pane.selectedTargetPath || selectedTargetDisplayText}>{selectedTargetDisplayText}</code>
-    </div>
-
-    <div class="picker-pane-meta-row">
-      <span>{currentDirectoryCount} folders</span>
-      <span>{currentFileCount} files</span>
     </div>
 
     <div class="picker-action-row">

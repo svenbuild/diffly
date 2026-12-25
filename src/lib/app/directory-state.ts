@@ -1,17 +1,11 @@
 import { getParentPath, ROOT_GROUP } from '../path-utils'
-import type { DirectoryEntryResult, EntryStatus } from '../types'
-import type { FolderSection } from '../ui-types'
+import type { DirectoryEntryResult } from '../types'
 
 const LOW_PRIORITY_DEFAULT_BASENAMES = new Set([
-  'bun.lock',
   'bun.lockb',
-  'cargo.lock',
-  'composer.lock',
   'go.sum',
   'package-lock.json',
   'pnpm-lock.yaml',
-  'poetry.lock',
-  'yarn.lock',
 ])
 
 const LOW_PRIORITY_DEFAULT_DIRECTORIES = new Set([
@@ -44,40 +38,6 @@ const LOW_PRIORITY_DEFAULT_EXTENSIONS = new Set([
 const MEDIUM_DEFAULT_ENTRY_SIZE_BYTES = 256 * 1024
 const LARGE_DEFAULT_ENTRY_SIZE_BYTES = 1024 * 1024
 
-export function buildGroups(entries: DirectoryEntryResult[]) {
-  const groups = new Map<string, DirectoryEntryResult[]>()
-
-  for (const entry of entries) {
-    const groupKey = getParentPath(entry.relativePath)
-
-    if (!groups.has(groupKey)) {
-      groups.set(groupKey, [])
-    }
-
-    groups.get(groupKey)?.push(entry)
-  }
-
-  return Array.from(groups.entries())
-    .map(([key, groupedEntries]) => ({
-      key,
-      label: key === ROOT_GROUP ? 'Root' : key,
-      entries: [...groupedEntries].sort((left, right) =>
-        left.relativePath.localeCompare(right.relativePath),
-      ),
-    }))
-    .sort((left, right) => left.label.localeCompare(right.label))
-}
-
-export function filterDirectoryEntries(
-  entries: DirectoryEntryResult[],
-  statusFilters: EntryStatus[],
-) {
-  if (statusFilters.length === 0) {
-    return entries
-  }
-
-  return entries.filter((entry) => statusFilters.includes(entry.status))
-}
 
 export function isDiffableDirectoryEntry(
   entry: DirectoryEntryResult | null | undefined,
@@ -144,15 +104,3 @@ function isLowPriorityDefaultEntry(entry: DirectoryEntryResult) {
   )
 }
 
-export function reconcileCollapsedState(
-  previousState: Record<string, boolean>,
-  sections: FolderSection[],
-) {
-  const nextState: Record<string, boolean> = {}
-
-  for (const section of sections) {
-    nextState[section.key] = previousState[section.key] ?? false
-  }
-
-  return nextState
-}

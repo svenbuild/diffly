@@ -88,10 +88,6 @@
   export let onCollapseStateChange: (allCollapsed: boolean) => void = () => {}
 
   const DIRECTORY_DIFF_LOAD_CONCURRENCY = resolveDirectoryDiffLoadConcurrency()
-  const DIRECTORY_DIFF_SESSION_LOAD_CONCURRENCY = resolveDirectoryDiffLoadConcurrency()
-  const DIRECTORY_DIFF_INITIAL_LOAD_COUNT = 0
-  const DIRECTORY_DIFF_SELECTION_LOAD_RADIUS = 0
-  const DIRECTORY_DIFF_VISIBLE_LOAD_PADDING = 0
   const EMPTY_SYSTEM_MONITOR: SystemMonitorSnapshot = {
     busyWorkers: 0,
     totalWorkers: 0,
@@ -109,7 +105,6 @@
   let resolvedEntryStatesByDetailKey = new Map<string, EntryDiffState>()
   let pendingEntryStateUpdates = new Map<string, EntryDiffState>()
   let entryByPath = new Map<string, DirectoryEntryResult>()
-  let entryIndexByPath = new Map<string, number>()
   let textEntryIndexByPath = new Map<string, number>()
   let loadedEntryCache = new Map<string, LoadedDirectoryDiff>()
   let changedEntryPaths: string[] = []
@@ -175,14 +170,6 @@
 
     lastSystemMonitorSignature = signature
     onSystemMonitorChange(nextStats)
-  }
-
-  function handleSystemMonitorChange(stats: SystemMonitorSnapshot) {
-    publishDirectorySystemMonitorStats(stats)
-  }
-
-  function entryKey(entry: DirectoryEntryResult) {
-    return entry.relativePath
   }
 
   function entryDetailKey(entry: DirectoryEntryResult) {
@@ -253,19 +240,15 @@
   }
 
   function syncEntryCollections() {
-    const nextPaths = new Set<string>()
     const nextDiffablePaths = new Set<string>()
     const nextDiffableDetailKeys = new Set<string>()
     const nextEntryByPath = new Map<string, DirectoryEntryResult>()
-    const nextEntryIndexByPath = new Map<string, number>()
     const nextCollapsedPaths = new Set<string>()
     const nextStates = new Map<string, EntryDiffState>()
 
-    for (const [index, entry] of directoryEntries.entries()) {
-      const key = entryKey(entry)
-      nextPaths.add(key)
+    for (const entry of directoryEntries) {
+      const key = entry.relativePath
       nextEntryByPath.set(key, entry)
-      nextEntryIndexByPath.set(key, index)
       if (isDiffableDirectoryEntry(entry)) {
         nextDiffablePaths.add(key)
         nextDiffableDetailKeys.add(entryDetailKey(entry))
@@ -288,7 +271,7 @@
     }
 
     for (const key of collapsedPaths) {
-      if (nextPaths.has(key)) {
+      if (nextEntryByPath.has(key)) {
         nextCollapsedPaths.add(key)
       }
     }
@@ -310,7 +293,6 @@
       Array.from(loadedEntryCache).filter(([path]) => nextDiffablePaths.has(path)),
     )
     entryByPath = nextEntryByPath
-    entryIndexByPath = nextEntryIndexByPath
     changedEntryPaths = []
     entryStructureRevision += 1
     diffableDetailKeys = nextDiffableDetailKeys
@@ -372,8 +354,6 @@
   }
 
   function pruneDiffStats(activeKeys: Set<string>) {
-    let changed = false
-
     for (const [key, stats] of diffStatsByEntryKey) {
       if (activeKeys.has(key)) {
         continue
@@ -387,20 +367,11 @@
         lines: diffStatsTotals.lines - stats.lines,
       }
       diffStatsByEntryKey.delete(key)
-      changed = true
     }
 
-    const nextResolvedKeys = new Set(
+    resolvedDiffStatsKeys = new Set(
       Array.from(resolvedDiffStatsKeys).filter((key) => activeKeys.has(key)),
     )
-    if (nextResolvedKeys.size !== resolvedDiffStatsKeys.size) {
-      resolvedDiffStatsKeys = nextResolvedKeys
-      changed = true
-    }
-
-    if (changed) {
-      publishDiffStats()
-    }
   }
 
   function trackDiffStats(entry: DirectoryEntryResult, diff: FileDiffResult | null) {
@@ -515,7 +486,7 @@
   }
 
   function getEntryState(entry: DirectoryEntryResult) {
-    const path = entryKey(entry)
+    const path = entry.relativePath
     const state = pendingEntryStateUpdates.get(path) ?? entryStates.get(path) ?? null
     if (state && entryStateIsCurrent(state, entry)) {
       return state
@@ -546,10 +517,6 @@
         entry.diffEntryStatus !== 'unsupported' &&
         !entry.binary,
     )
-  }
-
-  function isCollapsed(path: string) {
-    return collapsedPaths.has(path)
   }
 
   function setCollapsed(path: string, collapsed: boolean) {
@@ -586,10 +553,10 @@
 
   async function ensureLoaded(
     entry: DirectoryEntryResult,
-    generation = loadGeneration,
-    loadRevision = revision,
+    generation: number,
+    loadRevision: number,
   ) {
-    const path = entryKey(entry)
+    const path = entry.relativePath
     const detailKey = entryDetailKey(entry)
     const state = getEntryState(entry)
 
@@ -694,7 +661,7 @@
       return
     }
 
-    const path = entryKey(entry)
+    const path = entry.relativePath
     if (loadQueueKeys.has(path)) {
       return
     }
@@ -811,10 +778,7 @@
   }
 
   function pumpLoadQueue() {
-    const loadConcurrency = detailLoader.kind === 'diffSession'
-      ? DIRECTORY_DIFF_SESSION_LOAD_CONCURRENCY
-      : DIRECTORY_DIFF_LOAD_CONCURRENCY
-    while (activeLoadCount < loadConcurrency) {
+    while (activeLoadCount < DIRECTORY_DIFF_LOAD_CONCURRENCY) {
       const entry = takeNextQueuedEntry()
       if (!entry) {
         return
@@ -835,88 +799,20 @@
     }
   }
 
-  function collectEntryWindow(
-    path: string,
-    radius: number,
-    target: string[],
-    seenPaths: Set<string>,
-  ) {
-    if (!path) {
-      return
-    }
-
-    const centerIndex = entryIndexByPath.get(path) ?? -1
-    if (centerIndex < 0) {
-      return
-    }
-
-    const startIndex = Math.max(0, centerIndex - radius)
-    const endIndex = Math.min(
-      directoryEntries.length - 1,
-      centerIndex + radius,
-    )
-
-    for (let index = startIndex; index <= endIndex; index += 1) {
-      const entry = directoryEntries[index]
-      const entryPath = entry.relativePath
-
-      if (seenPaths.has(entryPath) || !entryNeedsLoad(entry)) {
-        continue
-      }
-
-      seenPaths.add(entryPath)
-      target.push(entryPath)
-    }
-  }
-
-  function scheduleEntryWindow(path: string, radius: number, priority = false) {
-    const paths: string[] = []
-    collectEntryWindow(path, radius, paths, new Set())
-
-    for (const entryPath of paths) {
-      scheduleEntryLoad(entryByPath.get(entryPath), priority && entryPath === path)
-    }
-  }
-
   function replacePriorityLoadQueue(paths: string[]) {
-    const priorityPaths: string[] = []
-    const priorityPathSet = new Set<string>()
-
-    for (const path of paths) {
-      collectEntryWindow(
-        path,
-        DIRECTORY_DIFF_VISIBLE_LOAD_PADDING,
-        priorityPaths,
-        priorityPathSet,
-      )
-    }
+    const priorityPathSet = new Set(paths.filter((path) => entryNeedsLoad(entryByPath.get(path))))
 
     const normalQueuedPaths = normalLoadQueue
       .slice(normalLoadQueueHead)
       .filter((path) => !priorityPathSet.has(path))
 
-    priorityLoadQueue = priorityPaths
+    priorityLoadQueue = Array.from(priorityPathSet)
     normalLoadQueue = normalQueuedPaths
     priorityLoadQueueHead = 0
     normalLoadQueueHead = 0
     loadQueueKeys = new Set([...priorityLoadQueue, ...normalLoadQueue])
     publishDirectorySystemMonitorStats()
     pumpLoadQueue()
-  }
-
-  function scheduleInitialLoads() {
-    let scheduledCount = 0
-
-    for (const entry of directoryEntries) {
-      if (scheduledCount >= DIRECTORY_DIFF_INITIAL_LOAD_COUNT) {
-        return
-      }
-
-      if (isDiffableDirectoryEntry(entry)) {
-        scheduleEntryLoad(entry)
-        scheduledCount += 1
-      }
-    }
   }
 
   function scheduleActiveLoads() {
@@ -926,53 +822,17 @@
 
     if (selectedEntry) {
       scheduleEntryLoad(selectedEntry, true)
-      if (detailLoader.kind === 'localPaths') {
-        scheduleEntryWindow(selectedEntry.relativePath, DIRECTORY_DIFF_SELECTION_LOAD_RADIUS, true)
-      }
-    }
-    if (detailLoader.kind === 'localPaths') {
-      scheduleInitialLoads()
     }
   }
 
   function requestVisibleEntries(paths: string[]) {
-    const visiblePaths: string[] = []
-    const seenPaths = new Set<string>()
-
-    for (const path of paths) {
-      if (seenPaths.has(path)) {
-        continue
-      }
-
-      seenPaths.add(path)
-      visiblePaths.push(path)
-    }
-
-    if (visiblePaths.length > 0) {
-      replacePriorityLoadQueue(visiblePaths)
-    }
-  }
-
-  function scheduleSelectedEntryWindow(path: string) {
-    if (!path) {
-      return
-    }
-
-    const entry = entryByPath.get(path)
-    if (!isDiffableDirectoryEntry(entry)) {
-      return
-    }
-
-    if (!isCollapsed(entry.relativePath)) {
-      scheduleEntryLoad(entry, true)
-      if (detailLoader.kind === 'localPaths') {
-        scheduleEntryWindow(entry.relativePath, DIRECTORY_DIFF_SELECTION_LOAD_RADIUS, true)
-      }
+    if (paths.length > 0) {
+      replacePriorityLoadQueue(paths)
     }
   }
 
   function toggleEntry(entry: DirectoryEntryResult) {
-    const nextCollapsed = !isCollapsed(entry.relativePath)
+    const nextCollapsed = !collapsedPaths.has(entry.relativePath)
     setCollapsed(entry.relativePath, nextCollapsed)
     if (!nextCollapsed) {
       scheduleEntryLoad(entry, true)
@@ -1198,13 +1058,11 @@
 
   $: directoryEntries,
     entryByPath,
-    entryIndexByPath,
     selectedRelativePath,
     revision,
     loadGeneration,
     scheduleActiveLoads()
 
-  $: selectedRelativePath, scheduleSelectedEntryWindow(selectedRelativePath)
   $: calculateAllStats,
     directoryEntries,
     entryByPath,
@@ -1248,11 +1106,6 @@
     <div class="compare-viewer-state">
       <p>No text file changes.</p>
     </div>
-  {:else if !hasRenderableDirectoryItems}
-    <div class="compare-viewer-state">
-      <span class="refresh-spinner visible"></span>
-      <p>Preparing diffs...</p>
-    </div>
   {:else}
     <PierreDirectoryVirtualDiffView
       entries={textEntries}
@@ -1270,7 +1123,7 @@
       toggleEntry={toggleEntryByPath}
       {requestVisibleEntries}
       pauseDiffLoading={pauseDirectoryDiffLoads}
-      onSystemMonitorChange={handleSystemMonitorChange}
+      onSystemMonitorChange={publishDirectorySystemMonitorStats}
       {reviewModeEnabled}
       {reviewSourceKind}
       reviewSessionId={detailLoader.kind === 'diffSession' ? detailLoader.sessionId : null}

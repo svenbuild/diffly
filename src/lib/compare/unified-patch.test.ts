@@ -1,3 +1,4 @@
+import { applyPatch } from 'diff'
 import { describe, expect, it } from 'vitest'
 import { buildUnifiedPatch } from './unified-patch'
 
@@ -140,6 +141,40 @@ describe('buildUnifiedPatch', () => {
         '',
       ].join('\n'),
     )
+  })
+
+  it('shows a change of only the last line break', () => {
+    expect(patch('a\nb', 'a\nb\n', 0)).toBe(
+      [
+        '--- a/file.txt',
+        '+++ b/file.txt',
+        '@@ -2,1 +2,1 @@',
+        '-b',
+        '\\ No newline at end of file',
+        '+b',
+        '',
+      ].join('\n'),
+    )
+  })
+
+  it('makes a patch that applies when text follows a last line without line break', () => {
+    const [left, right] = ['a\nb', 'a\nb\nc\n']
+    expect(applyPatch(left, patch(left, right))).toBe(right)
+  })
+
+  it('gives up on a line diff early when two large files have nothing in common', () => {
+    const text = (name: string) => Array.from({ length: 20000 }, (_, index) => `${name}${index}\n`).join('')
+    const start = performance.now()
+    const result = patch(text('left'), text('right'))
+    expect(performance.now() - start).toBeLessThan(500)
+    expect(applyPatch(text('left'), result)).toBe(text('right'))
+  })
+
+  it('keeps a large addition to a large file small', () => {
+    const left = Array.from({ length: 20000 }, (_, index) => `line${index}\n`).join('')
+    const right = left + Array.from({ length: 2500 }, (_, index) => `new${index}\n`).join('')
+    const changed = patch(left, right).split('\n').filter((line) => /^[-+](?![-+])/.test(line))
+    expect(changed).toHaveLength(2500)
   })
 
   it('keeps carriage returns from CRLF input on patch lines', () => {

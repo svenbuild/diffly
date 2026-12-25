@@ -76,14 +76,6 @@ export function createTokenHoverController(): TokenHoverController {
     return card
   }
 
-  function appendRow(parent: HTMLElement, className: string, text: string) {
-    const row = document.createElement('div')
-    row.className = className
-    row.textContent = text
-    parent.appendChild(row)
-    return row
-  }
-
   function buildCard(entry: TokenHoverEntry): HTMLDivElement {
     const element = ensureCard()
 

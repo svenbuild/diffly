@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import type { DocumentDraft, DraftSummary } from '../../../src/lib/workspace-types'
 import { documentTargetIdentity } from './document-reader'
 import { replaceFile } from '../atomic-file'
+import { isRecord, isNotFound } from '../type-guards'
 
 const MAX_DRAFT_BYTES = 64 * 1024 * 1024
 const MAX_MANIFEST_BYTES = 4 * 1024 * 1024
@@ -196,12 +197,4 @@ function validateDraftId(id: string) {
   if (!/^[a-f0-9]{64}$/.test(id)) {
     throw new Error('Invalid draft id.')
   }
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
-
-function isNotFound(error: unknown) {
-  return isRecord(error) && error.code === 'ENOENT'
 }

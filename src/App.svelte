@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount, tick } from 'svelte'
+  import { onMount } from 'svelte'
   import CompareScreen from './lib/screens/CompareScreen.svelte'
   import SetupScreen from './lib/screens/SetupScreen.svelte'
 
@@ -17,7 +17,6 @@
     listRoots,
     loadSessionState,
     onLaunchContext,
-    openCompareItem,
     openDiffEntry,
     openExternalUrl as openExternalUrlApi,
     onWorkspaceCloseRequested,
@@ -32,7 +31,6 @@
     DEFAULT_COMPARE_SIDEBAR_WIDTH,
     createCompareSidebarResizeController,
   } from './lib/app/compare-sidebar-resize'
-  import { createDiffCacheController } from './lib/app/diff-cache'
   import { createRebuildThrottle } from './lib/app/rebuild-throttle'
   import {
     countGitEntriesByScope,
@@ -59,7 +57,6 @@
     getUpdateIndicatorTitle,
     shouldShowUpdateIndicator as shouldShowUpdateIndicatorState,
     type UpdateIndicatorState,
-    type UpdateStatus,
   } from './lib/app/update-controller'
   import {
     isLaunchContext,
@@ -105,7 +102,6 @@
     isCurrentFolderSelected,
     isTargetSelected,
     retitlePane,
-    sanitizePaneForMode,
   } from './lib/app/explorer-state'
   import { buildPersistedSession } from './lib/app/session'
   import { planPathDrop, type PathDropPlan } from './lib/app/file-drop'
@@ -125,7 +121,6 @@
     DiffSource,
     DirectoryDetailLoader,
     DirectoryEntryResult,
-    EntryStatus,
     ExplorerEntry,
     FileDiffResult,
     GitDiffSource,
@@ -176,19 +171,12 @@
 
   const SESSION_SAVE_DELAY_MS = 180
   const THEME_SWITCH_DURATION_MS = 140
-  const BACKGROUND_DIFF_PRELOAD_DELAY_MS = 250
-  const BACKGROUND_DIFF_PRELOAD_CONCURRENCY = 1
   const DIRECTORY_COMPARE_POLL_INTERVAL_MS = 50
   const DEFAULT_UPDATE_CHANNEL: UpdateChannel = 'stable'
 
   type Screen = 'setup' | 'compare' | 'settings'
   type CompareDirtyReason = 'comparisonRules'
-  interface DiffScrollSnapshot {
-    viewMode: ViewMode
-  }
 
-  export let initialSession: PersistedSession | null = null
-  export let startupFolderPath: string | null = null
   let pendingStartupOverridePath: string | null = null
   let unsavedDialogOpen = false
   let unsavedDialogBusy = false
@@ -226,15 +214,8 @@
   // Bumped after a Git recent repo is saved so GitSetupPanel reloads its list.
   let recentsReloadRequestId = 0
   let viewMode: ViewMode = 'sideBySide'
-  let appearanceSettings: AppearanceSettings = normalizeAppearanceSettings(
-    initialSession?.appearance,
-    initialSession?.themeMode,
-    initialSession?.viewerTextSize
-  )
-  let systemPrefersDark =
-    typeof window !== 'undefined' && typeof window.matchMedia === 'function'
-      ? window.matchMedia('(prefers-color-scheme: dark)').matches
-      : true
+  let appearanceSettings: AppearanceSettings = normalizeAppearanceSettings(undefined, undefined, undefined)
+  let systemPrefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches
   let resolvedThemeMode: Exclude<ThemeMode, 'system'> = 'dark'
   let themeEditorOpen = false
   let themeEditorPreview: AppearanceSettings | null = null
@@ -260,20 +241,16 @@
     includeUnchanged: false,
   }
   let loading = false
-  let detailLoading = false
   let pickerLoading = false
   let errorMessage = ''
   let directoryEntries: DirectoryEntryResult[] = []
   let directoryEntriesRevision = 0
-  let filteredDirectoryEntries: DirectoryEntryResult[] = []
-  let filteredDirectoryEntryPaths = new Set<string>()
   let directoryRenderableEntryCount = 0
   let selectedRelativePath = ''
   let directoryScrollTargetRevision = 0
   let activeDiff: FileDiffResult | null = null
   let compareLoadingState: CompareLoadingState = {
     active: false,
-    detail: undefined,
     elapsedMs: 0,
     label: '',
     stage: '',
@@ -304,27 +281,19 @@
   let compareRevision = 0
   let invalidatedEntryPath = ''
   let invalidatedEntryRevision = 0
-  let activeDirectoryCompareJobId = ''
   let directoryComparePollTimer: number | null = null
-  let directoryCompareEntrySlots: Array<DirectoryEntryResult | null | undefined> = []
   let directoryComparePairs: DirectoryComparePair[] = []
   let directoryComparePairSlots: Array<Array<DirectoryEntryResult | null | undefined>> = []
   let directoryComparePairChangedIndices: number[][] = []
   let directoryComparePairIndexSets: Array<Set<number>> = []
   let directoryComparePairIndexOrderDirty: boolean[] = []
-  let directoryComparePairJobs: Array<{ jobId: string; pairIndex: number; done: boolean }> = []
+  let directoryComparePairJobs: Array<{ jobId: string; done: boolean }> = []
   let directoryComparePairTimers: Array<number | null> = []
   const directoryEntriesRebuild = createRebuildThrottle(flushDirectoryEntriesFromPairs)
   let pendingDirectoryDefaultSelection: {
     previousSelectedPath: string
     revision: number
-    restoreScroll: DiffScrollSnapshot | null
   } | null = null
-  let paneNavigationScrollFrame: number | null = null
-  let paneWheelScrollFrame: number | null = null
-  let diffNavigationScrollFrame: number | null = null
-  let diffNavigationIdleTimer: number | null = null
-  let currentDiffHunk = -1
   let persistenceReady = false
   let saveSessionTimer: number | null = null
   let compareComponentsPreloadCancel: (() => void) | null = null
@@ -333,7 +302,6 @@
   let compareSurfaceTransitionFrame: number | null = null
   let compareSurfaceTransitionTimer: number | null = null
   let compareSurfaceTransitioning = false
-  let activeDetailRequestId = 0
   let compareSidebarWidth = DEFAULT_COMPARE_SIDEBAR_WIDTH
   let compareSidebarResizeActive = false
   let compareDirtyReason: CompareDirtyReason | null = null
@@ -344,13 +312,7 @@
     left: 0,
     right: 0,
   }
-  let canNavigateDiffs = false
-  let canGoToPreviousDiff = false
-  let canGoToNextDiff = false
   let textDiffActive = false
-  const diffCache = createDiffCacheController({
-    openCompareItem,
-  })
   const compareSidebarResizeController = createCompareSidebarResizeController({
     getEnabled: () => mode === 'directory',
     setActive: (active) => {
@@ -458,7 +420,7 @@
   }
 
   function runFileCompareRefreshIfActive() {
-    if (screen !== 'compare' || mode !== 'file' || loading || detailLoading) {
+    if (screen !== 'compare' || mode !== 'file' || loading) {
       return
     }
 
@@ -551,30 +513,16 @@
   }
 
   function scheduleCompareComponentsPreload() {
-    if (typeof window === 'undefined' || compareComponentsPreloadCancel) {
-      return
-    }
-
     const preload = () => {
       compareComponentsPreloadCancel = null
       void loadCompareComponents().then(loadEditorComponents).catch(() => undefined)
     }
 
-    if ('requestIdleCallback' in window && 'cancelIdleCallback' in window) {
-      const handle = window.requestIdleCallback(preload, { timeout: 1500 })
-      compareComponentsPreloadCancel = () => window.cancelIdleCallback(handle)
-      return
-    }
-
-    const handle = globalThis.setTimeout(preload, 600)
-    compareComponentsPreloadCancel = () => globalThis.clearTimeout(handle)
+    const handle = window.requestIdleCallback(preload, { timeout: 1500 })
+    compareComponentsPreloadCancel = () => window.cancelIdleCallback(handle)
   }
 
   function pulseCompareSurface() {
-    if (typeof window === 'undefined') {
-      return
-    }
-
     if (compareSurfaceTransitionTimer !== null) {
       window.clearTimeout(compareSurfaceTransitionTimer)
     }
@@ -605,21 +553,10 @@
           ? getWorkspaceSnapshot().documents.get(getWorkspaceSnapshot().activeDocumentId!)?.saving ?? false
           : false,
         directoryEntries: directoryEntries.length,
-        errorMessage,
         loading,
-        mode,
         screen,
         selectedRelativePath,
       }),
-      selectPath: async (relativePath: string) => {
-        const entry = directoryEntries.find((candidate) => candidate.relativePath === relativePath)
-        if (!entry) {
-          return false
-        }
-
-        await selectEntry(entry)
-        return true
-      },
     })
   }
 
@@ -656,7 +593,7 @@
       if (choice === 'save') {
         const result = await workspaceDocumentController.saveAll()
         if (result && !result.ok) {
-          unsavedDialogError = `Save failed: ${result.error.code}`
+          if (!('canceled' in result)) unsavedDialogError = `Save failed: ${result.error.code}`
           return
         }
       } else {
@@ -720,23 +657,13 @@
     const unsubscribeCompareLoading = subscribeCompareLoading((state) => {
       compareLoadingState = state
     })
-    const colorSchemeQuery =
-      typeof window !== 'undefined' && typeof window.matchMedia === 'function'
-        ? window.matchMedia('(prefers-color-scheme: dark)')
-        : null
+    const colorSchemeQuery = window.matchMedia('(prefers-color-scheme: dark)')
     const handleColorSchemeChange = (event: MediaQueryListEvent) => {
       systemPrefersDark = event.matches
     }
 
-    if (colorSchemeQuery) {
-      systemPrefersDark = colorSchemeQuery.matches
-
-      if (typeof colorSchemeQuery.addEventListener === 'function') {
-        colorSchemeQuery.addEventListener('change', handleColorSchemeChange)
-      } else {
-        colorSchemeQuery.addListener(handleColorSchemeChange)
-      }
-    }
+    systemPrefersDark = colorSchemeQuery.matches
+    colorSchemeQuery.addEventListener('change', handleColorSchemeChange)
 
     const removeLaunchContextListener = onLaunchContext((context) => {
       const openHerePath = isLaunchContext(context) ? context.openHerePath : ''
@@ -750,13 +677,7 @@
     scheduleCompareComponentsPreload()
 
     return () => {
-      if (colorSchemeQuery) {
-        if (typeof colorSchemeQuery.removeEventListener === 'function') {
-          colorSchemeQuery.removeEventListener('change', handleColorSchemeChange)
-        } else {
-          colorSchemeQuery.removeListener(handleColorSchemeChange)
-        }
-      }
+      colorSchemeQuery.removeEventListener('change', handleColorSchemeChange)
 
       if (saveSessionTimer !== null) {
         window.clearTimeout(saveSessionTimer)
@@ -768,7 +689,6 @@
       removeLaunchContextListener()
       removeCloseRequestListener()
       unsubscribeCompareLoading()
-      diffCache.cancelBackgroundPreload()
       disposeDiffSessionQuietly(activeDiffSessionId)
       workspaceDocumentController.dispose()
 
@@ -784,25 +704,9 @@
         window.cancelAnimationFrame(compareSurfaceTransitionFrame)
       }
 
-      if (paneNavigationScrollFrame !== null) {
-        window.cancelAnimationFrame(paneNavigationScrollFrame)
-      }
-
-      if (paneWheelScrollFrame !== null) {
-        window.cancelAnimationFrame(paneWheelScrollFrame)
-      }
-
       compareSidebarResizeController.dispose()
 
       clearDirectoryComparePollTimer()
-
-      if (diffNavigationScrollFrame !== null) {
-        window.cancelAnimationFrame(diffNavigationScrollFrame)
-      }
-
-      if (diffNavigationIdleTimer !== null) {
-        window.clearTimeout(diffNavigationIdleTimer)
-      }
 
       if (e2eHarnessEnabled) {
         delete (window as unknown as { __difflyE2E?: E2EHarness }).__difflyE2E
@@ -1063,10 +967,6 @@
     })
   }
 
-  function cancelBackgroundDiffPreload() {
-    diffCache.cancelBackgroundPreload()
-  }
-
   function clearDirectoryComparePollTimer() {
     if (directoryComparePollTimer !== null) {
       window.clearTimeout(directoryComparePollTimer)
@@ -1091,17 +991,14 @@
     clearDirectoryComparePollTimer()
     directoryEntriesRebuild.cancel()
     pendingDirectoryDefaultSelection = null
-    activeDirectoryCompareJobId = ''
     directoryComparePairJobs = []
     directoryComparePairTimers = []
     if (clearEntries) {
-      directoryCompareEntrySlots = []
       directoryComparePairs = []
       directoryComparePairSlots = []
       directoryComparePairChangedIndices = []
       directoryComparePairIndexSets = []
       directoryComparePairIndexOrderDirty = []
-      directoryRenderableEntryCount = 0
       directoryEntriesRevision += 1
     }
 
@@ -1143,81 +1040,12 @@
     }
   }
 
-  function getOrCreateDetailDiffPromise(
-    relativePath: string,
-    revision = compareRevision,
-    options: { force?: boolean } = {},
-  ) {
-    if (activeDiffSessionId) {
-      throw new Error('Session-backed diffs must be opened through the diff session.')
-    }
-
-    const bases = getDetailBasesForPath(relativePath)
-    return diffCache.getOrCreateDetailDiffPromise({
-      revision,
-      leftPath: bases.leftBase,
-      rightPath: bases.rightBase,
-      relativePath: bases.relativePath,
-      ignoreWhitespace: activeCompareOptions.ignoreWhitespace,
-      ignoreCase: activeCompareOptions.ignoreCase,
-      force: options.force,
-    })
-  }
-
-  function canUseLocalDirectoryPreload() {
-    return mode === 'directory' && activeDiffSessionId === null
-  }
-
   function disposeDiffSessionQuietly(sessionId: string | null) {
     if (!sessionId) {
       return
     }
 
     void disposeDiffSession(sessionId).catch(() => undefined)
-  }
-
-  function captureDiffScrollSnapshot(): DiffScrollSnapshot | null {
-    if (!activeDiff || activeDiff.contentKind !== 'text') {
-      return null
-    }
-
-    return {
-      viewMode,
-    }
-  }
-
-  async function restoreDiffScrollSnapshot(snapshot: DiffScrollSnapshot | null) {
-    void snapshot
-    await tick()
-  }
-
-  function startBackgroundDiffPreload(
-    centerRelativePath: string,
-    revision = compareRevision,
-  ) {
-    if (!canUseLocalDirectoryPreload()) {
-      return
-    }
-
-    // Background preload assumes a single (leftPath, rightPath) pair. With
-    // multi-folder compares the entries span multiple base pairs, so skip
-    // preloading until the cache layer is taught to look up bases per entry.
-    if (isMultiPairCompare()) {
-      return
-    }
-
-    diffCache.startBackgroundPreload({
-      centerRelativePath,
-      revision,
-      mode,
-      leftPath,
-      rightPath,
-      directoryEntries,
-      ignoreWhitespace: activeCompareOptions.ignoreWhitespace,
-      ignoreCase: activeCompareOptions.ignoreCase,
-      preloadConcurrency: BACKGROUND_DIFF_PRELOAD_CONCURRENCY,
-      preloadDelayMs: BACKGROUND_DIFF_PRELOAD_DELAY_MS,
-    })
   }
 
   function applyDirectoryCompareUpdatesForPair(
@@ -1271,7 +1099,6 @@
   function requestDirectoryDefaultSelection(
     previousSelectedPath: string,
     revision: number,
-    restoreScroll: DiffScrollSnapshot | null,
   ) {
     if (
       selectedRelativePath &&
@@ -1283,7 +1110,6 @@
     pendingDirectoryDefaultSelection = {
       previousSelectedPath,
       revision,
-      restoreScroll,
     }
     directoryEntriesRebuild.schedule()
   }
@@ -1328,7 +1154,7 @@
 
     directoryEntries = aggregated
     directoryEntriesRevision += 1
-    syncFilteredDirectoryState(aggregated)
+    ensureDirectorySelection()
   }
 
   function applyPendingDirectoryDefaultSelection() {
@@ -1338,24 +1164,22 @@
     if (
       !pending ||
       pending.revision !== compareRevision ||
-      detailLoading ||
       activeDiff
     ) {
       return
     }
 
     const preservedEntry = pending.previousSelectedPath
-      ? filteredDirectoryEntries.find((entry) => entry.relativePath === pending.previousSelectedPath)
+      ? directoryEntries.find((entry) => entry.relativePath === pending.previousSelectedPath)
       : undefined
     const nextEntry =
       preservedEntry ??
-      (filteredDirectoryEntries.length > 0 ? defaultDirectoryEntry(filteredDirectoryEntries) : null)
+      (directoryEntries.length > 0 ? defaultDirectoryEntry(directoryEntries) : null)
 
     if (nextEntry) {
       void selectEntry(
         nextEntry,
         pending.revision,
-        nextEntry.relativePath === pending.previousSelectedPath ? pending.restoreScroll : null,
       )
     }
   }
@@ -1365,7 +1189,6 @@
     jobId: string,
     previousSelectedPath: string,
     revision: number,
-    restoreScroll: DiffScrollSnapshot | null,
   ) {
     const existing = directoryComparePairTimers[pairIndex]
     if (existing !== null && existing !== undefined) {
@@ -1374,7 +1197,7 @@
 
     directoryComparePairTimers[pairIndex] = window.setTimeout(() => {
       directoryComparePairTimers[pairIndex] = null
-      void pollDirectoryCompareJob(jobId, pairIndex, previousSelectedPath, revision, restoreScroll)
+      void pollDirectoryCompareJob(jobId, pairIndex, previousSelectedPath, revision)
     }, DIRECTORY_COMPARE_POLL_INTERVAL_MS)
   }
 
@@ -1396,9 +1219,9 @@
     activeDiffSessionId = session.sessionId
     directoryEntries = mapSessionDiffEntries(session.entries)
     directoryEntriesRevision += 1
-    syncFilteredDirectoryState(directoryEntries)
-    const nextEntry = filteredDirectoryEntries.find((entry) => entry.relativePath === previousSelectedPath)
-      ?? defaultDirectoryEntry(filteredDirectoryEntries)
+    ensureDirectorySelection()
+    const nextEntry = directoryEntries.find((entry) => entry.relativePath === previousSelectedPath)
+      ?? defaultDirectoryEntry(directoryEntries)
     if (nextEntry) await selectEntry(nextEntry, revision)
   }
 
@@ -1407,7 +1230,6 @@
     pairIndex: number,
     previousSelectedPath: string,
     revision: number,
-    restoreScroll: DiffScrollSnapshot | null,
   ) {
     if (revision !== compareRevision) {
       return
@@ -1432,7 +1254,7 @@
 
       applyDirectoryCompareUpdatesForPair(pairIndex, response.updates)
       if (response.updates.length > 0) {
-        requestDirectoryDefaultSelection(previousSelectedPath, revision, restoreScroll)
+        requestDirectoryDefaultSelection(previousSelectedPath, revision)
       }
 
       if (response.done) {
@@ -1474,14 +1296,13 @@
           if (directoryEntries.length === 0) {
             selectedRelativePath = ''
             activeDiff = null
-            cancelBackgroundDiffPreload()
           }
         }
 
         return
       }
 
-      queuePairPoll(pairIndex, jobId, previousSelectedPath, revision, restoreScroll)
+      queuePairPoll(pairIndex, jobId, previousSelectedPath, revision)
     } catch (error) {
       if (revision !== compareRevision) {
         return
@@ -1584,13 +1405,9 @@
     pickerLoading = true
 
     try {
-      const savedSessionPromise =
-        initialSession === null
-          ? loadSessionState().catch(() => null)
-          : Promise.resolve(initialSession)
       const [roots, savedSession] = await Promise.all([
         listRoots(),
-        savedSessionPromise,
+        loadSessionState().catch(() => null),
       ])
       markStartupProfile('roots-and-session-loaded', { roots: roots.length })
 
@@ -1619,8 +1436,7 @@
       }
 
       if (roots.length > 0) {
-        const startupFolderOverride =
-          startupFolderPath ?? await readStartupFolderOverride().catch(() => null)
+        const startupFolderOverride = await readStartupFolderOverride().catch(() => null)
         const startupTarget = await resolveStartupTarget(startupFolderOverride, pathInfo)
 
         if (startupTarget) {
@@ -1676,6 +1492,7 @@
 
   async function applyE2ECompareTarget(target: E2ECompareTarget) {
     e2eHarnessEnabled = true
+    syncE2EHarness()
     mode = 'directory'
     await loadCompareComponents()
 
@@ -1706,14 +1523,6 @@
     selectTarget('right', target.rightPath, 'directory')
     await runCompare()
   }
-
-  $: e2eHarnessEnabled,
-    directoryEntries,
-    loading,
-    mode,
-    screen,
-    selectedRelativePath,
-    syncE2EHarness()
 
   function applyPersistedSession(session: PersistedSession | null) {
     if (!session) {
@@ -1805,32 +1614,6 @@
     }
   }
 
-  function setMode(nextMode: CompareMode) {
-    if (mode === nextMode) {
-      return
-    }
-
-    activeDetailRequestId += 1
-    compareRevision += 1
-    diffCache.clearDetailDiffs()
-    cancelBackgroundDiffPreload()
-    stopDirectoryComparePolling(true)
-    loading = false
-    detailLoading = false
-    compareDirtyReason = null
-    mode = nextMode
-    leftExplorer = sanitizePaneForMode(leftExplorer, nextMode)
-    rightExplorer = sanitizePaneForMode(rightExplorer, nextMode)
-    directoryEntries = []
-    directoryEntriesRevision += 1
-    filteredDirectoryEntries = []
-    filteredDirectoryEntryPaths = new Set()
-    directoryRenderableEntryCount = 0
-    selectedRelativePath = ''
-    activeDiff = null
-    errorMessage = ''
-  }
-
   function goToSetup() {
     if (Array.from(getWorkspaceSnapshot().documents.values()).some((item) => item.dirty)) {
       void requestUnsavedDecision().then((allow) => {
@@ -1844,12 +1627,9 @@
     gitScopeEntries = []
     gitScope = 'all'
     disposeDiffSessionQuietly(previousSessionId)
-    activeDetailRequestId += 1
     compareRevision += 1
     stopDirectoryComparePolling(false)
     loading = false
-    detailLoading = false
-    cancelBackgroundDiffPreload()
     compareDirtyReason = null
     screen = 'setup'
     errorMessage = ''
@@ -1896,7 +1676,7 @@
   }
 
   function confirmResetPreferences() {
-    if (typeof window !== 'undefined' && !window.confirm('Reset saved preferences to defaults?')) {
+    if (!window.confirm('Reset saved preferences to defaults?')) {
       return
     }
 
@@ -1904,10 +1684,7 @@
   }
 
   function confirmClearRememberedSelections() {
-    if (
-      typeof window !== 'undefined' &&
-      !window.confirm('Clear remembered folders, files, and navigation history?')
-    ) {
+    if (!window.confirm('Clear remembered folders, files, and navigation history?')) {
       return
     }
 
@@ -1921,7 +1698,7 @@
   }
 
   async function swapComparedSides() {
-    if (loading || detailLoading || pickerLoading) {
+    if (loading || pickerLoading) {
       return
     }
 
@@ -2451,28 +2228,12 @@
     }
   }
 
-  async function runGitCompare() {
-    const source = screen === 'compare' && activeDiffSource?.kind === 'git'
-      ? activeDiffSource
-      : null
-    if (!source) {
-      errorMessage = 'Select a valid Git repository and compare type first.'
-      return
-    }
-
-    await runSessionCompare(source)
-  }
-
-  async function runGithubCompare() {
-    const source = screen === 'compare' && isGithubDiffSource(activeDiffSource)
-      ? activeDiffSource
-      : null
-    if (!source) {
-      errorMessage = 'Enter a GitHub pull request, compare, or commit URL.'
-      return
-    }
-
-    await runGithubSource(source, null)
+  function rememberRecentSource(...args: Parameters<typeof addRecentSource>) {
+    void addRecentSource(...args)
+      .then(() => {
+        recentsReloadRequestId += 1
+      })
+      .catch(() => undefined)
   }
 
   async function openSessionSource(
@@ -2482,11 +2243,7 @@
     if (source.kind === 'git') {
       const succeeded = await runSessionCompare(source)
       if (succeeded) {
-        void addRecentSource(source)
-          .then(() => {
-            recentsReloadRequestId += 1
-          })
-          .catch(() => undefined)
+        rememberRecentSource(source)
       }
       return
     }
@@ -2507,11 +2264,7 @@
     // metadata; PRs only attach a title when the setup metadata belongs to
     // this PR (a refresh may have stale metadata).
     if (source.kind === 'githubCompare') {
-      void addRecentSource(source)
-        .then(() => {
-          recentsReloadRequestId += 1
-        })
-        .catch(() => undefined)
+      rememberRecentSource(source)
       return
     }
     if (source.kind === 'githubCommit') {
@@ -2523,16 +2276,12 @@
       metadata.owner.toLowerCase() === source.owner.toLowerCase() &&
       metadata.repo.toLowerCase() === source.repo.toLowerCase() &&
       metadata.pullNumber === source.pullNumber
-    void addRecentSource(
+    rememberRecentSource(
       source,
       metadataMatchesSource && metadata
         ? { title: metadata.title || null }
         : undefined,
     )
-      .then(() => {
-        recentsReloadRequestId += 1
-      })
-      .catch(() => undefined)
   }
 
   // Shared compare entry point for diff-session sources (git, GitHub): the
@@ -2582,7 +2331,6 @@
           : mappedSessionEntries.filter((entry) => entry.diffEntryScope === targetScope)
       )
       compareRevision += 1
-      diffCache.clearDetailDiffs()
       activeCompareOptions = { ...options }
       compareDirtyReason = null
       activeDiffSource = source
@@ -2596,7 +2344,7 @@
       gitScope = targetScope ?? 'all'
       directoryEntries = mappedEntries
       directoryEntriesRevision += 1
-      syncFilteredDirectoryState(mappedEntries)
+      ensureDirectorySelection()
       markCompareTiming('entries-published', {
         compareRevision,
         entries: mappedEntries.length,
@@ -2604,26 +2352,15 @@
       })
       selectedRelativePath = ''
       activeDiff = null
-      activeDetailRequestId += 1
-      cancelBackgroundDiffPreload()
       stopDirectoryComparePolling(true)
-      directoryComparePairs = []
-      directoryComparePairSlots = []
-      directoryComparePairChangedIndices = []
-      directoryComparePairIndexSets = []
-      directoryComparePairIndexOrderDirty = []
-      directoryComparePairTimers = []
-      directoryComparePairJobs = []
-      activeDirectoryCompareJobId = ''
       resetCompareMetrics()
       pulseCompareSurface()
       disposeDiffSessionQuietly(previousSessionId)
 
-      const nextEntry = defaultDirectoryEntry(filteredDirectoryEntries)
+      const nextEntry = defaultDirectoryEntry(directoryEntries)
       if (nextEntry && isDiffableDirectoryEntry(nextEntry)) {
         void selectEntry(nextEntry, compareRevision)
       } else {
-        selectedRelativePath = ''
         finishCompareTiming('compare-ready-empty', {
           entries: mappedEntries.length,
           scope: targetScope ?? 'none',
@@ -2667,14 +2404,14 @@
       .filter((entry) => entry.diffEntryScope === scope)
     directoryEntries = mapped
     directoryEntriesRevision += 1
-    syncFilteredDirectoryState(mapped)
+    ensureDirectorySelection()
     // Git renders through the continuous list, not the single-file activeDiff;
     // clear any residual detail state so it can't leak into the header.
     activeDiff = null
 
     const target =
       mapped.find((entry) => entry.relativePath === previousPath) ??
-      defaultDirectoryEntry(filteredDirectoryEntries)
+      defaultDirectoryEntry(directoryEntries)
     if (target) {
       // Selecting only moves the highlight; DirectoryDiffList loads the diff
       // for the new scope via the entry's scope-encoded diffEntryId.
@@ -2694,26 +2431,12 @@
     // On the compare screen, Refresh follows the active source; the setup-mode
     // slider only matters while the setup screen chooses what to compare next.
     if (screen === 'compare' && activeDiffSource?.kind === 'git') {
-      await runGitCompare()
+      await runSessionCompare(activeDiffSource)
       return
     }
 
     if (screen === 'compare' && isGithubDiffSource(activeDiffSource)) {
-      await runGithubCompare()
-      return
-    }
-
-    if (setupMode === 'git') {
-      await runGitCompare()
-      return
-    }
-
-    if (setupMode === 'github') {
-      await runGithubCompare()
-      return
-    }
-
-    if (setupMode !== 'local') {
+      await runGithubSource(activeDiffSource, null)
       return
     }
 
@@ -2761,7 +2484,6 @@
     const nextRightPath = rightSelected[0]
     const nextCompareOptions = getPendingCompareOptions()
     const previousSelectedPath = selectedRelativePath
-    const restoreScroll = captureDiffScrollSnapshot()
     let directoryPollingStarted = false
     let requestRevision = compareRevision
 
@@ -2770,12 +2492,9 @@
       screen,
     })
     loading = true
-    detailLoading = false
     errorMessage = ''
     resetCompareMetrics()
     pulseCompareSurface()
-    activeDetailRequestId += 1
-    cancelBackgroundDiffPreload()
     stopDirectoryComparePolling(true)
     leftPath = nextLeftPath
     rightPath = nextRightPath
@@ -2784,7 +2503,6 @@
       compareRevision += 1
       requestRevision = compareRevision
       const revision = requestRevision
-      diffCache.clearDetailDiffs()
       activeCompareOptions = { ...nextCompareOptions }
       compareDirtyReason = null
       screen = 'compare'
@@ -2793,7 +2511,6 @@
       if (mode === 'directory') {
         directoryEntries = []
         directoryEntriesRevision += 1
-        syncFilteredDirectoryState([])
         selectedRelativePath = ''
         const pairs = buildDirectoryComparePairs(leftSelected, rightSelected)
         directoryComparePairs = pairs
@@ -2802,7 +2519,7 @@
         directoryComparePairIndexSets = pairs.map(() => new Set<number>())
         directoryComparePairIndexOrderDirty = pairs.map(() => false)
         directoryComparePairTimers = pairs.map(() => null)
-        directoryComparePairJobs = pairs.map((_, pairIndex) => ({ jobId: '', pairIndex, done: false }))
+        directoryComparePairJobs = pairs.map(() => ({ jobId: '', done: false }))
         const startResults = await Promise.all(pairs.map((pair) =>
           startDirectoryCompare(pair.leftBase, pair.rightBase, nextCompareOptions),
         ))
@@ -2811,12 +2528,9 @@
           return
         }
         for (const [pairIndex, response] of startResults.entries()) {
-          directoryComparePairJobs[pairIndex] = { jobId: response.jobId, pairIndex, done: false }
-          void pollDirectoryCompareJob(
-            response.jobId, pairIndex, previousSelectedPath, revision, restoreScroll,
-          )
+          directoryComparePairJobs[pairIndex] = { jobId: response.jobId, done: false }
+          void pollDirectoryCompareJob(response.jobId, pairIndex, previousSelectedPath, revision)
         }
-        activeDirectoryCompareJobId = startResults[0]?.jobId ?? ''
         directoryPollingStarted = true
         return
       }
@@ -2840,7 +2554,6 @@
 
       selectedRelativePath = ''
       activeDiff = result
-      cancelBackgroundDiffPreload()
       markCompareTiming('first-entry-loaded', {
         contentKind: result.contentKind,
         hasTextDiff: Boolean(result.contentKind === 'text' && result.text),
@@ -2887,7 +2600,6 @@
         invalidatedEntryRevision += 1
       } else {
         compareRevision += 1
-        diffCache.clearDetailDiffs()
       }
       if (mode === 'file') {
         activeDiff = await openDiffEntry(sessionId, 'file', activeCompareOptions)
@@ -2905,9 +2617,9 @@
         directoryEntries = mapped
       }
       directoryEntriesRevision += 1
-      syncFilteredDirectoryState(directoryEntries)
-      const nextEntry = filteredDirectoryEntries.find((entry) => entry.relativePath === previousSelectedPath)
-        ?? defaultDirectoryEntry(filteredDirectoryEntries)
+      ensureDirectorySelection()
+      const nextEntry = directoryEntries.find((entry) => entry.relativePath === previousSelectedPath)
+        ?? defaultDirectoryEntry(directoryEntries)
       if (nextEntry) await selectEntry(nextEntry, compareRevision)
       else {
         selectedRelativePath = ''
@@ -2922,8 +2634,6 @@
   async function selectEntry(
     entry: DirectoryEntryResult,
     revision = compareRevision,
-    restoreScroll: DiffScrollSnapshot | null = null,
-    scrollToEntry = restoreScroll === null,
   ) {
     // Session-backed directory sources (git working tree, later GitHub PRs) and
     // local directory compares share the continuous viewer: selecting an entry
@@ -2934,129 +2644,37 @@
           pulseCompareSurface()
         }
         selectedRelativePath = entry.relativePath
-        if (scrollToEntry) {
-          directoryScrollTargetRevision += 1
-        }
+        directoryScrollTargetRevision += 1
         errorMessage = ''
       }
       return
     }
 
-    if (!leftPath || !rightPath) {
-      return
-    }
-
-    if (selectedRelativePath === entry.relativePath && detailLoading) {
-      return
-    }
-
-    const switchingEntry = selectedRelativePath !== entry.relativePath
-    const requestId = activeDetailRequestId + 1
-
-    activeDetailRequestId = requestId
-    selectedRelativePath = entry.relativePath
-    detailLoading = true
-    errorMessage = ''
-    pulseCompareSurface()
-
-    // Bump the preload generation so existing workers exit after their current
-    // IPC resolves. They won't pile up thanks to the bounded worker pool; the
-    // new preload below re-enters the same pool immediately.
-    cancelBackgroundDiffPreload()
-
-    try {
-      if (switchingEntry) {
-        activeDiff = null
-      }
-
-      if (revision !== compareRevision || requestId !== activeDetailRequestId) {
-        return
-      }
-
-      const result = await getOrCreateDetailDiffPromise(entry.relativePath, revision)
-
-      if (revision === compareRevision && requestId === activeDetailRequestId) {
-        activeDiff = result
-        await restoreDiffScrollSnapshot(restoreScroll)
-        if (result.contentKind === 'text') {
-          startBackgroundDiffPreload(entry.relativePath, revision)
-        } else {
-          cancelBackgroundDiffPreload()
-        }
-      }
-    } catch (error) {
-      if (requestId === activeDetailRequestId) {
-        errorMessage = error instanceof Error ? error.message : 'Unable to open the file diff.'
-      }
-    } finally {
-      if (requestId === activeDetailRequestId) {
-        detailLoading = false
-      }
-    }
   }
 
-  function visibleDirectoryEntries() {
-    return filteredDirectoryEntries.length > 0 ? filteredDirectoryEntries : directoryEntries
-  }
-
-  function ensureDirectorySelection(entries: DirectoryEntryResult[] = visibleDirectoryEntries()) {
-    if (screen !== 'compare' || mode !== 'directory' || entries.length === 0) {
+  function ensureDirectorySelection() {
+    if (screen !== 'compare' || mode !== 'directory' || directoryEntries.length === 0) {
       return
     }
 
-    if (
-      selectedRelativePath &&
-      (entries === filteredDirectoryEntries
-        ? filteredDirectoryEntryPaths.has(selectedRelativePath)
-        : entries.some((entry) => entry.relativePath === selectedRelativePath))
-    ) {
+    if (selectedRelativePath && directoryEntries.some((entry) => entry.relativePath === selectedRelativePath)) {
       return
     }
 
-    const nextEntry = defaultDirectoryEntry(entries)
+    const nextEntry = defaultDirectoryEntry(directoryEntries)
     if (nextEntry) {
       selectedRelativePath = nextEntry.relativePath
     }
   }
 
-  function syncFilteredDirectoryState(entries: DirectoryEntryResult[] = directoryEntries) {
-    const entryPaths = new Set<string>()
-    let renderableCount = 0
-
-    for (const entry of entries) {
-      entryPaths.add(entry.relativePath)
-      if (isDiffableDirectoryEntry(entry)) {
-        renderableCount += 1
-      }
-    }
-
-    filteredDirectoryEntries = entries
-    filteredDirectoryEntryPaths = entryPaths
-    directoryRenderableEntryCount = renderableCount
-    ensureDirectorySelection(entries)
-  }
-
+  $: directoryRenderableEntryCount = directoryEntries.filter(isDiffableDirectoryEntry).length
   $: {
     screen
     mode
     selectedRelativePath
-    filteredDirectoryEntries
+    directoryEntries
     directoryEntries
     ensureDirectorySelection()
-  }
-
-  function cancelPaneNavigationScroll() {
-    if (paneNavigationScrollFrame !== null) {
-      window.cancelAnimationFrame(paneNavigationScrollFrame)
-      paneNavigationScrollFrame = null
-    }
-  }
-
-  function cancelPaneWheelScroll() {
-    if (paneWheelScrollFrame !== null) {
-      window.cancelAnimationFrame(paneWheelScrollFrame)
-      paneWheelScrollFrame = null
-    }
   }
 
   function paneForSessionPersistence(side: Side) {
@@ -3155,9 +2773,6 @@
           : activeDiffSource?.kind === 'githubCommit'
             ? 'No changed files in this commit.'
             : 'No file changes.'
-  $: canNavigateDiffs = false
-  $: canGoToPreviousDiff = false
-  $: canGoToNextDiff = false
   $: {
     const appearanceState = resolveAppearanceState(effectiveAppearanceSettings, systemPrefersDark)
     resolvedThemeMode = appearanceState.resolvedThemeMode
@@ -3171,14 +2786,7 @@
     })
   }
 
-  $: if (screen === 'compare') {
-    activeDiff
-    viewMode
-  } else {
-    currentDiffHunk = -1
-  }
-
-  $: if (typeof document !== 'undefined') {
+  $: {
     const root = document.documentElement
     applyAppearanceToRoot(root, effectiveAppearanceSettings, systemPrefersDark, resolvedThemeMode)
   }
@@ -3311,7 +2919,6 @@
     {textDiffActive}
     {toggleViewMode}
     {loading}
-    {detailLoading}
     {pickerLoading}
     {swapComparedSides}
     {openExternalUrl}
@@ -3505,6 +3112,6 @@
   .workspace-dialog { width: min(520px, 100%); padding: 18px; border: 1px solid var(--border-color); border-radius: 8px; background: var(--panel-surface); box-shadow: 0 18px 60px rgb(0 0 0 / 45%); }
   .workspace-dialog h2 { margin: 0 0 8px; font-size: 17px; }
   .workspace-dialog p { margin: 0 0 14px; color: var(--muted-text); }
-  .workspace-dialog .workspace-dialog-error { color: var(--diff-removed); }
+  .workspace-dialog .workspace-dialog-error { color: var(--danger); }
   .workspace-dialog-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 7px; }
 </style>

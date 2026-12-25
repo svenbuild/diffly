@@ -55,7 +55,7 @@ export function parseGithubDiffUrl(input: string): GithubDiffSource | null {
     return null
   }
 
-  const pullRequestCommitSource = parsePullRequestCommitPath(url.pathname)
+  const pullRequestCommitSource = parseCommitPath(PULL_REQUEST_COMMIT_PATH_PATTERN, url.pathname)
   if (pullRequestCommitSource) {
     return pullRequestCommitSource
   }
@@ -65,7 +65,7 @@ export function parseGithubDiffUrl(input: string): GithubDiffSource | null {
     return compareSource
   }
 
-  const commitSource = parseCommitPath(url.pathname)
+  const commitSource = parseCommitPath(COMMIT_PATH_PATTERN, url.pathname)
   if (commitSource) {
     return commitSource
   }
@@ -118,7 +118,6 @@ function parseComparePath(pathname: string): GithubCompareSource | null {
   const notation = comparisonMatch[2] === '...'
     ? 'threeDot'
     : 'twoDot'
-  const dots = notation === 'threeDot' ? '...' : '..'
 
   return {
     kind: 'githubCompare',
@@ -127,34 +126,12 @@ function parseComparePath(pathname: string): GithubCompareSource | null {
     baseRef,
     headRef,
     notation,
-    url: `https://github.com/${owner}/${repo}/compare/${baseRef}${dots}${headRef}`,
+    url: `https://github.com/${owner}/${repo}/compare/${baseRef}${notationDots(notation)}${headRef}`,
   }
 }
 
-function parsePullRequestCommitPath(pathname: string): GithubCommitSource | null {
-  const match = PULL_REQUEST_COMMIT_PATH_PATTERN.exec(pathname)
-  if (!match) {
-    return null
-  }
-
-  const owner = match[1]
-  const repo = normalizeRepoName(match[2])
-  const commitRef = match[3]
-  if (!repo) {
-    return null
-  }
-
-  return {
-    kind: 'githubCommit',
-    owner,
-    repo,
-    commitRef,
-    url: `https://github.com/${owner}/${repo}/commit/${commitRef}`,
-  }
-}
-
-function parseCommitPath(pathname: string): GithubCommitSource | null {
-  const match = COMMIT_PATH_PATTERN.exec(pathname)
+function parseCommitPath(pattern: RegExp, pathname: string): GithubCommitSource | null {
+  const match = pattern.exec(pathname)
   if (!match) {
     return null
   }
@@ -195,4 +172,8 @@ function decodeRef(value: string) {
   } catch {
     return ''
   }
+}
+
+export function notationDots(notation: 'twoDot' | 'threeDot'): string {
+  return notation === 'threeDot' ? '...' : '..'
 }

@@ -18,6 +18,18 @@ export class StaleDocumentError extends Error {
   }
 }
 
+export function formatForSaving(
+  original: DocumentFormat,
+  requested: Partial<DocumentFormat> | undefined,
+  contents: string,
+): DocumentFormat {
+  return {
+    ...original,
+    ...requested,
+    hasTrailingNewline: requested?.hasTrailingNewline ?? hasTrailingNewline(contents),
+  }
+}
+
 export async function writeLocalDocument(input: {
   path: string
   target: Parameters<typeof readLocalDocument>[0]['target']
@@ -41,11 +53,7 @@ export async function writeLocalDocument(input: {
     throw new StaleDocumentError(current.revision)
   }
 
-  const format: DocumentFormat = {
-    ...input.originalFormat,
-    ...input.format,
-    hasTrailingNewline: input.format?.hasTrailingNewline ?? hasTrailingNewline(input.contents),
-  }
+  const format = formatForSaving(input.originalFormat, input.format, input.contents)
   const bytes = encodeDocument(input.contents, format)
   const tempPath = join(
     dirname(input.path),

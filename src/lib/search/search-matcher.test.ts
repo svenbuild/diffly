@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import type { ComparisonSearchQuery } from '../../../src/lib/search-types'
+import type { ComparisonSearchQuery } from '../search-types'
 import { createSearchMatcher, pathMatchesFilter, replaceSearchMatches, validateSafeRegex } from './search-matcher'
 
 const query: ComparisonSearchQuery = {
@@ -10,6 +10,13 @@ const query: ComparisonSearchQuery = {
   scope: 'all',
   pathFilter: '',
 }
+
+describe('a regular expression that matches an empty text', () => {
+  it('is found once at each position, also before an emoji', () => {
+    const matches = createSearchMatcher({ ...query, text: '(?=😀)', regex: true })('a😀b')
+    expect(matches).toEqual([{ startColumn: 1, endColumn: 1 }])
+  })
+})
 
 describe('workspace search matcher', () => {
   it('supports case insensitive literal matches', () => {

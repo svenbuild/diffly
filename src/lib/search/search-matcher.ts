@@ -1,4 +1,4 @@
-import type { ComparisonSearchQuery } from '../../../src/lib/search-types'
+import type { ComparisonSearchQuery } from '../search-types'
 
 const MAX_REGEX_LENGTH = 256
 const MAX_MATCHES_PER_LINE = 10_000
@@ -68,7 +68,8 @@ function createRegexMatcher(query: ComparisonSearchQuery) {
     let match: RegExpExecArray | null
     while ((match = expression.exec(line)) && matches.length < MAX_MATCHES_PER_LINE) {
       matches.push({ startColumn: match.index, endColumn: match.index + match[0].length })
-      if (match[0].length === 0) expression.lastIndex += 1
+      // One step past an empty match. A step into the middle of a letter would find it again.
+      if (match[0].length === 0) expression.lastIndex += (line.codePointAt(match.index) ?? 0) > 0xffff ? 2 : 1
     }
     return matches
   }

@@ -117,10 +117,6 @@ export function normalizeUnavailableUpdateMessage(message: string | null | undef
     return 'Updates are not configured for this build yet.'
   }
 
-  if (message.includes('does not have any endpoints set')) {
-    return 'Updates are not configured for this build yet.'
-  }
-
   return message
 }
 

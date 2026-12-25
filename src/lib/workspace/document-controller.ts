@@ -26,7 +26,6 @@ import {
   type WorkspaceDocumentState,
 } from './document-store'
 import { DraftController } from './draft-controller'
-import { createDocumentPatch } from './patch-export'
 
 interface DocumentApi {
   open(target: DocumentTarget): Promise<EditableDocument>
@@ -109,10 +108,13 @@ export class DocumentController {
     documentWorkspace.update((state) => {
       const current = state.documents.get(id)
       if (!current) return state
+      // The writer follows the format, so it must know about an added or removed last line break.
+      const format = { ...current.format, hasTrailingNewline: /[\r\n]$/.test(contents) }
       updated = {
         ...current,
         contents,
-        dirty: contents !== current.document.contents || !formatsEqual(current.format, current.document.format),
+        format,
+        dirty: contents !== current.document.contents || !formatsEqual(format, current.document.format),
         error: null,
         selections: editorState?.selections ?? current.selections,
         scrollTop: editorState?.scrollTop ?? current.scrollTop,
@@ -154,14 +156,20 @@ export class DocumentController {
     for (const item of dirty) this.patch(item.id, { saving: true, error: null })
     const writable = dirty.filter((item) => !item.document.readOnly && item.document.target.kind !== 'scratch')
     const copies = dirty.filter((item) => !writable.includes(item))
-    const result = writable.length > 0 ? await this.api.saveAll({
-      documents: writable.map((item) => ({
-        target: item.document.target,
-        contents: item.contents,
-        expectedRevision: item.document.revision,
-        format: item.format,
-      })),
-    }) : { ok: true as const, value: [] }
+    let result: MutationResult<EditableDocument[]>
+    try {
+      result = writable.length > 0 ? await this.api.saveAll({
+        documents: writable.map((item) => ({
+          target: item.document.target,
+          contents: item.contents,
+          expectedRevision: item.document.revision,
+          format: item.format,
+        })),
+      }) : { ok: true, value: [] }
+    } catch (error) {
+      for (const item of dirty) this.patch(item.id, { saving: false, error: message(error) })
+      throw error
+    }
     if (!result.ok) {
       for (const item of dirty) this.patch(item.id, { saving: false, error: result.error.code })
       return result
@@ -170,12 +178,13 @@ export class DocumentController {
       const item = writable[index]
       if (item) this.replaceSaved(item.id, document, item)
     })
-    for (const item of copies) {
-      const exported = await this.saveAs(item.id)
-      if (exported?.canceled) {
-        for (const pending of copies) this.patch(pending.id, { saving: false })
-        return { ok: false as const, error: { code: 'READ_ONLY_SOURCE' as const } }
+    try {
+      for (const item of copies) {
+        const exported = await this.saveAs(item.id)
+        if (exported?.canceled) return { ok: false as const, canceled: true, error: { code: 'READ_ONLY_SOURCE' as const } }
       }
+    } finally {
+      for (const item of copies) this.patch(item.id, { saving: false })
     }
     return result
   }
@@ -215,39 +224,10 @@ export class DocumentController {
     }
   }
 
-  async exportPatch(id: string) {
-    const current = get(documentWorkspace).documents.get(id)
-    if (!current) return null
-    const contents = createDocumentPatch(current.document.name, current.document.contents, current.contents)
-    return this.api.saveAs({
-      target: current.document.target,
-      contents,
-      format: { encoding: 'utf8', lineEnding: 'lf', hasTrailingNewline: true, mode: 0o100644 },
-      suggestedName: `${current.document.name}.patch`,
-    })
-  }
-
   async loadRecoveryIndex() {
     const recoveredDrafts = await this.api.listDrafts()
     documentWorkspace.update((state) => ({ ...state, recoveredDrafts }))
     return recoveredDrafts
-  }
-
-  updateFormat(id: string, patch: Partial<Pick<DocumentFormat, 'encoding' | 'lineEnding' | 'hasTrailingNewline'>>) {
-    documentWorkspace.update((state) => {
-      const current = state.documents.get(id)
-      if (!current) return state
-      const format = { ...current.format, ...patch }
-      const documents = new Map(state.documents)
-      const item = {
-        ...current,
-        format,
-        dirty: current.contents !== current.document.contents || !formatsEqual(format, current.document.format),
-      }
-      documents.set(id, item)
-      this.drafts.schedule(item)
-      return { ...state, documents }
-    })
   }
 
   async restoreDraft(id: string, sessionId: string) {
@@ -329,10 +309,6 @@ export class DocumentController {
     return true
   }
 
-  markExternalChange(id: string) {
-    this.patch(id, { externalChanged: true })
-  }
-
   async handleExternalChange(target: DocumentTarget) {
     const id = workspaceDocumentId(target)
     const current = get(documentWorkspace).documents.get(id)
@@ -356,25 +332,6 @@ export class DocumentController {
     const document = current.externalDocument ?? await this.api.open(current.document.target)
     this.drafts.cancel(id)
     this.replaceExternal(id, document)
-  }
-
-  keepDraft(id: string) {
-    this.patch(id, { externalChanged: false })
-  }
-
-  async overwrite(id: string) {
-    const current = get(documentWorkspace).documents.get(id)
-    if (!current?.externalDocument) return null
-    this.patch(id, { saving: true, error: null })
-    const result = await this.api.save({
-      target: current.document.target,
-      contents: current.contents,
-      expectedRevision: current.externalDocument.revision,
-      overwrite: true,
-    })
-    if (result.ok) this.replaceSaved(id, result.value.document, current)
-    else this.patch(id, { saving: false, error: result.error.code })
-    return result
   }
 
   focusMatch(target: DocumentTarget, lineNumber: number, startColumn: number, endColumn: number) {

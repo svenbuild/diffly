@@ -3,6 +3,7 @@ import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { ReviewAuthor, ReviewCommentDraft, ReviewDecision } from '../../../src/lib/review-types'
 import { replaceFile } from '../atomic-file'
+import { isNotFound } from '../type-guards'
 
 const MAX_DRAFT_BYTES = 512 * 1024
 
@@ -141,8 +142,4 @@ function draftFile(compareIdentity: string) {
 function decisionFile(compareIdentity: string) {
   if (!/^[a-f0-9]{64}$/.test(compareIdentity)) throw new Error('Invalid compare identity.')
   return `${compareIdentity}.decisions.json`
-}
-
-function isNotFound(error: unknown) {
-  return typeof error === 'object' && error !== null && 'code' in error && error.code === 'ENOENT'
 }

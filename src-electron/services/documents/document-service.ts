@@ -7,9 +7,9 @@ import type {
   SaveDocumentsRequest,
 } from '../../../src/lib/workspace-types'
 import { documentTargetSessionId, type DiffSessionService } from '../diff/diff-session-service'
-import { UnsupportedDocumentEncodingError } from './document-reader'
-import { revisionsEqual } from './document-revision'
-import { StaleDocumentError } from './document-writer'
+import { encodeDocument, UnsupportedDocumentEncodingError } from './document-reader'
+import { revisionsEqual, sha256 } from './document-revision'
+import { formatForSaving, StaleDocumentError } from './document-writer'
 import type { DocumentWatchService } from './document-watch-service'
 
 export class DocumentService {
@@ -79,28 +79,48 @@ export class DocumentService {
         }
         return { ok: true, value: saved }
       } catch (error) {
-        await this.rollbackSavedDocuments(originals, saved).catch(() => undefined)
+        const stillChanged = await this.rollbackSavedDocuments(originals, saved, request.documents)
+        if (stillChanged.length > 0) {
+          throw new Error(
+            `Save failed: ${error instanceof Error ? error.message : String(error)} These files were already saved and could not be put back: ${stillChanged.join(', ')}`,
+            { cause: error },
+          )
+        }
         return { ok: false, error: toMutationError(error) }
       }
     })
   }
 
+  /** Returns the files that could not be put back, also because another program changed them since. */
   private async rollbackSavedDocuments(
     originals: EditableDocument[],
     saved: EditableDocument[],
+    requests: SaveDocumentRequest[],
   ) {
+    const stillChanged: string[] = []
     for (let index = saved.length - 1; index >= 0; index -= 1) {
       const original = originals[index]
       const current = saved[index]
       if (!original || !current || original.target.kind === 'scratch') continue
-      await this.diffSessions.saveDocument({
-        target: original.target,
-        contents: original.contents,
-        expectedRevision: current.revision,
-        format: original.format,
-        overwrite: true,
-      })
+      // Another program can write between the save and the read that follows it.
+      const { contents, format } = requests[index]!
+      const written = encodeDocument(contents, formatForSaving(original.format, format, contents))
+      if (current.revision.sha256 !== sha256(written)) {
+        stillChanged.push(original.displayPath)
+        continue
+      }
+      try {
+        await this.diffSessions.saveDocument({
+          target: original.target,
+          contents: original.contents,
+          expectedRevision: current.revision,
+          format: original.format,
+        })
+      } catch {
+        stillChanged.push(original.displayPath)
+      }
     }
+    return stillChanged
   }
 
   private enqueueMutation<T>(operation: () => Promise<T>): Promise<T> {

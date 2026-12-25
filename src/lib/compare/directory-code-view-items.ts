@@ -1,7 +1,6 @@
 import {
   getFiletypeFromFileName,
   type FileContents,
-  type SelectedLineRange,
 } from '@pierre/diffs'
 import type {
   DirectoryEntryResult,
@@ -55,21 +54,6 @@ export function statusLabel(status: DirectoryEntryResult['status'] | undefined) 
     default:
       return 'Modified'
   }
-}
-
-export function describeSide(side: string | undefined) {
-  return side === 'additions' ? 'right' : 'left'
-}
-
-export function describeRange(range: SelectedLineRange) {
-  const startSide = describeSide(range.side)
-  const endSide = describeSide(range.endSide ?? range.side)
-
-  if (range.start === range.end && startSide === endSide) {
-    return `${startSide} line ${range.start}`
-  }
-
-  return `${startSide} line ${range.start} to ${endSide} line ${range.end}`
 }
 
 export function estimatePlaceholderLineCount(

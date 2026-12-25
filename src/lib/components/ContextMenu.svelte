@@ -2,7 +2,6 @@
   export interface ContextMenuItem {
     id: string
     label: string
-    danger?: boolean
     enabled: boolean
   }
 </script>
@@ -97,7 +96,6 @@
   {#each items as item (item.id)}
     <button
       aria-disabled={!item.enabled}
-      class:danger={item.danger === true}
       class:disabled={!item.enabled}
       class="compare-context-menu-item"
       role="menuitem"
@@ -150,9 +148,5 @@
   .compare-context-menu-item.disabled {
     color: var(--muted);
     cursor: default;
-  }
-
-  .compare-context-menu-item.danger:not(.disabled) {
-    color: var(--danger, #e5484d);
   }
 </style>

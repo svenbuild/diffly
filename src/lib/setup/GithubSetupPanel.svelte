@@ -11,7 +11,7 @@
     finishStartupProfileAfterPaint,
     markStartupProfile,
   } from '../app/startup-profile'
-  import { notationDots } from '../compare/source-header-labels'
+  import { notationDots } from '../github/github-url'
   import { parseGithubDiffUrl } from '../github/github-url'
   import type {
     GithubDiffSource,

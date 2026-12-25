@@ -13,7 +13,6 @@ export const EMPTY_GIT_SCOPE_COUNTS = {
 } satisfies Record<GitWorkingTreeScope, number>
 
 // Count loaded working-tree entries per scope for the Compare View scope tabs.
-// Always returns all four scope keys so callers never see partial objects.
 export function countGitEntriesByScope(
   entries: DiffEntry[],
 ): Record<GitWorkingTreeScope, number> {

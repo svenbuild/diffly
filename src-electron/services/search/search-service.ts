@@ -13,7 +13,7 @@ import type { DocumentService } from '../documents/document-service'
 import { revisionsEqual } from '../documents/document-revision'
 import type { OperationJournal } from '../review/operation-journal'
 import { SearchJobStore, type SearchJob } from './search-job-store'
-import { createSearchMatcher, createTextFilter, pathMatchesFilter, replaceSearchMatches } from './search-matcher'
+import { createSearchMatcher, createTextFilter, pathMatchesFilter, replaceSearchMatches } from '../../../src/lib/search/search-matcher'
 
 const READ_AHEAD_DOCUMENTS = 16
 const READ_AHEAD_BYTES = 64 * 1024 * 1024
@@ -330,9 +330,9 @@ export function parsePatchLineScopes(patch: string): LineScopes {
     if (!inHunk) continue
     if (line.startsWith('diff --git ')) {
       inHunk = false
-    } else if (line.startsWith('+') && !line.startsWith('+++')) {
+    } else if (line.startsWith('+')) {
       result.right.changed.add(newLine++)
-    } else if (line.startsWith('-') && !line.startsWith('---')) {
+    } else if (line.startsWith('-')) {
       result.left.changed.add(oldLine++)
     } else if (line.startsWith(' ')) {
       result.left.context.add(oldLine++)

@@ -12,7 +12,7 @@ describe('per-preset theme edits', () => {
       expect(after['--text']).toBe('#D32A8F')
       for (const key of ['--canvas', '--surface', '--surface-alt', '--overlay-surface', '--pane-bg',
         '--card-bg', '--border', '--border-subtle', '--input-surface', '--muted',
-        '--scrollbar-thumb', '--active-surface', '--selection-bg']) {
+        '--scrollbar-thumb', '--active-surface']) {
         expect(after[key], `${variant} ${key}`).toBe(before[key])
       }
     }

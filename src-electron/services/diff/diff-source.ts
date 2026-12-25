@@ -1,4 +1,5 @@
 import type { DiffSource } from '../../../src/lib/types'
+import { isRecord } from '../type-guards'
 
 // Structural validation for DiffSource payloads crossing the IPC boundary.
 // Renderer input is untrusted; anything that does not match a known source
@@ -79,8 +80,4 @@ export function isGitSelectionPayload(value: unknown): boolean {
     default:
       return false
   }
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
 }

@@ -61,7 +61,6 @@
   export let compareSurfaceTransitioning = false
   export let compareLoadingState: CompareLoadingState = {
     active: false,
-    detail: undefined,
     elapsedMs: 0,
     label: '',
     stage: '',
@@ -74,7 +73,6 @@
   export let textDiffActive = false
   export let toggleViewMode: () => void
   export let loading = false
-  export let detailLoading = false
   export let pickerLoading = false
   export let swapComparedSides: () => Promise<void>
   export let openExternalUrl: (url: string) => void = () => {}
@@ -143,6 +141,9 @@
   let undoReviewSession = ''
   let undoReviewBusy = false
   let undoReviewError = ''
+  let saveAllError = ''
+  let saveAllErrorSession: string | null = null
+  $: if (saveAllError && (saveAllErrorSession !== activeDiffSessionId || $dirtyDocumentCount === 0)) saveAllError = ''
   $: if (undoReviewSession && undoReviewSession !== activeDiffSessionId) undoReviewSession = ''
   let editSide: 'left' | 'right' = 'right'
   let editSurface: 'diff' | 'file' = 'diff'
@@ -227,26 +228,16 @@
 
   function selectedDocumentTarget(side: 'left' | 'right'): DocumentTarget | null {
     if (!activeDiffSessionId || !activeDiffSource) return null
-    const entryId = mode === 'file'
-      ? 'file'
-      : directoryEntries.find((entry) => entry.relativePath === selectedRelativePath)?.diffEntryId
+    const entryId = selectedEntryId
     if (!entryId) return null
 
     if (activeDiffSource.kind === 'local') {
       return { kind: 'local', sessionId: activeDiffSessionId, entryId, side }
     }
-    if (activeDiffSource.kind === 'git') {
-      if (activeDiffSource.selection.kind === 'workingTree') {
-        return gitScope === 'staged'
-          ? { kind: 'gitIndex', sessionId: activeDiffSessionId, entryId }
-          : { kind: 'gitWorktree', sessionId: activeDiffSessionId, entryId }
-      }
-      return {
-        kind: 'scratch',
-        sourceSessionId: activeDiffSessionId,
-        sourceEntryId: entryId,
-        sourceSide: side,
-      }
+    if (activeDiffSource.kind === 'git' && activeDiffSource.selection.kind === 'workingTree') {
+      return gitScope === 'staged'
+        ? { kind: 'gitIndex', sessionId: activeDiffSessionId, entryId }
+        : { kind: 'gitWorktree', sessionId: activeDiffSessionId, entryId }
     }
     return {
       kind: 'scratch',
@@ -257,8 +248,15 @@
   }
 
   async function saveAllDocuments() {
-    const result = await workspaceDocumentController.saveAll()
-    if (result?.ok) await runCompare()
+    saveAllError = ''
+    saveAllErrorSession = activeDiffSessionId
+    try {
+      const result = await workspaceDocumentController.saveAll()
+      if (result?.ok) await runCompare()
+      else if (result && !('canceled' in result)) saveAllError = `Save failed: ${result.error.code}`
+    } catch (error) {
+      saveAllError = error instanceof Error ? error.message : String(error)
+    }
   }
 
   function toggleAllFileDiffs() {
@@ -347,7 +345,6 @@
     }
     if (
       mode !== 'directory' ||
-      event.defaultPrevented ||
       event.altKey ||
       event.ctrlKey ||
       event.metaKey ||
@@ -605,7 +602,7 @@
           <button
             class="secondary toolbar-button icon-button swap-button"
             aria-label="Switch left and right sides"
-            disabled={loading || detailLoading || pickerLoading}
+            disabled={loading || pickerLoading}
             title="Switch left and right sides"
             type="button"
             on:click={swapComparedSides}
@@ -645,7 +642,6 @@
         <button
           class="secondary toolbar-button"
           type="button"
-          disabled={$dirtyDocumentCount === 0}
           on:click={saveAllDocuments}
         >Save All ({$dirtyDocumentCount})</button>
         {/if}
@@ -672,8 +668,8 @@
     {/snippet}
   </AppTopBar>
 
-  {#if errorMessage}
-    <p class="error-banner">{errorMessage}</p>
+  {#if errorMessage || saveAllError}
+    <p class="error-banner" role={saveAllError ? 'alert' : undefined}>{[errorMessage, saveAllError].filter(Boolean).join(' ')}</p>
   {/if}
 
   <section
@@ -766,7 +762,6 @@
         {selectedRelativePath}
         scrollTargetRevision={directoryScrollTargetRevision}
         {loading}
-        {detailLoading}
         {viewerSettings}
         {appearanceSettings}
         {resolvedThemeMode}
@@ -815,10 +810,7 @@
         entryId={selectedEntryId}
         entryPath={selectedRelativePath || activeDiff?.rightLabel || activeDiff?.leftLabel || ''}
         hunkEntryId={hunkEntryId ?? selectedEntryId}
-        gitCapabilities={selectedEntry?.gitReviewCapabilities ?? null}
         sourceKind={hunkReviewSourceKind}
-        {gitScope}
-        onApplied={() => refreshSession(selectedRelativePath)}
         onNavigateThread={navigateToReviewThread}
       />
     {/if}

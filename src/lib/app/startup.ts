@@ -36,13 +36,10 @@ export interface E2EHarness {
     activeDocumentDirty: boolean
     activeDocumentSaving: boolean
     directoryEntries: number
-    errorMessage: string
     loading: boolean
-    mode: string
     screen: string
     selectedRelativePath: string
   }
-  selectPath(relativePath: string): Promise<boolean>
 }
 
 type PathInfoReader = (path: string) => Promise<PathInfo>
@@ -59,10 +56,6 @@ export async function readStartupFolderOverride() {
     // Fall through to URL-based overrides so development builds can still inject startup state.
   }
 
-  if (typeof window === 'undefined') {
-    return null
-  }
-
   const params = new URLSearchParams(window.location.search)
 
   for (const key of STARTUP_FOLDER_QUERY_KEYS) {
@@ -77,10 +70,6 @@ export async function readStartupFolderOverride() {
 }
 
 export function readE2ECompareTarget(): E2ECompareTarget | null {
-  if (typeof window === 'undefined') {
-    return null
-  }
-
   const params = new URLSearchParams(window.location.search)
   const left = params.get('difflyE2ELeft')?.trim()
   const right = params.get('difflyE2ERight')?.trim()
@@ -99,7 +88,7 @@ export function isLaunchContext(value: unknown): value is LaunchContext {
 }
 
 export function installE2EHarness(enabled: boolean, harness: E2EHarness) {
-  if (!enabled || typeof window === 'undefined') {
+  if (!enabled) {
     return
   }
 
@@ -107,10 +96,6 @@ export function installE2EHarness(enabled: boolean, harness: E2EHarness) {
 }
 
 export function waitForInitialPaint() {
-  if (typeof window === 'undefined') {
-    return Promise.resolve()
-  }
-
   return new Promise<void>((resolve) => {
     window.requestAnimationFrame(() => {
       window.setTimeout(resolve, 0)

@@ -3,7 +3,7 @@ import type { TokenDictionary } from './types'
 
 const REF = 'https://developer.mozilla.org/docs/Web/JavaScript/Reference'
 
-export const javascriptRows: TokenRow[] = [
+const javascriptRows: TokenRow[] = [
   ['const', 'keyword', 'Declares a block-scoped, read-only named constant. The binding cannot be reassigned, though the value it holds may still be mutable.', 'Statements/const'],
   ['let', 'keyword', 'Declares a block-scoped local variable, optionally initializing it to a value.', 'Statements/let'],
   ['var', 'keyword', 'Declares a function-scoped or globally-scoped variable, optionally initializing it to a value.', 'Statements/var'],

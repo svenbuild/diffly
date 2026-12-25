@@ -194,35 +194,17 @@ export function setThemeMode(
     return
   }
 
-  if (typeof document === 'undefined') {
-    onChange({
-      ...appearanceSettings,
-      mode: nextThemeMode,
-    })
-    return
-  }
-
   const root = document.documentElement
   root.classList.add('theme-switching')
 
-  if (typeof document.startViewTransition === 'function') {
-    void document
-      .startViewTransition(() => {
-        onChange({
-          ...appearanceSettings,
-          mode: nextThemeMode,
-        })
+  void document
+    .startViewTransition(() => {
+      onChange({
+        ...appearanceSettings,
+        mode: nextThemeMode,
       })
-      .finished.finally(() => {
-        onScheduleCleanup(root)
-      })
-
-    return
-  }
-
-  onChange({
-    ...appearanceSettings,
-    mode: nextThemeMode,
-  })
-  onScheduleCleanup(root)
+    })
+    .finished.finally(() => {
+      onScheduleCleanup(root)
+    })
 }

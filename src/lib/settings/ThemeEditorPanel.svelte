@@ -91,7 +91,6 @@
   let inspectionFrame: number | null = null
   const inspectedRoleCache = new WeakMap<Element, ColorRole | null>()
 
-
   $: if (open && revision !== lastRevision) {
     lastRevision = revision
     name = seedName
@@ -394,7 +393,7 @@
   }
 
   function syncInspectorListeners(enabled: boolean) {
-    if (enabled === inspectorListenersActive || typeof document === 'undefined') return
+    if (enabled === inspectorListenersActive) return
     inspectorListenersActive = enabled
     if (enabled) {
       document.documentElement.classList.add('theme-inspecting')

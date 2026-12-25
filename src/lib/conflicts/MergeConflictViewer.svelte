@@ -220,5 +220,5 @@
   .conflict-bulk div { position: absolute; top: 100%; right: 0; z-index: 5; display: grid; width: 180px; padding: 5px; background: var(--overlay-surface); border: 1px solid var(--border); }
   .binary-conflict-actions { display: flex; align-items: center; justify-content: center; }
   .conflict-notice, .conflict-error { position: absolute; bottom: 48px; margin: 0; padding: 7px 10px; background: var(--panel-surface); color: var(--muted-text); }
-  .conflict-error, .conflict-state.error { color: var(--diff-removed); }
+  .conflict-error, .conflict-state.error { color: var(--danger); }
 </style>

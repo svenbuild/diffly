@@ -3,7 +3,6 @@ import type {
   ApplyFileChangePayload,
   ApplyGitWorkingTreeActionPayload,
   CompareOptions,
-  DiffEntryFilter,
   DiffSource,
   GithubPullRequestMetadata,
   GitRefValidation,
@@ -56,7 +55,6 @@ const invoke = <T>(channel: string, payload?: unknown) =>
 contextBridge.exposeInMainWorld('diffly', {
   clipboard: {
     readText: () => invoke<string>('diffly:clipboard:readText'),
-    writeText: (text: string) => invoke<void>('diffly:clipboard:writeText', { text }),
   },
   choosePath: (kind: PathKind) =>
     invoke('diffly:choosePath', { kind }),
@@ -107,8 +105,6 @@ contextBridge.exposeInMainWorld('diffly', {
     invoke<GitRefsResponse>('diffly:listGitRefs', { repoPath }),
   validateGitRef: (repoPath: string, ref: string) =>
     invoke<GitRefValidation>('diffly:validateGitRef', { repoPath, ref }),
-  detectGitRepositories: (paths: string[]) =>
-    invoke<string[]>('diffly:detectGitRepositories', { paths }),
   fetchGithubPullRequestMetadata: (url: string) =>
     invoke<GithubPullRequestMetadata>('diffly:fetchGithubPullRequestMetadata', { url }),
   getAppVersion: () =>
@@ -119,13 +115,6 @@ contextBridge.exposeInMainWorld('diffly', {
     invoke('diffly:downloadUpdate', { channel }),
   installUpdate: (channel: UpdateChannel) =>
     invoke('diffly:installUpdate', { channel }),
-  comparePaths: (
-    leftPath: string,
-    rightPath: string,
-    mode: 'file' | 'directory',
-    options: CompareOptions,
-  ) =>
-    invoke('diffly:comparePaths', { leftPath, rightPath, mode, options }),
   startDirectoryCompare: (
     leftPath: string,
     rightPath: string,
@@ -153,11 +142,6 @@ contextBridge.exposeInMainWorld('diffly', {
     options: CompareOptions,
   ) =>
     invoke('diffly:createDiffSession', { source, options }),
-  listDiffEntries: (
-    sessionId: string,
-    filter?: DiffEntryFilter,
-  ) =>
-    invoke('diffly:listDiffEntries', { sessionId, filter }),
   openDiffEntry: (
     sessionId: string,
     entryId: string,

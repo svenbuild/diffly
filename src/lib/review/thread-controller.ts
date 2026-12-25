@@ -240,7 +240,7 @@ function message(error: unknown) {
 }
 
 function notifyReviewChanged(sessionId: string | null, entryId: string | null) {
-  if (!sessionId || typeof window === 'undefined') return
+  if (!sessionId) return
   window.dispatchEvent(new CustomEvent('diffly:review-changed', {
     detail: { sessionId, entryId },
   }))

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import ToggleRow from './ToggleRow.svelte'
   import type { UpdateMetadata } from '../types'
 
   type UpdateIndicatorStatus =
@@ -216,25 +217,11 @@
         </div>
       </div>
 
-      <label class="settings-row settings-row-interactive settings-row-span-full">
-        <div class="settings-row-copy">
-          <strong>Check for updates on startup</strong>
-          <p>Run a background update check after launch.</p>
-        </div>
-
-        <span class="settings-control">
-          <span class="settings-switch">
-            <input
-              checked={checkForUpdatesOnLaunch}
-              role="switch"
-              type="checkbox"
-              on:change={(event) =>
-                onSetCheckForUpdatesOnLaunch((event.currentTarget as HTMLInputElement).checked)}
-            />
-            <span aria-hidden="true" class="settings-switch-ui"></span>
-          </span>
-        </span>
-      </label>
+      <ToggleRow
+        label="Check for updates on startup" description="Run a background update check after launch." spanFull
+        checked={checkForUpdatesOnLaunch}
+        onToggle={() => onSetCheckForUpdatesOnLaunch(!checkForUpdatesOnLaunch)}
+      />
     </div>
   </section>
 </section>

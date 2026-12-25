@@ -1,4 +1,3 @@
-import type { AppIconName } from '../icons/app-icons'
 import type { DiffSource, DirectoryEntryResult } from '../types'
 
 // Central registry for compare-tree context-menu actions. Gating is pure so it
@@ -17,8 +16,6 @@ export interface CompareActionContext {
   sourceKind: CompareSourceKind
   entryKind: 'file' | 'directory'
   relativePath: string
-  /** Compare result for file rows; null for directory rows. */
-  entry: DirectoryEntryResult | null
   /**
    * Absolute on-disk path for the entry. Only resolvable for local compares
    * and git working-tree compares; always null for ref/commit/GitHub sources.
@@ -36,8 +33,6 @@ export interface CompareActionContext {
 export interface CompareAction {
   id: string
   label: string
-  icon?: AppIconName
-  danger?: boolean
   visible(context: CompareActionContext): boolean
   enabled(context: CompareActionContext): boolean
   run(context: CompareActionContext): Promise<void> | void

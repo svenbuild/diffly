@@ -2,6 +2,7 @@ import { get } from 'svelte/store'
 import { cancelComparisonSearch, pollComparisonSearch, startComparisonSearch } from '../api'
 import type { ComparisonSearchQuery, SearchMatch } from '../search-types'
 import { documentWorkspace, workspaceDocumentId } from '../workspace/document-store'
+import { createSearchMatcher, pathMatchesFilter } from './search-matcher'
 import { comparisonSearch } from './search-store'
 
 export class SearchController {
@@ -16,7 +17,7 @@ export class SearchController {
       open: true,
       query,
       jobId: null,
-      results: draftMatches(query),
+      results: [],
       selectedIndex: -1,
       running: true,
       scannedDocuments: 0,
@@ -25,6 +26,8 @@ export class SearchController {
       error: null,
     })
     try {
+      const results = draftMatches(query)
+      comparisonSearch.update((state) => ({ ...state, results }))
       const { jobId } = await startComparisonSearch({ sessionId, query })
       if (generation !== this.generation) {
         await cancelComparisonSearch(jobId).catch(() => undefined)
@@ -99,57 +102,27 @@ export class SearchController {
 
 function draftMatches(query: ComparisonSearchQuery): SearchMatch[] {
   const results: SearchMatch[] = []
+  const matcher = createSearchMatcher(query)
   for (const item of get(documentWorkspace).documents.values()) {
-    if (!item.dirty || !pathMatches(item.document.displayPath, query.pathFilter)) continue
-    const matcher = buildMatcher(query)
+    if (!item.dirty || !pathMatchesFilter(item.document.displayPath, query.pathFilter)) continue
     const lines = item.contents.split(/\r\n|\r|\n/)
     lines.forEach((line, index) => {
       for (const range of matcher(line)) {
         results.push({
-          id: `draft:${item.id}:${index + 1}:${range.start}`,
+          id: `draft:${item.id}:${index + 1}:${range.startColumn}`,
           entryId: targetEntryId(item.document.target),
           path: item.document.displayPath,
           target: item.document.target,
           side: item.document.target.kind === 'local' ? item.document.target.side : 'right',
           lineNumber: index + 1,
-          startColumn: range.start,
-          endColumn: range.end,
+          startColumn: range.startColumn,
+          endColumn: range.endColumn,
           preview: line.slice(0, 1000),
         })
       }
     })
   }
   return results
-}
-
-function buildMatcher(query: ComparisonSearchQuery) {
-  if (query.regex) {
-    const expression = new RegExp(query.wholeWord ? `\\b(?:${query.text})\\b` : query.text, query.caseSensitive ? 'gu' : 'giu')
-    return (line: string) => Array.from(line.matchAll(expression), (match) => ({
-      start: match.index,
-      end: match.index + match[0].length,
-    }))
-  }
-  const needle = query.caseSensitive ? query.text : query.text.toLocaleLowerCase()
-  return (line: string) => {
-    const value = query.caseSensitive ? line : line.toLocaleLowerCase()
-    const ranges: Array<{ start: number; end: number }> = []
-    let cursor = 0
-    while (needle && (cursor = value.indexOf(needle, cursor)) >= 0) {
-      const end = cursor + needle.length
-      const word = /[\p{L}\p{N}_]/u
-      if (!query.wholeWord || (!word.test(line[cursor - 1] ?? '') && !word.test(line[end] ?? ''))) {
-        ranges.push({ start: cursor, end })
-      }
-      cursor = Math.max(end, cursor + 1)
-    }
-    return ranges
-  }
-}
-
-function pathMatches(path: string, filter: string) {
-  const value = filter.trim().replace(/^\*\*\//, '').replace(/\*/g, '')
-  return !value || path.toLocaleLowerCase().includes(value.toLocaleLowerCase())
 }
 
 function targetEntryId(target: SearchMatch['target']) {

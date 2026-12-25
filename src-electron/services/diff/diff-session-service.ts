@@ -4,7 +4,6 @@ import type {
   CompareOptions,
   CreateDiffSessionResponse,
   DiffEntry,
-  DiffEntryFilter,
   DiffSource,
   FileDiffResult,
   GitWorkingTreeReviewAction,
@@ -18,10 +17,6 @@ import type {
   SearchTextReader,
 } from './provider'
 
-export interface DiffSessionMetadata {
-  provider: DiffSource['kind']
-}
-
 export interface DiffSession {
   id: string
   source: DiffSource
@@ -29,7 +24,6 @@ export interface DiffSession {
   createdAt: number
   updatedAt: number
   entries: DiffEntry[]
-  metadata: DiffSessionMetadata
 }
 
 export interface SearchDocumentDescriptor {
@@ -84,20 +78,12 @@ export class DiffSessionService {
       createdAt: now,
       updatedAt: now,
       entries: providerData.entries,
-      metadata: {
-        provider: source.kind,
-      },
       provider,
       entryData: providerData.entryData,
     }
 
     this.sessions.set(session.id, session)
     return toCreateDiffSessionResponse(session)
-  }
-
-  listEntries(sessionId: string, filter?: DiffEntryFilter): DiffEntry[] {
-    const session = this.getSession(sessionId)
-    return session.entries.filter((entry) => matchesDiffEntryFilter(entry, filter))
   }
 
   getProviderEntry(sessionId: string, entryId: string) {
@@ -115,6 +101,10 @@ export class DiffSessionService {
     const entry = session.entries.find((item) => item.id === entryId)
     if (!entry) throw new Error('Diff entry was not found.')
     return entry
+  }
+
+  listEntries(sessionId: string): DiffEntry[] {
+    return this.getSession(sessionId).entries
   }
 
   listSearchDocuments(sessionId: string): SearchDocumentDescriptor[] {
@@ -288,27 +278,6 @@ function createUnsupportedProvider(message: string): DiffSessionProvider {
     openEntry: throwUnsupported,
     refresh: throwUnsupported,
   }
-}
-
-function matchesDiffEntryFilter(entry: DiffEntry, filter?: DiffEntryFilter) {
-  if (!filter) {
-    return true
-  }
-
-  if (filter.scope && entry.scope !== filter.scope) {
-    return false
-  }
-
-  const search = filter.search?.trim().toLowerCase()
-  if (!search) {
-    return true
-  }
-
-  return [
-    entry.displayPath,
-    entry.path,
-    entry.oldPath ?? '',
-  ].some((value) => value.toLowerCase().includes(search))
 }
 
 function toCreateDiffSessionResponse(session: DiffSessionRecord): CreateDiffSessionResponse {

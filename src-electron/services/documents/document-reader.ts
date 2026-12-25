@@ -9,6 +9,7 @@ import type {
 } from '../../../src/lib/workspace-types'
 import { readFileContents } from '../file-contents-cache'
 import { createDocumentRevision, documentCacheKey } from './document-revision'
+import { isNotFound } from '../type-guards'
 
 export const MAX_EDITABLE_DOCUMENT_BYTES = 64 * 1024 * 1024
 
@@ -277,10 +278,6 @@ function decodeUtf16Le(bytes: Uint8Array) {
     throw new UnsupportedDocumentEncodingError('The UTF-16 document has an incomplete code unit.')
   }
   return Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString('utf16le')
-}
-
-function isNotFound(error: unknown) {
-  return typeof error === 'object' && error !== null && 'code' in error && error.code === 'ENOENT'
 }
 
 function normalizeLineEndings(contents: string, lineEnding: DocumentFormat['lineEnding']) {

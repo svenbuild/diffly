@@ -77,7 +77,3 @@ export function setWorkspaceMode(mode: WorkspaceMode) {
 export function getWorkspaceSnapshot() {
   return get(documentWorkspace)
 }
-
-export function resetDocumentWorkspace() {
-  documentWorkspace.set({ ...initialState, documents: new Map() })
-}

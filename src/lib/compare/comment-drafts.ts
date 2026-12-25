@@ -9,10 +9,6 @@ type CommentAnnotation =
   | DiffLineAnnotation<DifflyCommentAnnotation>
   | LineAnnotation<DifflyCommentAnnotation>
 
-export function commentDraftKey(itemId: string, side: AnnotationSide, lineNumber: number) {
-  return `${itemId}\u0000${side}\u0000${lineNumber}`
-}
-
 export function isOpenDraft(annotation: CommentAnnotation) {
   return annotation.metadata.draft === true || annotation.metadata.text.trim().length === 0
 }

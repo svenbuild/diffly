@@ -25,7 +25,6 @@ function context(overrides: Partial<CompareActionContext> = {}): CompareActionCo
     sourceKind: 'local',
     entryKind: 'file',
     relativePath: 'src/app.ts',
-    entry: entry(),
     absolutePath: 'C:\\right\\src\\app.ts',
     directoryExpanded: null,
     copyText: vi.fn(),
@@ -187,7 +186,6 @@ describe('listVisibleCompareActions gating matrix', () => {
   it('directory rows expose copyRelativePath plus expand or collapse', () => {
     const base: Partial<CompareActionContext> = {
       entryKind: 'directory',
-      entry: null,
       absolutePath: null,
       relativePath: 'src',
       toggleDirectoryExpanded: vi.fn(),

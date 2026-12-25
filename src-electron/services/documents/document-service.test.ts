@@ -1,12 +1,14 @@
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { DiffSource } from '../../../src/lib/types'
+import type { SaveDocumentsRequest } from '../../../src/lib/workspace-types'
 import { DiffSessionService } from '../diff/diff-session-service'
 import { runGit } from '../git/git-service'
 import { GitProvider } from '../providers/git-provider'
 import { LocalProvider } from '../providers/local-provider'
+import { sha256 } from './document-revision'
 import { DocumentService } from './document-service'
 import { DocumentWatchService } from './document-watch-service'
 
@@ -94,6 +96,97 @@ describe('DocumentService integration', () => {
       error: expect.objectContaining({ code: 'STALE_DOCUMENT' }),
     }))
     expect((await runGit(root, ['show', ':file.txt'])).stdout).toBe('external index\n')
+  })
+})
+
+describe('DocumentService saveAll', () => {
+  it('names the files that stay changed when they cannot be put back', async () => {
+    const text = (path: string) => ({
+      target: { kind: 'local' as const, sessionId: 'session', entryId: path, side: 'right' as const },
+      displayPath: path,
+      contents: `old ${path}`,
+      revision: { sha256: path },
+      format: { encoding: 'utf8', lineEnding: 'lf' },
+    })
+    const restored: string[] = []
+    const sessions = {
+      openDocument: async (target: { entryId: string }) => text(target.entryId),
+      saveDocument: async (request: { target: { entryId: string }; contents: string }) => {
+        const path = request.target.entryId
+        if (path === 'c.txt') throw new Error('disk full')
+        if (request.contents.startsWith('old')) {
+          if (path === 'b.txt') throw new Error('locked')
+          restored.push(path)
+        }
+        return { ...text(path), contents: request.contents, revision: { sha256: sha256(Buffer.from(request.contents)) } }
+      },
+    } as unknown as DiffSessionService
+    const request = {
+      documents: ['a.txt', 'b.txt', 'c.txt'].map((path) => ({
+        target: text(path).target, contents: `new ${path}`, expectedRevision: text(path).revision, overwrite: true,
+      })),
+    } as unknown as SaveDocumentsRequest
+
+    await expect(new DocumentService(sessions).saveAll(request)).rejects.toThrow(/disk full.*b\.txt/)
+    expect(restored).toEqual(['a.txt'])
+  })
+})
+
+describe('DocumentService saveAll with real files', () => {
+  it('leaves a file alone that another program changed after it was saved', async () => {
+    const { documents, root, sessionId, target } = await watchedFile()
+    const left = { ...target, side: 'left' as const }
+    const rightPath = join(root, 'right', 'file.txt')
+    const [first, second] = [await documents.open(target), await documents.open(left)]
+    const save = DiffSessionService.prototype.saveDocument
+    const spy = vi.spyOn(DiffSessionService.prototype, 'saveDocument').mockImplementation(async function (this: DiffSessionService, request) {
+      if (request.target.kind === 'local' && request.target.side === 'left') {
+        await writeFile(rightPath, 'changed by another program\n')
+        throw new Error('disk full')
+      }
+      return save.call(this, request)
+    })
+
+    const result = documents.saveAll({
+      documents: [
+        { target, contents: 'mine\n', expectedRevision: first.revision },
+        { target: left, contents: 'mine too\n', expectedRevision: second.revision },
+      ],
+    })
+
+    await expect(result).rejects.toThrow('file.txt')
+    expect(await readFile(rightPath, 'utf8')).toBe('changed by another program\n')
+    spy.mockRestore()
+    documents.disposeSession(sessionId)
+  })
+})
+
+describe('DocumentService saveAll and a change right after the write', () => {
+  it.each(['changed by another program\n', 'mine\n\n'])('does not take the text %j of another program for its own', async (foreign) => {
+    const { documents, root, sessionId, target } = await watchedFile()
+    const left = { ...target, side: 'left' as const }
+    const rightPath = join(root, 'right', 'file.txt')
+    const [first, second] = [await documents.open(target), await documents.open(left)]
+    const save = DiffSessionService.prototype.saveDocument
+    const spy = vi.spyOn(DiffSessionService.prototype, 'saveDocument').mockImplementation(async function (this: DiffSessionService, request) {
+      if (request.target.kind === 'local' && request.target.side === 'left') throw new Error('disk full')
+      await save.call(this, request)
+      // The other program is faster than the read that follows the write.
+      await writeFile(rightPath, foreign)
+      return this.openDocument(request.target)
+    })
+
+    const result = documents.saveAll({
+      documents: [
+        { target, contents: 'mine\n', expectedRevision: first.revision },
+        { target: left, contents: 'mine too\n', expectedRevision: second.revision },
+      ],
+    })
+
+    await expect(result).rejects.toThrow('file.txt')
+    expect(await readFile(rightPath, 'utf8')).toBe(foreign)
+    spy.mockRestore()
+    documents.disposeSession(sessionId)
   })
 })
 

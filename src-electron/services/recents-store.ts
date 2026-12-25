@@ -26,6 +26,7 @@ import type {
   SetupMode,
 } from '../../src/lib/types'
 import { replaceFile } from './atomic-file'
+import { isRecord } from './type-guards'
 
 const MAX_RECENT_SOURCES_BYTES = 256 * 1024
 const MAX_RECENT_ITEMS = 20
@@ -606,10 +607,6 @@ function normalizePositiveInteger(value: unknown): number | null {
   return typeof value === 'number' && Number.isInteger(value) && value > 0
     ? value
     : null
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
 function createDefaultRecentSources(): RecentSources {

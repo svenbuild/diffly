@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto'
+import { sha256 } from '../documents/document-revision'
 import type { HunkFingerprint, PartialChangeSelection, ReviewChangeRange } from '../../../src/lib/review-types'
 
 export interface ParsedHunk {
@@ -127,8 +127,8 @@ export function fingerprintHunk(hunk: Omit<ParsedHunk, 'fingerprint'>): HunkFing
     oldCount: hunk.oldCount,
     newStart: hunk.newStart,
     newCount: hunk.newCount,
-    contextHash: hash(context),
-    changeHash: hash(changes),
+    contextHash: sha256(context),
+    changeHash: sha256(changes),
   }
 }
 
@@ -197,10 +197,6 @@ function stripPrefix(line: string) {
 
 function arraysEqual(left: string[], right: string[]) {
   return left.length === right.length && left.every((line, index) => line === right[index])
-}
-
-function hash(value: string) {
-  return createHash('sha256').update(value).digest('hex')
 }
 export function changedRanges(hunk: ParsedHunk): ReviewChangeRange[] {
   const ranges: ReviewChangeRange[] = []

@@ -5,10 +5,7 @@ import { Worker } from 'node:worker_threads'
 import type {
   ApplyGitWorkingTreeActionPayload,
   CompareOptions,
-  CompareResponse,
   CreateDiffSessionResponse,
-  DiffEntry,
-  DiffEntryFilter,
   DiffSource,
   FileDiffResult,
   GitWorkingTreeReviewAction,
@@ -38,6 +35,7 @@ import type {
   ExternalDocumentChange,
 } from '../../src/lib/types'
 import compareWorkerPath from './providers/directory-compare-worker?modulePath'
+import { isRecord } from './type-guards'
 
 interface CompareServices {
   diffSessionService: import('./diff/diff-session-service').DiffSessionService
@@ -63,12 +61,6 @@ function loadExplorerService() {
 
 export function registerIpcHandlers() {
   ipcMain.handle('diffly:clipboard:readText', () => clipboard.readText())
-  ipcMain.handle('diffly:clipboard:writeText', (_event, payload: unknown) => {
-    if (!isRecord(payload) || typeof payload.text !== 'string' || Buffer.byteLength(payload.text) > 64 * 1024 * 1024) {
-      throw new Error('Invalid clipboard payload.')
-    }
-    clipboard.writeText(payload.text)
-  })
   ipcMain.handle('diffly:choosePath', (_event, payload: { kind: string }) =>
     loadExplorerService().then(({ choosePath }) => choosePath(payload.kind)),
   )
@@ -142,11 +134,6 @@ export function registerIpcHandlers() {
       validateGitRef(payload?.repoPath, payload?.ref),
     ),
   )
-  ipcMain.handle('diffly:detectGitRepositories', (_event, payload) =>
-    import('./git/git-detection').then(({ detectGitRepositories }) =>
-      detectGitRepositories(payload?.paths),
-    ),
-  )
   ipcMain.handle('diffly:fetchGithubPullRequestMetadata', (_event, payload) =>
     fetchGithubPullRequestMetadata(payload?.url),
   )
@@ -159,9 +146,6 @@ export function registerIpcHandlers() {
   )
   ipcMain.handle('diffly:installUpdate', (_event, payload: { channel: UpdateChannel }) =>
     import('./update-service').then(({ installUpdate }) => installUpdate(payload.channel)),
-  )
-  ipcMain.handle('diffly:comparePaths', (_event, payload) =>
-    comparePaths(payload.leftPath, payload.rightPath, payload.mode, payload.options),
   )
   ipcMain.handle('diffly:startDirectoryCompare', (_event, payload) =>
     startDirectoryCompare(payload.leftPath, payload.rightPath, payload.options),
@@ -177,9 +161,6 @@ export function registerIpcHandlers() {
   )
   ipcMain.handle('diffly:createDiffSession', (_event, payload) =>
     createDiffSession(payload?.source, payload?.options),
-  )
-  ipcMain.handle('diffly:listDiffEntries', (_event, payload) =>
-    listDiffEntries(payload?.sessionId, payload?.filter),
   )
   ipcMain.handle('diffly:openDiffEntry', (_event, payload) =>
     openDiffEntry(payload?.sessionId, payload?.entryId, payload?.options),
@@ -457,17 +438,6 @@ export function revealLocalPath(rawPath: unknown): void {
   shell.showItemInFolder(target)
 }
 
-export function comparePaths(
-  leftPath: string,
-  rightPath: string,
-  mode: 'file' | 'directory',
-  options: CompareOptions,
-): Promise<CompareResponse> {
-  return loadCompareServices().then(({ localProvider }) =>
-    localProvider.comparePaths(leftPath, rightPath, mode, options),
-  )
-}
-
 export function startDirectoryCompare(
   leftPath: string,
   rightPath: string,
@@ -501,26 +471,12 @@ export function openCompareItem(
   )
 }
 
-export async function clearDirectoryCompareCache() {
-  const { localProvider } = await loadCompareServices()
-  localProvider.clearDirectoryCompareCache()
-}
-
 export function createDiffSession(
   source: DiffSource,
   options: CompareOptions,
 ): Promise<CreateDiffSessionResponse> {
   return loadCompareServices().then(({ diffSessionService }) =>
     diffSessionService.create(source, options),
-  )
-}
-
-export function listDiffEntries(
-  sessionId: string,
-  filter?: DiffEntryFilter,
-): Promise<DiffEntry[]> {
-  return loadCompareServices().then(({ diffSessionService }) =>
-    diffSessionService.listEntries(sessionId, filter),
   )
 }
 
@@ -620,8 +576,6 @@ export async function fetchGithubPullRequestMetadata(url: unknown) {
         baseRef: '',
         headRef: '',
         baseSha: '',
-        headSha: '',
-        htmlUrl: source.url,
         changedFiles: null,
       }
     }
@@ -1299,8 +1253,4 @@ function readApplyGitWorkingTreeActionPayload(
 
 function isGitWorkingTreeReviewAction(value: unknown): value is GitWorkingTreeReviewAction {
   return value === 'stage' || value === 'unstage' || value === 'discard'
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
 }

@@ -14,14 +14,7 @@ export interface StartupProfileSnapshot {
   wallReadyAtMs: number | null
 }
 
-interface StartupProfileState {
-  enabled: boolean
-  marks: StartupProfileMark[]
-  ready: boolean
-  readyAtMs: number | null
-  readyLabel: string
-  wallReadyAtMs: number | null
-}
+type StartupProfileState = Omit<StartupProfileSnapshot, 'timeOriginMs'> & { enabled: boolean }
 
 let startupProfileState: StartupProfileState | null = null
 
@@ -94,15 +87,11 @@ function getStartupProfileState() {
 }
 
 function readStartupProfileFlag() {
-  if (typeof window === 'undefined') {
-    return false
-  }
-
   return new URLSearchParams(window.location.search).get('difflyStartupProfile') === '1'
 }
 
 function publishStartupProfile() {
-  if (!startupProfileState || typeof window === 'undefined') {
+  if (!startupProfileState) {
     return
   }
 
@@ -117,16 +106,9 @@ function publishStartupProfile() {
 }
 
 function logStartupProfile() {
-  if (!startupProfileState || typeof console === 'undefined') {
+  if (!startupProfileState) {
     return
   }
 
-  console.log(`[diffly-startup-renderer] ${JSON.stringify({
-    marks: startupProfileState.marks,
-    ready: startupProfileState.ready,
-    readyAtMs: startupProfileState.readyAtMs,
-    readyLabel: startupProfileState.readyLabel,
-    timeOriginMs: performance.timeOrigin,
-    wallReadyAtMs: startupProfileState.wallReadyAtMs,
-  })}`)
+  console.log(`[diffly-startup-renderer] ${JSON.stringify(window.__difflyStartupProfile)}`)
 }

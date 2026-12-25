@@ -190,7 +190,6 @@
       sourceKind: compareSourceKind(contextMenuSource),
       entryKind: item.kind,
       relativePath: item.path,
-      entry,
       absolutePath: resolveEntryAbsolutePath(contextMenuSource, entry),
       directoryExpanded: directoryHandle ? directoryHandle.isExpanded() : null,
       copyText: clipboard ? (text: string) => clipboard.writeText(text) : null,
@@ -222,7 +221,6 @@
         items: visibleActions.map(({ action, enabled }) => ({
           id: action.id,
           label: action.label,
-          danger: action.danger === true,
           enabled,
         })),
         onSelect: (id: string) => {

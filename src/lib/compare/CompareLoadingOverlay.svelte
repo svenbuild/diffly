@@ -9,7 +9,6 @@
 
   export let state: CompareLoadingState = {
     active: false,
-    detail: undefined,
     elapsedMs: 0,
     label: '',
     stage: '',

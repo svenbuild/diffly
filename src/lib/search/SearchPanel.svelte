@@ -242,7 +242,7 @@
   .workspace-search-input-row input { flex: 1; min-width: 0; }
   .workspace-search-options { flex-wrap: wrap; color: var(--muted-text); font-size: 11px; }
   .workspace-search-summary, .workspace-search-error { margin: 0; padding: 5px 10px; color: var(--muted-text); font-size: 11px; }
-  .workspace-search-error { color: var(--diff-removed); }
+  .workspace-search-error { color: var(--danger); }
   .workspace-search-results { min-height: 0; overflow: auto; }
   .workspace-search-results-spacer { position: relative; min-width: 0; }
   .workspace-search-results-window { position: absolute; inset: 0 0 auto; }
@@ -254,7 +254,7 @@
   .replace-files strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .replace-files small { color: var(--muted-text); }
   .workspace-search-results button { display: grid; width: 100%; height: 52px; gap: 3px; border: 0; border-radius: 0; padding: 7px 10px; text-align: left; background: transparent; }
-  .workspace-search-results button:hover, .workspace-search-results button.selected { background: var(--hover-surface); }
+  .workspace-search-results button:hover, .workspace-search-results button.selected { background: var(--surface-alt); }
   .workspace-search-results strong, .workspace-search-results code { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .workspace-search-results code { color: var(--muted-text); }
 </style>
