@@ -3,7 +3,6 @@ import { mkdir, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { performance } from 'node:perf_hooks'
-import { createServer } from 'node:net'
 import { fileURLToPath } from 'node:url'
 
 const rootDir = resolve(fileURLToPath(new URL('..', import.meta.url)))
@@ -12,14 +11,6 @@ const timeoutMs = readIntegerArg('--timeout-ms', 15000)
 const interTrialDelayMs = readIntegerArg('--inter-trial-delay-ms', 0)
 const keepProfiles = process.argv.includes('--keep-profiles')
 const reuseProfile = process.argv.includes('--reuse-profile')
-const directMain = process.argv.includes('--direct-main')
-const useDevtools = process.argv.includes('--devtools')
-
-if (useDevtools && typeof WebSocket === 'undefined') {
-  throw new Error('This script requires a Node.js runtime with global WebSocket support.')
-}
-
-const keepAlive = setInterval(() => undefined, 1000)
 
 Promise.race([
   main(),
@@ -30,9 +21,6 @@ Promise.race([
   .catch((error) => {
     console.error(error instanceof Error ? error.stack ?? error.message : String(error))
     process.exitCode = 1
-  })
-  .finally(() => {
-    clearInterval(keepAlive)
   })
 
 async function main() {
@@ -92,10 +80,6 @@ async function main() {
 }
 
 async function measureTrial(trial, sharedProfileRoot = null) {
-  const port = useDevtools ? await getFreePort() : null
-  if (port) {
-    debug(`trial ${trial}: using port ${port}`)
-  }
   const profileRoot = sharedProfileRoot ?? join(tmpdir(), `diffly-startup-${process.pid}-${trial}`)
   await mkdir(profileRoot, { recursive: true })
   await mkdir(join(profileRoot, 'LocalAppData'), { recursive: true })
@@ -105,7 +89,7 @@ async function measureTrial(trial, sharedProfileRoot = null) {
   const startedAt = performance.now()
   const startedWallAt = Date.now()
   debug(`trial ${trial}: spawning electron`)
-  const child = spawn(electronExecutable(), electronArgs(), {
+  const child = spawn(electronExecutable(), ['.'], {
     cwd: rootDir,
     env: removeUndefined({
       ...process.env,
@@ -113,7 +97,6 @@ async function measureTrial(trial, sharedProfileRoot = null) {
       APPDATA: profileRoot,
       LOCALAPPDATA: join(profileRoot, 'LocalAppData'),
       DIFFLY_USER_DATA_DIR: join(profileRoot, 'UserData'),
-      DIFFLY_REMOTE_DEBUGGING_PORT: port ? String(port) : undefined,
       DIFFLY_STARTUP_PROFILE: '1',
       DIFFLY_STARTUP_PROFILE_EXIT: '1',
       ELECTRON_ENABLE_LOGGING: '1',
@@ -156,15 +139,13 @@ async function measureTrial(trial, sharedProfileRoot = null) {
   })
 
   try {
-    const profile = useDevtools
-      ? await readStartupProfileFromDevtools(port, spawnError)
-      : await Promise.race([
-          rendererProfile,
-          spawnError,
-          delay(timeoutMs).then(() => {
-            throw new Error(`Timed out after ${timeoutMs}ms waiting for setup readiness.`)
-          }),
-        ])
+    const profile = await Promise.race([
+      rendererProfile,
+      spawnError,
+      delay(timeoutMs).then(() => {
+        throw new Error(`Timed out after ${timeoutMs}ms waiting for setup readiness.`)
+      }),
+    ])
     const processToReadyMs = profile.wallReadyAtMs
       ? profile.wallReadyAtMs - startedWallAt
       : performance.now() - startedAt
@@ -196,146 +177,11 @@ async function measureTrial(trial, sharedProfileRoot = null) {
   }
 }
 
-async function readStartupProfileFromDevtools(port, spawnError) {
-  debug('waiting for page target')
-  const target = await Promise.race([
-    waitForPageTarget(port, timeoutMs),
-    spawnError,
-  ])
-  debug('connecting devtools')
-  const client = await connectDevtools(target.webSocketDebuggerUrl)
-
-  try {
-    await client.send('Runtime.enable', {}, 10000)
-    debug('waiting for startup profile')
-    return await waitForStartupProfile(client, timeoutMs)
-  } finally {
-    await closeBrowser(client).catch(() => undefined)
-    client.close()
-  }
-}
-
-async function waitForStartupProfile(client, timeout) {
-  const deadline = performance.now() + timeout
-
-  while (performance.now() < deadline) {
-    const result = await client.send('Runtime.evaluate', {
-      expression: 'window.__difflyStartupProfile ?? null',
-      returnByValue: true,
-    })
-    const profile = result.result?.value
-    if (profile?.ready) {
-      return profile
-    }
-    await delay(50)
-  }
-
-  throw new Error(`Timed out after ${timeout}ms waiting for setup readiness.`)
-}
-
-async function waitForPageTarget(port, timeout) {
-  const deadline = performance.now() + timeout
-
-  while (performance.now() < deadline) {
-    try {
-      const response = await fetch(`http://127.0.0.1:${port}/json/list`, {
-        signal: AbortSignal.timeout(500),
-      })
-      const targets = await response.json()
-      const page = targets.find((target) =>
-        target.type === 'page' &&
-        typeof target.webSocketDebuggerUrl === 'string' &&
-        (target.url.includes('index.html') || target.title.includes('Diffly')),
-      )
-      if (page) {
-        return page
-      }
-    } catch {
-      // Electron may not have opened the debugging endpoint yet.
-    }
-    await delay(50)
-  }
-
-  throw new Error(`Timed out after ${timeout}ms waiting for the Electron page target.`)
-}
-
-function connectDevtools(url) {
-  const socket = new WebSocket(url)
-  let nextId = 1
-  const pending = new Map()
-
-  socket.addEventListener('message', (event) => {
-    const message = JSON.parse(event.data)
-    if (!message.id) {
-      return
-    }
-
-    const request = pending.get(message.id)
-    if (!request) {
-      return
-    }
-
-    pending.delete(message.id)
-    if (message.error) {
-      request.reject(new Error(message.error.message))
-    } else {
-      request.resolve(message.result ?? {})
-    }
-  })
-
-  return new Promise((resolveConnection, rejectConnection) => {
-    socket.addEventListener('open', () => {
-      resolveConnection({
-        close: () => socket.close(),
-        send: (method, params = {}, timeout = 2000) => {
-          if (socket.readyState !== WebSocket.OPEN) {
-            return Promise.reject(new Error('DevTools socket is closed.'))
-          }
-
-          const id = nextId
-          nextId += 1
-          const payload = JSON.stringify({ id, method, params })
-          socket.send(payload)
-
-          return new Promise((resolveRequest, rejectRequest) => {
-            const timer = setTimeout(() => {
-              pending.delete(id)
-              rejectRequest(new Error(`DevTools request timed out: ${method}`))
-            }, timeout)
-            pending.set(id, {
-              resolve: (value) => {
-                clearTimeout(timer)
-                resolveRequest(value)
-              },
-              reject: (error) => {
-                clearTimeout(timer)
-                rejectRequest(error)
-              },
-            })
-          })
-        },
-      })
-    }, { once: true })
-
-    socket.addEventListener('error', () => {
-      rejectConnection(new Error('Could not connect to DevTools socket.'))
-    }, { once: true })
-  })
-}
-
-async function closeBrowser(client) {
-  await client.send('Browser.close')
-}
-
 function electronExecutable() {
   const executable = process.platform === 'win32'
     ? join(rootDir, 'node_modules', 'electron', 'dist', 'electron.exe')
     : join(rootDir, 'node_modules', 'electron', 'dist', 'electron')
   return executable
-}
-
-function electronArgs() {
-  return directMain ? [join(rootDir, 'out', 'main', 'main.cjs')] : ['.']
 }
 
 function topDeltas(marks, count) {
@@ -433,24 +279,6 @@ function readIntegerArg(name, fallback) {
 
   const value = Number(process.argv[index + 1])
   return Number.isFinite(value) && value > 0 ? Math.trunc(value) : fallback
-}
-
-function getFreePort() {
-  return new Promise((resolvePort, rejectPort) => {
-    const server = createServer()
-    server.listen(0, '127.0.0.1', () => {
-      const address = server.address()
-      if (address === null || typeof address === 'string') {
-        server.close()
-        rejectPort(new Error('Could not allocate a local port.'))
-        return
-      }
-      const port = address.port
-      server.close()
-      resolvePort(port)
-    })
-    server.on('error', rejectPort)
-  })
 }
 
 function waitForExit(child, timeout) {
