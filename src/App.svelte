@@ -588,7 +588,10 @@
     if (unsavedDialogBusy) return
     if (choice === 'review') {
       const first = Array.from(getWorkspaceSnapshot().documents.values()).find((item) => item.dirty)
-      if (first) {
+      if (workspaceConflictController.hasStartedResolution()) {
+        errorMessage = STARTED_RESOLUTION_MESSAGE
+        screen = 'compare'
+      } else if (first) {
         documentWorkspace.update((state) => ({ ...state, activeDocumentId: first.id, mode: 'edit' }))
         setWorkspaceMode('edit')
         screen = 'compare'
@@ -1651,14 +1654,6 @@
     errorMessage = ''
   }
 
-  function leaveComparison() {
-    if (workspaceConflictController.hasStartedResolution()) {
-      errorMessage = STARTED_RESOLUTION_MESSAGE
-      return
-    }
-    goToSetup()
-  }
-
   function resetPreferenceState() {
     mode = 'directory'
     viewMode = 'sideBySide'
@@ -1848,6 +1843,11 @@
     ) {
       const noun = plan.kind === 'directory' ? 'folders' : 'files'
       errorMessage = `Drop two ${noun} at once to compare them with each other.`
+      return
+    }
+
+    if (workspaceConflictController.hasStartedResolution()) {
+      errorMessage = STARTED_RESOLUTION_MESSAGE
       return
     }
 
@@ -2344,6 +2344,8 @@
     try {
       markCompareTiming('session-request-start')
       const session = await createDiffSession(source, options)
+      // A comment can have been typed meanwhile, and its session ends below.
+      await reviewThreadController.flushDrafts()
       if (run !== sessionCompareRun) {
         disposeDiffSessionQuietly(session.sessionId)
         return false
@@ -2974,7 +2976,7 @@
     {runCompare}
     refreshSession={refreshActiveSession}
     {openSettings}
-    goToSetup={leaveComparison}
+    {goToSetup}
     {errorMessage}
     {compareSidebarResizeActive}
     {PierreDirectoryTreeComponent}

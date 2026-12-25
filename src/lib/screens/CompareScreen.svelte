@@ -202,14 +202,19 @@
   $: selectedConflictId = selectedEntry?.diffEntryStatus === 'conflicted' ? selectedEntryId : null
   $: conflictStarted = Boolean($conflictStore) && workspaceConflictController.hasStartedResolution()
 
+  $: if (!conflictStarted && resolutionError === STARTED_RESOLUTION_MESSAGE) resolutionError = ''
+
+  function keepsStartedResolution() {
+    if (conflictStarted) resolutionError = STARTED_RESOLUTION_MESSAGE
+    return conflictStarted
+  }
+
   function selectWorkspaceMode(nextMode: 'review' | 'edit' | 'resolve') {
-    if ($documentWorkspace.mode === 'resolve' && nextMode !== 'resolve' && conflictStarted) {
-      resolutionError = STARTED_RESOLUTION_MESSAGE
-      return
-    }
+    if (nextMode !== 'resolve' && keepsStartedResolution()) return false
     if (nextMode !== 'edit') workspaceDocumentController.cancelPendingOpen()
     setWorkspaceMode(nextMode)
     if (nextMode !== 'review') reviewPanelOpen = false
+    return true
   }
 
   $: reviewModeEnabled.set(reviewPanelOpen && $documentWorkspace.mode === 'review')
@@ -622,7 +627,7 @@
       <div class="compare-action-group utility-actions">
         <button class="secondary toolbar-button" type="button" aria-pressed={reviewPanelOpen} disabled={!activeDiffSessionId || !selectedEntryId}
           title="Comments and change actions"
-          on:click={() => { workspaceSearchController.close(); selectWorkspaceMode('review'); reviewPanelOpen = !reviewPanelOpen }}>Review</button>
+          on:click={() => { if (!selectWorkspaceMode('review')) return; workspaceSearchController.close(); reviewPanelOpen = !reviewPanelOpen }}>Review</button>
         {#if reviewPanelOpen}
           <button class="secondary toolbar-button" type="button" aria-pressed={reviewDetailsOpen} on:click={() => reviewDetailsOpen = !reviewDetailsOpen}>Comments</button>
         {/if}
@@ -704,7 +709,7 @@
           aria-label="Back"
           title="Back"
           type="button"
-          on:click={goToSetup}
+          on:click={() => { if (!keepsStartedResolution()) goToSetup() }}
         >
           <ToolbarSvgIcon src={backIconUrl} className="back-icon" />
         </button>

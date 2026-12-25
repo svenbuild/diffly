@@ -49,9 +49,10 @@
   async function createThread() {
     const body = newBody.trim()
     if (!body || lineNumber < 1) return
+    const sentKey = newDraftKey
     await reviewThreadController.create(side, lineNumber, body)
-    newBody = ''
-    reviewThreadController.deleteDraft(newDraftKey)
+    // Another file can be selected by now, with its own text.
+    if (newDraftKey === sentKey) newBody = ''
   }
 
   async function reply(threadId: string) {
@@ -59,7 +60,6 @@
     if (!body) return
     await reviewThreadController.reply(threadId, body)
     replyBodies = { ...replyBodies, [threadId]: '' }
-    reviewThreadController.deleteDraft(`reply:${threadId}`)
   }
 
   async function saveEdit() {

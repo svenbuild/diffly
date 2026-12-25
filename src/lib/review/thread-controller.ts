@@ -21,7 +21,8 @@ import { reviewThreads, type ReviewThreadFilter } from './thread-store'
 
 export class ThreadController {
   private generation = 0
-  private pendingDrafts = new Map<string, { timer: number; save: () => Promise<void> }>()
+  private savingDrafts = new Set<Promise<void>>()
+  private pendingDrafts = new Map<string, { timer: number; save: () => void }>()
 
   async load(sessionId: string, entryId?: string) {
     const generation = ++this.generation
@@ -76,20 +77,25 @@ export class ThreadController {
     this.cancelPendingDraft(key)
     const save = () => {
       this.cancelPendingDraft(key)
-      return saveReviewDraft(sessionId, key, body).then((draft) => {
+      const saving: Promise<void> = saveReviewDraft(sessionId, key, body).then((draft) => {
         reviewThreads.update((state) => {
           const drafts = new Map(state.drafts)
           drafts.set(key, draft)
           return { ...state, drafts }
         })
       }).catch((error) => reviewThreads.update((state) => ({ ...state, error: message(error) })))
+        .finally(() => this.savingDrafts.delete(saving))
+      this.savingDrafts.add(saving)
     }
     this.pendingDrafts.set(key, { timer: window.setTimeout(save, 400), save })
   }
 
   /** Saves typed comments at once. To be called while their session still exists. */
   async flushDrafts() {
-    await Promise.all(Array.from(this.pendingDrafts.values(), ({ save }) => save()))
+    while (this.pendingDrafts.size > 0 || this.savingDrafts.size > 0) {
+      for (const { save } of Array.from(this.pendingDrafts.values())) save()
+      await Promise.all(this.savingDrafts)
+    }
   }
 
   private cancelPendingDraft(key: string) {
@@ -128,22 +134,31 @@ export class ThreadController {
   async create(side: 'deletions' | 'additions', lineNumber: number, body: string) {
     const state = get(reviewThreads)
     if (!state.sessionId || !state.entryId) throw new Error('No review entry is selected.')
-    return this.mutate(async () => createReviewThread({
-      sessionId: state.sessionId!,
-      entryId: state.entryId!,
-      side,
-      lineNumber,
-      body,
-      author: state.author,
-    }))
+    return this.mutate(async () => {
+      const thread = await createReviewThread({
+        sessionId: state.sessionId!,
+        entryId: state.entryId!,
+        side,
+        lineNumber,
+        body,
+        author: state.author,
+      })
+      // Before the list loads again, or the sent text would come back with it.
+      this.deleteDraft(`new:${state.entryId}`)
+      return thread
+    })
   }
 
   async reply(threadId: string, body: string) {
     const state = get(reviewThreads)
     if (!state.sessionId) throw new Error('No review session is active.')
-    return this.mutate(() => replyReviewThread({
-      sessionId: state.sessionId!, threadId, body, author: state.author,
-    }))
+    return this.mutate(async () => {
+      const thread = await replyReviewThread({
+        sessionId: state.sessionId!, threadId, body, author: state.author,
+      })
+      this.deleteDraft(`reply:${threadId}`)
+      return thread
+    })
   }
 
   async edit(threadId: string, commentId: string, body: string) {

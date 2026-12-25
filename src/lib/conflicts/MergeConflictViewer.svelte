@@ -124,7 +124,7 @@
         <strong>{$conflictStore.document.path}</strong>
         <span>{$conflictStore.document.conflictKind}</span>
         <span>{solved} of {initialConflictCount} conflicts resolved</span>
-        {#if entryId !== openedEntryId}<span>Finish or reset this conflict to open {selectedPath}</span>{/if}
+        {#if selectedPath && entryId !== openedEntryId}<span>Finish or reset this conflict to open {selectedPath}</span>{/if}
       </div>
       <div class="conflict-actions">
         {#if !$conflictStore.document.binary && !$conflictStore.document.submodule && ($conflictStore.document.conflictKind !== 'UU' && $conflictStore.document.conflictKind !== 'AA')}

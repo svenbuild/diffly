@@ -12,7 +12,8 @@ describe('comment drafts', () => {
   beforeEach(() => {
     vi.useFakeTimers()
     vi.stubGlobal('window', { setTimeout, clearTimeout })
-    vi.mocked(api.saveReviewDraft).mockClear()
+    vi.mocked(api.saveReviewDraft).mockReset()
+    vi.mocked(api.saveReviewDraft).mockImplementation(async (_session, key, body) => ({ key, body }) as never)
     reviewThreads.update((state) => ({ ...state, sessionId: 'session', drafts: new Map() }))
   })
   afterEach(() => {
@@ -31,6 +32,26 @@ describe('comment drafts', () => {
       ['session', 'new:a', 'first and more'],
       ['session', 'reply:b', 'answer'],
     ])
+  })
+
+  it('are waited for by every flush, also when more is typed meanwhile', async () => {
+    const saves: Array<() => void> = []
+    vi.mocked(api.saveReviewDraft).mockImplementation((_session, key, body) => (
+      new Promise((resolve) => saves.push(() => resolve({ key, body } as never)))
+    ))
+    const controller = new ThreadController()
+    controller.saveDraft('new:a', 'first')
+    const ended: string[] = []
+    const flushes = ['one', 'two'].map((name) => controller.flushDrafts().then(() => ended.push(name)))
+    controller.saveDraft('new:a', 'first and more')
+    await vi.advanceTimersByTimeAsync(0)
+    expect(ended).toEqual([])
+    saves[0]!()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(ended).toEqual([])
+    saves[1]!()
+    await Promise.all(flushes)
+    expect(vi.mocked(api.saveReviewDraft).mock.lastCall).toEqual(['session', 'new:a', 'first and more'])
   })
 
   it('that were deleted stay deleted', async () => {

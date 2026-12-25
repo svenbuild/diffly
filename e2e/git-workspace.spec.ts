@@ -451,10 +451,12 @@ test('keeps a started resolution while a file without a conflict, another mode o
 
   await selectFile('new.txt')
   await expect(viewer.getByText('Finish or reset this conflict to open new.txt')).toBeVisible()
-  await page.getByRole('button', { name: 'Edit', exact: true }).click()
-  await expect(page.locator('.error-banner')).toContainText('started resolution')
-  await page.getByRole('button', { name: 'Back', exact: true }).click()
-  await expect(page.locator('.error-banner')).toContainText('started resolution')
+  const banner = page.locator('.error-banner')
+  for (const name of ['Edit', 'Review', 'Back']) {
+    await page.getByRole('button', { name, exact: true }).click()
+    await expect(banner).toHaveText('The conflict has a started resolution. Finish it or press Reset first.')
+  }
+  await expect(page.getByRole('button', { name: 'Comments', exact: true })).toHaveCount(0)
   await selectFile('a.txt')
   await expect(viewer.getByText('1 of 1 conflicts resolved')).toBeVisible()
 
@@ -462,6 +464,7 @@ test('keeps a started resolution while a file without a conflict, another mode o
   await selectFile('new.txt')
   await viewer.getByRole('button', { name: 'Reset', exact: true }).click()
   await expect(page.getByText('Select a conflicted file to resolve.')).toBeVisible()
+  await expect(banner).toHaveCount(0)
   await selectFile('a.txt')
   await expect(viewer.getByText('0 of 1 conflicts resolved')).toBeVisible()
 })
@@ -478,6 +481,22 @@ test('keeps a review comment that was typed right before a reload', async () => 
   await comment.fill('typed right before F5')
   await reloadComparison()
   await expect(comment).toHaveValue('typed right before F5')
+
+  const release = await holdBack('diffly:createDiffSession')
+  await page.keyboard.press('F5')
+  await release.called()
+  await comment.fill('typed during the reload')
+  await release()
+  await expect(page.locator('.compare-loading-overlay')).toHaveCount(0)
+  await expect(comment).toHaveValue('typed during the reload')
+
+  // Once it is sent, it does not come back.
+  await page.waitForTimeout(500)
+  await page.getByRole('button', { name: 'Start thread', exact: true }).click()
+  await expect(comment).toHaveValue('')
+  await reloadComparison()
+  await expect(page.getByText('typed during the reload')).toBeVisible()
+  await expect(comment).toHaveValue('')
 })
 
 test('opens the selected conflict as soon as the started one is resolved or reset', async () => {
