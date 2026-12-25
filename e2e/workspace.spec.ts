@@ -1186,6 +1186,34 @@ for (const view of ['folder', 'file'] as const) {
   })
 }
 
+test('keeps a comment beside a line that was typed right before a reload or a restart', async () => {
+  const input = () => page.getByRole('textbox', { name: 'Comment', exact: true })
+  await openCommentForm(page.locator('[data-column-number]').first())
+  await input().fill('typed beside a line')
+  await page.keyboard.press('F5')
+  await expect(page.locator('.compare-loading-overlay')).toHaveCount(0)
+  await expect(input()).toHaveValue('typed beside a line')
+
+  await input().fill('typed before a restart')
+  await page.waitForTimeout(500)
+  await page.evaluate(() => window.diffly.workspaceLifecycle.respondToClose(true)).catch(() => undefined)
+  await app.close().catch(() => undefined)
+  await launchWorkspace()
+  await expect(input()).toHaveValue('typed before a restart')
+
+  // Sent or cancelled text does not come back.
+  await page.getByRole('button', { name: 'Save comment', exact: true }).click()
+  await expect(page.getByRole('region', { name: 'Review thread', exact: true }).getByText('typed before a restart')).toBeVisible()
+  await openCommentForm(page.locator('[data-column-number]').last())
+  await input().fill('cancelled')
+  await page.waitForTimeout(500)
+  await page.getByRole('button', { name: 'Cancel', exact: true }).click()
+  await page.keyboard.press('F5')
+  await expect(page.locator('.compare-loading-overlay')).toHaveCount(0)
+  await expect(page.getByRole('region', { name: 'Review thread', exact: true })).toBeVisible()
+  await expect(input()).toHaveCount(0)
+})
+
 test('copies just one visible block when nearby changes share a patch hunk', async () => {
   await writeFile(join(left, 'app.ts'), 'context\nold first\nunchanged\nold second\ntail\n')
   await writeFile(join(right, 'app.ts'), 'context\nnew first\nunchanged\nnew second\ntail\n')

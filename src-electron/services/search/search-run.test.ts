@@ -646,6 +646,14 @@ describe('searching and replacing', () => {
     sessions.dispose(sessionId)
   })
 
+  it('reports a finished replace as done although the refresh after it fails', async () => {
+    const { sessions, sessionId, replaceAll, texts } = await openWorkingTree({ 'a.txt': ['x\n', 'x\n', 'cat\n'] })
+    vi.spyOn(sessions, 'refresh').mockRejectedValue(new Error('Git is busy'))
+    expect(await replaceAll(query('cat'), 'owl')).toMatchObject({ ok: true })
+    expect(await texts()).toEqual({ 'a.txt': ['x\n', 'owl\n'] })
+    sessions.dispose(sessionId)
+  })
+
   it('skips read-only files and names them', async () => {
     const { sessions, sessionId, search, replaceAll, texts } = await openWorkingTree({
       'a.txt': ['x\n', 'x\n', 'cat\n'], 'locked.txt': ['x\n', 'x\n', 'cat\n'], 'other.txt': ['x\n', 'x\n', 'dog\n'],

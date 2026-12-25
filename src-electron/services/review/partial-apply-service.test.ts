@@ -355,6 +355,32 @@ describe('PartialApplyService integration', () => {
     expect(await readFile(path, 'utf8')).toBe('newer\n')
   })
 
+  it('reports a written change and its undo as done although the refresh after it fails', async () => {
+    const path = join(root, 'file.txt')
+    await writeFile(path, 'base\n')
+    await runGit(root, ['add', '--', 'file.txt'])
+    await runGit(root, ['commit', '-m', 'initial'])
+    await writeFile(path, 'changed\n')
+    sessions = new DiffSessionService({ localProvider: new LocalProvider(), gitProvider: new GitProvider() })
+    const session = await sessions.create({
+      kind: 'git', repoPath: root, repositoryRoot: root, selection: { kind: 'workingTree', initialScope: 'all' },
+    }, { ignoreCase: false, ignoreWhitespace: false })
+    sessionId = session.sessionId
+    const entryId = session.entries.find((item) => item.scope === 'unstaged')!.id
+    const service = new PartialApplyService(sessions, new OperationJournal(join(root, '.git', 'journal')))
+    const [hunk] = await service.listHunks(sessionId, entryId)
+    const { revision } = await sessions.openDocument({ kind: 'gitWorktree', sessionId, entryId })
+    vi.spyOn(sessions, 'refresh').mockRejectedValue(new Error('Git is busy'))
+
+    await service.apply({
+      sessionId, entryId, operation: 'discard', selections: [{ fingerprint: hunk!.fingerprint }],
+      leftRevision: null, rightRevision: revision,
+    })
+    expect(await readFile(path, 'utf8')).toBe('base\n')
+    await service.undoLast(sessionId)
+    expect(await readFile(path, 'utf8')).toBe('changed\n')
+  })
+
   it('stages and discards an untracked file and undoes both', async () => {
     await writeFile(join(root, 'tracked.txt'), 'base\n')
     await runGit(root, ['add', '--', 'tracked.txt'])

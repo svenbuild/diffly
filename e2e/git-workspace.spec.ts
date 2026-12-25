@@ -371,6 +371,43 @@ test('ends loading after a reload when the editor cannot show the file', async (
   await expect(page.getByRole('alert').first()).toBeVisible()
 })
 
+test('opens the file again when unsaved text was discarded but the reload failed', async () => {
+  await writeChangedFiles(['a.txt'])
+  await launchGitWorkspace()
+  await page.getByRole('button', { name: 'Edit', exact: true }).click()
+  const text = page.locator('.workspace-editor [contenteditable="true"]').first()
+  await text.click()
+  await page.keyboard.type('unsaved ')
+  await app.evaluate(({ ipcMain }) => {
+    ipcMain.removeHandler('diffly:createDiffSession')
+    ipcMain.handle('diffly:createDiffSession', () => { throw new Error('Reload failed') })
+  })
+  await page.keyboard.press('F5')
+  await page.getByRole('dialog', { name: 'Unsaved changes' }).getByRole('button', { name: 'Discard All', exact: true }).click()
+  await expect(page.getByText(/Reload failed/)).toBeVisible()
+  await expect(text).toContainText('changed a.txt')
+  await expect(text).not.toContainText('unsaved')
+})
+
+test('asks before a started resolution is lost with the window', async () => {
+  await createConflict(join(root, 'a.txt'))
+  await launchGitWorkspace()
+  await selectFile('a.txt')
+  await page.getByRole('button', { name: 'Resolve', exact: true }).click()
+  await page.getByRole('button', { name: 'Accept current change', exact: true }).click()
+  await expect(page.getByText('1 of 1 conflicts resolved')).toBeVisible()
+  const closeWindow = (answer: 'accept' | 'dismiss') => {
+    const asked = page.waitForEvent('dialog').then(async (dialog) => { await dialog[answer](); return dialog.message() })
+    return Promise.all([asked, app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.close())])
+  }
+  const [question] = await closeWindow('dismiss')
+  expect(question).toContain('started resolution')
+  await expect(page.getByText('1 of 1 conflicts resolved')).toBeVisible()
+  const closed = page.waitForEvent('close')
+  await closeWindow('accept')
+  await closed
+})
+
 test('leaves no old editor behind when the comparison cannot be loaded again', async () => {
   await writeChangedFiles(['a.txt'])
   await launchGitWorkspace()
