@@ -1,3 +1,4 @@
+import { unlink } from 'node:fs/promises'
 import { createTwoFilesPatch } from 'diff'
 import { installFastLineDiff } from '../../../src/lib/compare/fast-line-diff'
 import { MAX_PATCH_SOURCE_LENGTH } from '../../../src/lib/compare/unified-patch'
@@ -129,7 +130,7 @@ export class PartialApplyService {
           'update-index', '--add', '--cacheinfo', data.before.mode.toString(8), data.before.oid, data.path,
         ], GIT_OPTIONS)
       } else {
-        await runGit(data.repositoryRoot, ['rm', '--cached', '--ignore-unmatch', '--', data.path], GIT_OPTIONS)
+        await runGit(data.repositoryRoot, ['rm', '--cached', '--force', '--ignore-unmatch', '--', data.path], GIT_OPTIONS)
       }
     }
     await this.journal.remove(entry.id)
@@ -192,8 +193,14 @@ export class PartialApplyService {
       }
       const original = await this.sessions.openDocument(target)
       assertRevision(original, request.rightRevision)
-      const contents = applySelectedHunks(original.contents, patch, request.selections, 'reverse')
-      const saved = await this.sessions.saveDocument({ target, contents, expectedRevision: original.revision })
+      let saved: EditableDocument
+      if (entry.status === 'untracked') {
+        await unlink(this.sessions.resolveWatchPath(target)!)
+        saved = await this.sessions.openDocument(target)
+      } else {
+        const contents = applySelectedHunks(original.contents, patch, request.selections, 'reverse')
+        saved = await this.sessions.saveDocument({ target, contents, expectedRevision: original.revision })
+      }
       await this.journal.complete(journalId, {
         type: 'file', target, contents: original.contents, format: original.format, afterRevision: saved.revision,
       } satisfies FileUndoData)
@@ -218,6 +225,12 @@ export class PartialApplyService {
     }
     const selectedPatch = buildSelectedPatch(patch, request.selections, request.operation === 'unstage' ? 'reverse' : 'forward')
     const before = await readIndexEntry(entry.repositoryRoot, entry.path)
+    if (entry.status === 'untracked') {
+      // The whole file is the change, and Git has no patch for it.
+      await runGit(entry.repositoryRoot, ['add', '--', entry.path], GIT_OPTIONS)
+      await this.completeIndexChange(journalId, entry, before)
+      return
+    }
     const args = [
       'apply',
       '--cached',
@@ -232,6 +245,14 @@ export class PartialApplyService {
     })
     if (check.exitCode !== 0) throw new Error('PATCH_DOES_NOT_APPLY')
     await runGit(entry.repositoryRoot, args, { ...GIT_OPTIONS, stdin: selectedPatch })
+    await this.completeIndexChange(journalId, entry, before)
+  }
+
+  private async completeIndexChange(
+    journalId: string,
+    entry: { repositoryRoot: string; path: string },
+    before: IndexUndoData['before'],
+  ) {
     const after = await readIndexEntry(entry.repositoryRoot, entry.path)
     await this.journal.complete(journalId, {
       type: 'index',

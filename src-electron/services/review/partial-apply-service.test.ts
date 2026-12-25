@@ -60,6 +60,43 @@ describe('PartialApplyService integration', () => {
     expect(await readFile(right, 'utf8')).toBe(changed.join('\n') + '\n')
   })
 
+  it('stages and discards an untracked file and undoes both', async () => {
+    await writeFile(join(root, 'tracked.txt'), 'base\n')
+    await runGit(root, ['add', '--', 'tracked.txt'])
+    await runGit(root, ['commit', '-m', 'initial'])
+    const path = join(root, 'new.txt')
+    await writeFile(path, 'one\ntwo')
+    const status = async () => (await runGit(root, ['status', '--porcelain', '--', 'new.txt', 'right'])).stdout
+
+    sessions = new DiffSessionService({ localProvider: new LocalProvider(), gitProvider: new GitProvider() })
+    const session = await sessions.create({
+      kind: 'git', repoPath: root, repositoryRoot: root, selection: { kind: 'workingTree', initialScope: 'all' },
+    }, { ignoreCase: false, ignoreWhitespace: false })
+    sessionId = session.sessionId
+    const id = session.sessionId
+    const entryId = session.entries.find((item) => item.scope === 'untracked' && item.path === 'new.txt')!.id
+    const service = new PartialApplyService(sessions, new OperationJournal(join(root, '.git', 'journal')))
+    const apply = async (operation: 'stage' | 'discard') => {
+      const [hunk] = await service.listHunks(id, entryId)
+      const { revision } = await sessions!.openDocument({ kind: 'gitWorktree', sessionId: id, entryId })
+      await service.apply({
+        sessionId: id, entryId, operation, selections: [{ fingerprint: hunk!.fingerprint }],
+        leftRevision: null, rightRevision: revision,
+      })
+    }
+
+    await apply('stage')
+    expect(await status()).toBe('A  new.txt\n')
+    await service.undoLast(id)
+    expect(await status()).toBe('?? new.txt\n')
+
+    await apply('discard')
+    expect(await status()).toBe('')
+    await service.undoLast(id)
+    expect(await status()).toBe('?? new.txt\n')
+    expect(await readFile(path, 'utf8')).toBe('one\ntwo')
+  })
+
   it.skipIf(process.platform === 'win32')('unstages the changed target of a link', async () => {
     await symlink('old target', join(root, 'link'))
     await runGit(root, ['add', '--', 'link'])
