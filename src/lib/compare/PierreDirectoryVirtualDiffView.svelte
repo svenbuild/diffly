@@ -409,9 +409,9 @@
   function reviewAnnotationKey(itemId: string, entryId: string) {
     const loaded = entryByPath.get(itemId)
     const text = loaded?.diff?.text
-    // Staging a whole file leaves its text alone but changes the actions.
+    // Staging leaves the text in the scope "all" alone but changes the actions.
     const { changeEntry, gitReviewCapabilities } = loaded?.entry ?? {}
-    const actions = [changeEntry?.id, ...Object.values(changeEntry?.gitReviewCapabilities ?? gitReviewCapabilities ?? {})]
+    const actions = [changeEntry?.id, changeEntry?.patchCacheKey, ...Object.values(changeEntry?.gitReviewCapabilities ?? gitReviewCapabilities ?? {})]
     return [reviewSessionId, entryId, text?.leftCacheKey, text?.rightCacheKey, text?.patchCacheKey, ...actions].join(':')
   }
 

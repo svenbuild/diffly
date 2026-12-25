@@ -402,6 +402,7 @@ export interface DirectoryEntryResult {
     gitReviewCapabilities?: GitWorkingTreeReviewCapabilities
     /** The file also has staged changes, so left lines count in the staged version. */
     partlyStaged: boolean
+    patchCacheKey: string | null
   }
   binary?: boolean
   diffPatchText?: string | null

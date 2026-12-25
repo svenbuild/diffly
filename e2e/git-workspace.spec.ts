@@ -35,23 +35,26 @@ test('stages a selected hunk and refreshes only the active review entry', async 
   await git(['commit', '-m', 'base'])
   const changed = [...original]
   changed[1] = 'changed near start'
+  changed[11] = 'changed in the middle'
   changed[20] = 'changed near end'
   await writeFile(path, `${changed.join('\n')}\n`)
 
   await launchGitWorkspace()
   await page.getByRole('button', { name: 'Review', exact: true }).click()
-  await expect(page.getByRole('button', { name: 'Stage change', exact: true })).toHaveCount(2)
+  await expect(page.getByRole('button', { name: 'Stage change', exact: true })).toHaveCount(3)
   await page.getByRole('button', { name: 'Stage change', exact: true }).first().click()
 
   await expect.poll(async () => (await git(['diff', '--cached'])).stdout).toContain('changed near start')
   expect((await git(['diff', '--cached'])).stdout).not.toContain('changed near end')
   expect((await git(['diff'])).stdout).toContain('changed near end')
 
-  // The file is partly staged now, and the other change can still be staged from the same view.
-  await expect(page.getByRole('button', { name: 'Stage change', exact: true })).toHaveCount(1)
-  await page.getByRole('button', { name: 'Stage change', exact: true }).click()
-  await expect.poll(async () => (await git(['diff', '--cached'])).stdout).toContain('changed near end')
-  await expect(page.getByRole('button', { name: 'Unstage change', exact: true })).toHaveCount(2)
+  // The file is partly staged now, and the other changes can still be staged from the same view.
+  for (const [left, text] of [[2, 'changed near end'], [1, 'changed in the middle']] as const) {
+    await expect(page.getByRole('button', { name: 'Stage change', exact: true })).toHaveCount(left)
+    await page.getByRole('button', { name: 'Stage change', exact: true }).last().click()
+    await expect.poll(async () => (await git(['diff', '--cached'])).stdout).toContain(text)
+  }
+  await expect(page.getByRole('button', { name: 'Unstage change', exact: true })).toHaveCount(3)
 })
 
 test('stages and unstages a change in every tab and updates its buttons', async () => {

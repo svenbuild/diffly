@@ -72,6 +72,7 @@ export function mapSessionDiffEntries(entries: DiffEntry[]): DirectoryEntryResul
         id: change.id,
         gitReviewCapabilities: change.gitReviewCapabilities,
         partlyStaged: Boolean(staged && notStaged),
+        patchCacheKey: change.diffPatchCacheKey ?? null,
       }
     }
     return result
