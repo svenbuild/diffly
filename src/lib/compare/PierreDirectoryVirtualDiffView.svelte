@@ -407,8 +407,11 @@
   }
 
   function reviewAnnotationKey(itemId: string, entryId: string) {
-    const text = entryByPath.get(itemId)?.diff?.text
-    return [reviewSessionId, entryId, text?.leftCacheKey, text?.rightCacheKey, text?.patchCacheKey].join(':')
+    const loaded = entryByPath.get(itemId)
+    const text = loaded?.diff?.text
+    // Staging a whole file leaves its text alone but changes the actions.
+    const actions = [loaded?.entry.diffEntryAliasIds, ...Object.values(loaded?.entry.gitReviewCapabilities ?? {})]
+    return [reviewSessionId, entryId, text?.leftCacheKey, text?.rightCacheKey, text?.patchCacheKey, ...actions].join(':')
   }
 
   async function hydrateReviewAnnotations(itemId: string, entryId: string, key: string) {
@@ -417,7 +420,10 @@
     hydratedReviewItems.set(itemId, key)
     try {
       const entry = entryByPath.get(itemId)?.entry
-      const mutationEntryId = entry?.diffEntryAliasIds?.length === 1 ? entry.diffEntryAliasIds[0]! : entryId
+      // Only a staged or unstaged entry can be changed, "all" stands for one of them.
+      const mutationEntryId = entry?.diffEntryScope === 'all' && entry.diffEntryAliasIds?.length === 1
+        ? entry.diffEntryAliasIds[0]!
+        : entryId
       const [threads, hunks] = await Promise.all([
         listReviewThreads(reviewSessionId, entryId),
         loadInlineHunks(reviewSessionId, mutationEntryId, reviewSourceKind, entry?.gitReviewCapabilities, onReviewRefresh),

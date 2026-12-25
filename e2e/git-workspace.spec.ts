@@ -48,6 +48,33 @@ test('stages a selected hunk and refreshes only the active review entry', async 
   expect((await git(['diff'])).stdout).toContain('changed near end')
 })
 
+test('stages and unstages a change in every tab and updates its buttons', async () => {
+  await writeFile(join(root, 'file.txt'), 'base\n')
+  await git(['add', '.'])
+  await git(['commit', '-m', 'base'])
+  await writeFile(join(root, 'file.txt'), 'changed\n')
+  const staged = async () => (await git(['diff', '--cached', '--name-only'])).stdout.trim()
+
+  await launchGitWorkspace()
+  await page.getByRole('button', { name: 'Review', exact: true }).click()
+  const scopes = page.getByRole('group', { name: 'Git scope' })
+  const stage = page.getByRole('button', { name: 'Stage change', exact: true })
+  const unstage = page.getByRole('button', { name: 'Unstage change', exact: true })
+
+  await stage.click()
+  await expect(unstage).toBeVisible()
+  await expect(stage).toHaveCount(0)
+  expect(await staged()).toBe('file.txt')
+
+  await scopes.getByRole('button', { name: /^Staged/ }).click()
+  await unstage.click()
+  await expect.poll(staged).toBe('')
+
+  await scopes.getByRole('button', { name: /^Unstaged/ }).click()
+  await stage.click()
+  await expect.poll(staged).toBe('file.txt')
+})
+
 test('resolves a merge conflict with Current and stages the result', async () => {
   const path = join(root, 'file.txt')
   await writeFile(path, 'base\n')
