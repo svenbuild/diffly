@@ -473,8 +473,11 @@ test('protects a resolution that is started while the previous one is still bein
   const release = await holdBack('diffly:conflicts:resolve')
   await viewer.getByRole('button', { name: 'Keep Current', exact: true }).click()
   await release.called()
+  // Changes made now would be lost once the file is staged.
+  await expect(viewer).toHaveAttribute('inert')
 
   await selectFile('b.txt')
+  await expect(viewer).not.toHaveAttribute('inert')
   await page.getByRole('button', { name: 'Accept current change', exact: true }).click()
   await release()
   await expect(page.getByRole('treeitem', { name: /a.txt/ })).toHaveCount(0)
@@ -501,6 +504,8 @@ test('names the file when resolving fails after another conflict was opened', as
   await expect(page.locator('.error-banner')).toContainText('a.txt: ')
   await expect(viewer.locator('.conflict-error')).toHaveCount(0)
   expect(await unmergedFiles()).toEqual(['a.txt', 'b.txt'])
+  await selectFile('a.txt')
+  await expect(page.locator('.error-banner')).toHaveCount(0)
 })
 
 for (const [name, prepare] of [

@@ -113,7 +113,8 @@
   $: if (host && !manual) renderUnresolved()
 </script>
 
-<section class="merge-conflict-viewer">
+<!-- Text changed while Git stages the file would be lost with the view. -->
+<section class="merge-conflict-viewer" inert={$conflictStore.resolving || $conflictStore.resolved}>
   {#if $conflictStore.loading}
     <div class="conflict-state">Loading conflict…</div>
   {:else if $conflictStore.document}

@@ -204,6 +204,9 @@
   }
 
   $: reviewModeEnabled.set(reviewPanelOpen && $documentWorkspace.mode === 'review')
+  // The error belongs to an earlier step, so it goes away once the user moves on.
+  $: resolutionPlace = `${$documentWorkspace.mode}:${selectedRelativePath}`
+  $: resolutionPlace, resolutionError = ''
   $: editableKey = `${activeDiffSessionId}:${selectedEntryId}:${editSide}:${gitScope}`
   $: if ($documentWorkspace.mode === 'edit') {
     if (requestedEditableKey !== editableKey) {
@@ -292,7 +295,7 @@
     }
     // `inert` took the focus from the editor, and after a failed reload it is still the same editor.
     await tick()
-    if (sessionId === activeDiffSessionId && document.activeElement === document.body && focused instanceof HTMLElement) {
+    if (isActiveScreen && sessionId === activeDiffSessionId && document.activeElement === document.body && focused instanceof HTMLElement) {
       focused.focus({ preventScroll: true })
     }
   }
