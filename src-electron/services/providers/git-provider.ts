@@ -485,6 +485,7 @@ async function saveGitDocument(
   }
 
   const current = await openGitIndexDocument(entry, request.target)
+  if (current.readOnly) throw new NotARegularFileError()
   if (!request.overwrite && !revisionsEqual(current.revision, request.expectedRevision)) {
     throw new StaleDocumentError(current.revision)
   }
@@ -520,13 +521,13 @@ async function openGitIndexDocument(
 ) {
   const index = await readIndexEntry(entry.repositoryRoot, entry.path)
   if (!index) throw new Error('The file is no longer present in the Git index.')
-  if (index.mode !== 0o100644 && index.mode !== 0o100755) throw new NotARegularFileError()
+  if (index.mode === 0o160000) throw new NotARegularFileError()
   return openGitBlob(
     entry.repositoryRoot,
     index.oid,
     entry.path,
     target,
-    false,
+    index.mode === 0o120000,
     index.oid,
     index.mode,
   )

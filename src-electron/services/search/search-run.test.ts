@@ -325,6 +325,20 @@ describe('searching and replacing', () => {
     sessions.dispose(sessionId)
   })
 
+  it('replaces in other files when a file has replaced a folder with staged files', async () => {
+    const { sessions, sessionId, replaceAll } = await openWorkingTree({ 'a.txt': ['x\n', 'x\n', 'cat\n'] })
+    await mkdir(join(root, 'd'))
+    await writeFile(join(root, 'd', 'b.txt'), 'cat\n')
+    await git_('add', 'd')
+    await rm(join(root, 'd'), { recursive: true })
+    await writeFile(join(root, 'd'), 'x\n')
+    await sessions.refresh(sessionId)
+
+    expect(await replaceAll(query('cat'), 'owl')).toMatchObject({ ok: true })
+    expect(await readFile(join(root, 'a.txt'), 'utf8')).toBe('owl\n')
+    sessions.dispose(sessionId)
+  })
+
   it('does not create a file that is missing on disk', async () => {
     const { sessions, sessionId, search } = await openWorkingTree({ 'a.txt': ['x\n', 'x\n', 'x\n'], 'b.txt': [null, 'y', 'y'] })
     await rm(join(root, 'b.txt'))

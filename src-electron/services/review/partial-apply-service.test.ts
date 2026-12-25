@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -58,6 +58,31 @@ describe('PartialApplyService integration', () => {
     expect(await readFile(right, 'utf8')).toContain('second change')
     await service.undoLast(sessionId)
     expect(await readFile(right, 'utf8')).toBe(changed.join('\n') + '\n')
+  })
+
+  it.skipIf(process.platform === 'win32')('unstages the changed target of a link', async () => {
+    await symlink('old target', join(root, 'link'))
+    await runGit(root, ['add', '--', 'link'])
+    await runGit(root, ['commit', '-m', 'initial'])
+    await rm(join(root, 'link'))
+    await symlink('new target', join(root, 'link'))
+    await runGit(root, ['add', '--', 'link'])
+
+    sessions = new DiffSessionService({ localProvider: new LocalProvider(), gitProvider: new GitProvider() })
+    const session = await sessions.create({
+      kind: 'git', repoPath: root, repositoryRoot: root, selection: { kind: 'workingTree', initialScope: 'staged' },
+    }, { ignoreCase: false, ignoreWhitespace: false })
+    sessionId = session.sessionId
+    const entryId = session.entries.find((item) => item.scope === 'staged' && item.path === 'link')!.id
+    const service = new PartialApplyService(sessions, new OperationJournal(join(root, '.journal')))
+    const [hunk] = await service.listHunks(sessionId, entryId)
+    const index = await sessions.openDocument({ kind: 'gitIndex', sessionId, entryId })
+    await service.apply({
+      sessionId, entryId, operation: 'unstage', selections: [{ fingerprint: hunk!.fingerprint }],
+      leftRevision: null, rightRevision: index.revision,
+    })
+
+    expect((await runGit(root, ['show', ':link'])).stdout).toBe('old target')
   })
 
   it('stages only the selected hunk and leaves the other worktree change untouched', async () => {

@@ -71,7 +71,8 @@ async function statLocalDocument(path: string) {
   try {
     info = await lstat(path, { bigint: true })
   } catch (error) {
-    if (isNotFound(error)) return null
+    // ENOTDIR: a file stands in the place of its folder.
+    if (isNotFound(error) || (error as NodeJS.ErrnoException).code === 'ENOTDIR') return null
     throw error
   }
   if (info.isSymbolicLink() || !info.isFile()) {
