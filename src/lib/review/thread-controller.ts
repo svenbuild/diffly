@@ -23,7 +23,8 @@ export class ThreadController {
   private generation = 0
   /** The last typed text per session and key. */
   private typedDrafts = new Map<string, string>()
-  private savingDrafts = new Set<Promise<void>>()
+  /** Drafts that are being saved and comments that are being sent. They never reject. */
+  private running = new Set<Promise<void>>()
   private pendingDrafts = new Map<string, { timer: number; save: () => void }>()
 
   async load(sessionId: string, entryId?: string) {
@@ -83,25 +84,28 @@ export class ThreadController {
     this.cancelPendingDraft(pendingKey)
     const save = () => {
       this.cancelPendingDraft(pendingKey)
-      const saving: Promise<void> = saveReviewDraft(sessionId, key, body).then((draft) => {
+      this.track(saveReviewDraft(sessionId, key, body).then((draft) => {
         reviewThreads.update((state) => {
           if (state.sessionId !== sessionId) return state
           const drafts = new Map(state.drafts)
           drafts.set(key, draft)
           return { ...state, drafts }
         })
-      }).catch((error) => reviewThreads.update((state) => ({ ...state, error: message(error) })))
-        .finally(() => this.savingDrafts.delete(saving))
-      this.savingDrafts.add(saving)
+      }).catch((error) => reviewThreads.update((state) => ({ ...state, error: message(error) }))))
     }
     this.pendingDrafts.set(pendingKey, { timer: window.setTimeout(save, 400), save })
   }
 
-  /** Saves typed comments at once. To be called while their session still exists. */
+  private track(work: Promise<unknown>) {
+    const ended: Promise<void> = work.then(() => undefined, () => undefined).finally(() => this.running.delete(ended))
+    this.running.add(ended)
+  }
+
+  /** Saves typed comments at once and waits for sent ones. To be called while their session still exists. */
   async flushDrafts() {
-    while (this.pendingDrafts.size > 0 || this.savingDrafts.size > 0) {
+    while (this.pendingDrafts.size > 0 || this.running.size > 0) {
       for (const { save } of Array.from(this.pendingDrafts.values())) save()
-      await Promise.all(this.savingDrafts)
+      await Promise.all(this.running)
     }
   }
 
@@ -243,7 +247,9 @@ export class ThreadController {
   private async mutate(operation: () => Promise<ReviewThread>) {
     reviewThreads.update((state) => ({ ...state, saving: true, error: null }))
     try {
-      const thread = await operation()
+      const sending = operation()
+      this.track(sending)
+      const thread = await sending
       reviewThreads.update((state) => ({
         ...state,
         saving: false,

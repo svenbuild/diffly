@@ -79,9 +79,13 @@ describe('comment drafts', () => {
     controller.saveDraft('new:a', 'sent ')
     const sending = controller.create('additions', 1, 'sent')
     controller.saveDraft('new:a', 'sent and more')
+    // A reload has to wait for the comment, or its draft would come back.
+    let flushed = false
+    const flushing = controller.flushDrafts().then(() => { flushed = true })
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(flushed).toBe(false)
     send()
-    await sending
-    await controller.flushDrafts()
+    await Promise.all([sending, flushing])
     expect(api.deleteReviewDraft).not.toHaveBeenCalled()
     expect(get(reviewThreads).drafts.get('new:a')).toMatchObject({ body: 'sent and more' })
   })
