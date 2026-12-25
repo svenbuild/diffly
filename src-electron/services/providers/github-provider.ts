@@ -23,6 +23,7 @@ import {
 } from '../github/github-service'
 import { readOnlyEntryCapabilities } from '../diff/capabilities'
 import { readMemoryDocument } from '../documents/document-reader'
+import { sha256 } from '../documents/document-revision'
 
 // Serves GitHub diffs through the normal diff session flow. Public PR and
 // compare URLs load from GitHub's raw .diff endpoint, avoiding the low
@@ -160,7 +161,7 @@ function buildGithubPatchSnapshot(
         repo: entry.repo,
         ref,
         path,
-        sha: patchTextIdentity(ref, path, 'binary'),
+        sha: 'binary',
         label: `${ref}:${path}`,
         exists: true,
         bytes: Uint8Array.from([0]),
@@ -188,7 +189,7 @@ function buildGithubPatchSnapshot(
     repo: entry.repo,
     ref,
     path,
-    sha: patchTextIdentity(ref, path, text),
+    sha: sha256(text),
     label: `${ref}:${path}`,
     exists: true,
     bytes: null,
@@ -315,8 +316,4 @@ function reconstructPatchText(patch: string): { left: string; right: string } | 
     left: left.join('\n'),
     right: right.join('\n'),
   }
-}
-
-function patchTextIdentity(ref: string, path: string, text: string) {
-  return `${ref}:${path}:${text.length}`
 }

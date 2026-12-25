@@ -3,6 +3,7 @@ import {
   mkdir,
   mkdtemp,
   rm,
+  utimes,
   writeFile,
 } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -130,6 +131,23 @@ describe('file diff snapshots', () => {
     expect(result.contentKind).toBe('text')
     expect(result.text?.leftText).toBe('left\n')
     expect(result.text?.rightText).toBe('right\n')
+  })
+
+  it('shows new local text of the same size with a restored modified time', async () => {
+    const root = await createTempDir()
+    const path = join(root, 'file.ts')
+    const time = new Date('2024-01-01T00:00:00.123Z')
+    const texts: Array<string | undefined> = []
+    const keys = new Set<string | null | undefined>()
+    for (const contents of ['const a = 1\n', 'const b = 2\n']) {
+      await writeFile(path, contents)
+      await utimes(path, time, time)
+      const result = await buildFileDiffFromPaths(path, path, 'left.ts', 'right.ts', defaultOptions())
+      texts.push(result.text?.rightText)
+      keys.add(result.text?.rightCacheKey)
+    }
+    expect(texts).toEqual(['const a = 1\n', 'const b = 2\n'])
+    expect(keys.size).toBe(2)
   })
 
   it('keeps UTF-8 text intact when decoding local files', async () => {

@@ -1,7 +1,7 @@
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test'
 import { _electron as electron } from 'playwright'
 import { execFile } from 'node:child_process'
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
@@ -781,3 +781,45 @@ async function holdDiffLoads() {
 async function releaseDiffLoads() {
   await app.evaluate(() => (globalThis as unknown as { releaseDiffLoads(): void }).releaseDiffLoads())
 }
+
+async function expectColoredLine(text: string) {
+  const line = page.locator('.directory-code-view-host [data-line]').filter({ hasText: text })
+  await expect(line.locator('span[style*="--"]').first()).toBeVisible()
+}
+
+test('shows new local text of the same size and modified time after going back', async () => {
+  const file = join(right, 'app.ts')
+  const time = new Date('2024-01-01T00:00:00.123Z')
+  await writeFile(file, 'export const message = "one"\n')
+  await utimes(file, time, time)
+  await page.keyboard.press('F5')
+  await expectColoredLine('"one"')
+
+  await page.getByRole('button', { name: 'Back', exact: true }).click()
+  await writeFile(file, 'export const message = "two"\n')
+  await utimes(file, time, time)
+  await page.locator('.setup-launcher').getByRole('button', { name: 'Compare', exact: true }).click()
+  await expectColoredLine('"two"')
+  await expect(page.locator('.directory-code-view-host')).not.toContainText('"one"')
+})
+
+test('shows the new text of a GitHub pull request after a push of the same length', async () => {
+  const push = (word: string) => app.evaluate((_electron, value) => {
+    globalThis.fetch = async () => new Response(
+      `diff --git a/a.ts b/a.ts\n--- a/a.ts\n+++ b/a.ts\n@@ -1 +1 @@\n-const a = "old"\n+const a = "${value}"\n`,
+    )
+  }, word)
+  const openPullRequest = async () => {
+    await page.getByRole('button', { name: 'Back', exact: true }).click()
+    await page.getByRole('button', { name: 'GitHub', exact: true }).click()
+    await page.getByLabel('GitHub URL').fill('https://github.com/owner/repo/pull/1')
+    await page.locator('.github-url-form').getByRole('button', { name: 'Open', exact: true }).click()
+  }
+  await push('one')
+  await openPullRequest()
+  await expectColoredLine('"one"')
+  await push('two')
+  await openPullRequest()
+  await expectColoredLine('"two"')
+  await expect(page.locator('.directory-code-view-host')).not.toContainText('"one"')
+})

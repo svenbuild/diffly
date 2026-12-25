@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto'
 import type { BigIntStats } from 'node:fs'
 import {
   open,
@@ -12,6 +11,7 @@ import type {
   TextDiffPayload,
   UnsupportedDiffPayload,
 } from '../../src/lib/types'
+import { sha256 } from './documents/document-revision'
 import { readFileContents } from './file-contents-cache'
 import {
   runGitBytes,
@@ -358,20 +358,18 @@ async function loadFileSnapshotFromPath(
   }
 
   const size = Number(info.size)
-  const identity = `${size}:${info.mtimeMs}`
-  const cacheKey = buildLocalSnapshotCacheKey(resolvedPath, identity)
-
   try {
     // A file that can be text is read whole: opening it twice costs more.
     const bytes = size <= MAX_TEXT_BYTES
       ? await readFileContents(pathValue, info)
       : await readPartial(pathValue, BINARY_SAMPLE_BYTES)
     const kind = detectFileKind(pathValue, size, bytes.subarray(0, BINARY_SAMPLE_BYTES))
+    // Times cannot tell texts apart: a copy or an archive can bring back the old ones.
     return kind === 'text'
-      ? buildTextSnapshot(label, resolvedPath, cacheKey, bytes)
-      : buildNonTextSnapshot(kind, label, resolvedPath, cacheKey, size, null)
+      ? buildTextSnapshot(label, resolvedPath, buildLocalSnapshotCacheKey(resolvedPath, sha256(bytes)), bytes)
+      : buildNonTextSnapshot(kind, label, resolvedPath, null, size, null)
   } catch (error) {
-    return buildNonTextSnapshot('readError', label, resolvedPath, cacheKey, size, errorMessage(error))
+    return buildNonTextSnapshot('readError', label, resolvedPath, null, size, errorMessage(error))
   }
 }
 
@@ -755,10 +753,6 @@ function buildSnapshotFromBytes(
       errorMessage(error),
     )
   }
-}
-
-export function sha256(bytes: Uint8Array | string) {
-  return createHash('sha256').update(bytes).digest('hex')
 }
 
 function canBuildTextDiff(left: DiffSnapshot, right: DiffSnapshot) {

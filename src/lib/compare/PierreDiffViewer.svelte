@@ -473,7 +473,7 @@
 
     try {
       const fileDiff = processFile(text.patchText, {
-        cacheKey: patchCacheKey,
+        cacheKey: parsedCacheKey,
         isGitDiff: true,
         oldFile,
         newFile,

@@ -12,8 +12,8 @@ import { resolveDiffWorkerPoolSize } from './diff-concurrency'
 const DIFF_RENDER_CACHE_SIZE = 100
 /** Long enough for a look at the setup screen or a normal edit. */
 export const IDLE_POOL_LIFETIME_MS = 5 * 60 * 1000
-/** Colored lines of both sides that wait for the next view, about 3 KB each. */
-export const IDLE_POOL_LINE_LIMIT = 5000
+/** Colored parts of lines that wait for the next view: about 5,000 lines of code. */
+export const IDLE_POOL_TOKEN_LIMIT = 50_000
 
 interface Pool {
   manager: WorkerPoolManager
@@ -61,21 +61,26 @@ function dropIdlePool() {
 /** Keeps the newest colored diffs. Every saved edit leaves a version that nobody opens again. */
 function trimCache(manager: WorkerPoolManager) {
   const { diffCache } = manager.inspectCaches()
-  let lines = 0
+  let tokens = 0
   for (const [key, { result }] of Array.from(diffCache).reverse()) {
-    lines += result.code.additionLines.length + result.code.deletionLines.length
-    if (lines > IDLE_POOL_LINE_LIMIT) manager.evictDiffFromCache(key)
+    for (const line of [...result.code.additionLines, ...result.code.deletionLines]) {
+      tokens += 1 + (line && 'children' in line ? line.children.length : 0)
+    }
+    if (tokens > IDLE_POOL_TOKEN_LIMIT) manager.evictDiffFromCache(key)
   }
 }
 
-/** The idle pool if it would color like a new one and nothing of the last view still runs. */
+/** Whether all workers wait for work. A task that still runs could fill the cache later or hang. */
+function isAtRest({ manager }: Pool) {
+  const { managerState, workersFailed, busyWorkers, queuedTasks } = manager.getStats()
+  return managerState === 'initialized' && !workersFailed && busyWorkers === 0 && queuedTasks === 0
+}
+
+/** The idle pool if it would color like a new one. */
 function takeIdlePool(optionsKey: string) {
   if (!idle) return null
   const { pool, timer } = idle
-  const { managerState, workersFailed, busyWorkers, queuedTasks } = pool.manager.getStats()
-  const usable = pool.optionsKey === optionsKey && !pool.crashed && !workersFailed &&
-    managerState === 'initialized' && busyWorkers === 0 && queuedTasks === 0
-  if (!usable) {
+  if (pool.optionsKey !== optionsKey || pool.crashed) {
     dropIdlePool()
     return null
   }
@@ -98,6 +103,7 @@ export function openDiffWorkerPool(
   const keyOf = (value: WorkerInitializationRenderOptions) =>
     JSON.stringify([value, tokenizeMaxLength])
   let requestedKey = keyOf(options)
+  let optionChanges = 0
   const pool = takeIdlePool(requestedKey) ?? startPool(options, requestedKey)
   const { manager } = pool
   openViews += 1
@@ -111,8 +117,9 @@ export function openDiffWorkerPool(
       if (nextKey === requestedKey) return
       requestedKey = nextKey
       pool.optionsKey = ''
+      const change = ++optionChanges
       manager.setRenderOptions(next).then(() => {
-        if (requestedKey === nextKey) pool.optionsKey = nextKey
+        if (change === optionChanges) pool.optionsKey = nextKey
       }).catch((error) => {
         console.error('Unable to update Pierre diff worker options', error)
       })
@@ -121,7 +128,7 @@ export function openDiffWorkerPool(
     release() {
       unsubscribeStats()
       openViews -= 1
-      if (openViews > 0) {
+      if (openViews > 0 || !isAtRest(pool)) {
         manager.terminate()
         return
       }

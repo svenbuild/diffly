@@ -22,9 +22,9 @@ import type {
 } from '../diff/provider'
 import {
   buildFileDiffFromGit,
-  sha256,
   type GitSnapshotSource,
 } from '../file-diff'
+import { sha256 } from '../documents/document-revision'
 import {
   parseGitRawNumstatOutput,
   type GitRawNumstatResult,

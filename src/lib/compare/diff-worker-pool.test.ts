@@ -46,7 +46,7 @@ const theme = (name: string) => name as unknown as AppearanceSettings
 const { pools } = library
 let open: typeof import('./diff-worker-pool').openDiffWorkerPool
 let lifetime = 0
-let lineLimit = 0
+let tokenLimit = 0
 
 function openView(viewer: Partial<CompareViewerSettings> = {}, name = 'a') {
   return open({ ...VIEWER, ...viewer }, theme(name), () => undefined)
@@ -59,7 +59,7 @@ beforeEach(async () => {
   const module = await import('./diff-worker-pool')
   open = module.openDiffWorkerPool
   lifetime = module.IDLE_POOL_LIFETIME_MS
-  lineLimit = module.IDLE_POOL_LINE_LIMIT
+  tokenLimit = module.IDLE_POOL_TOKEN_LIMIT
 })
 afterEach(() => vi.useRealTimers())
 
@@ -93,19 +93,6 @@ describe('openDiffWorkerPool', () => {
     expect(pools.map((pool) => pool.terminated)).toEqual([false, true])
     compare.release()
     expect(openView().manager).toBe(compare.manager)
-  })
-
-  it.each([
-    ['still starts', { managerState: 'initializing' }],
-    ['failed to start', { workersFailed: true }],
-    ['still works or hangs', { busyWorkers: 1 }],
-    ['has waiting tasks', { queuedTasks: 1 }],
-  ])('replaces a pool that %s', (_name, stats) => {
-    openView().release()
-    Object.assign(pools[0]!.stats, stats)
-    openView()
-    expect(pools).toHaveLength(2)
-    expect(pools[0]!.terminated).toBe(true)
   })
 
   it('replaces a pool with a crashed worker', () => {
@@ -161,12 +148,37 @@ describe('openDiffWorkerPool', () => {
 
   it('keeps only the newest colored diffs for the next view', () => {
     const view = openView()
-    const side = Array(lineLimit / 4).fill(null)
+    const side = [{ children: Array(tokenLimit / 4 - 1).fill(null) }]
     for (const key of ['old', 'newer', 'newest']) {
       pools[0]!.diffCache.set(key, { result: { code: { additionLines: side, deletionLines: side } } })
     }
     view.release()
     expect([...pools[0]!.diffCache.keys()]).toEqual(['newer', 'newest'])
+  })
+
+  it('does not reuse a pool when only an older request for the same options succeeded', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    const view = openView()
+    for (const name of ['b', 'c', 'b']) view.setOptions(VIEWER, theme(name))
+    const [firstB, , lastB] = pools[0]!.optionChanges
+    firstB!.resolve()
+    lastB!.reject(new Error('no theme'))
+    await vi.advanceTimersByTimeAsync(0)
+    view.release()
+    expect(openView({}, 'b').manager).not.toBe(view.manager)
+    error.mockRestore()
+  })
+
+  it.each([
+    ['works or hangs', { busyWorkers: 1 }],
+    ['has waiting tasks', { queuedTasks: 1 }],
+    ['still starts', { managerState: 'initializing' }],
+    ['failed to start', { workersFailed: true }],
+  ])('ends a pool at once that %s when its view closes', (_name, stats) => {
+    const view = openView()
+    Object.assign(pools[0]!.stats, stats)
+    view.release()
+    expect(pools[0]!.terminated).toBe(true)
   })
 
   it('reports the numbers only to the open view', () => {
