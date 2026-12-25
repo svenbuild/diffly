@@ -1,10 +1,13 @@
 import type { DiffLineAnnotation } from '@pierre/diffs'
 import { applyPartialChange, listReviewHunks } from '../api'
 import type { CompareSourceKind } from '../actions/compare-actions'
-import type { GitWorkingTreeReviewCapabilities } from '../types'
+import { changeSession } from '../app/session-refresh'
+import type { CreateDiffSessionResponse, GitWorkingTreeReviewCapabilities } from '../types'
 import type { DifflyCommentAnnotation } from '../compare/directory-code-view-comments'
-import type { PartialChangeOperation, ReviewHunkSummary, ReviewChangeRange } from '../review-types'
+import type { PartialChangeOperation, PartialChangeSelection, ReviewHunkSummary, ReviewChangeRange } from '../review-types'
 import { loadRevisions } from './hunk-controller'
+
+type RefreshAfterChange = (refreshed?: CreateDiffSessionResponse) => void | Promise<void>
 
 export function inlineHunkOperations(source: CompareSourceKind, capabilities?: GitWorkingTreeReviewCapabilities | null): Array<{ operation: PartialChangeOperation; label: string }> {
   if (source === 'local') return [
@@ -22,7 +25,7 @@ export function inlineHunkOperations(source: CompareSourceKind, capabilities?: G
 export async function loadInlineHunks(
   sessionId: string, entryId: string, source: CompareSourceKind,
   capabilities: GitWorkingTreeReviewCapabilities | null | undefined,
-  refresh: () => void | Promise<void>,
+  refresh: RefreshAfterChange,
 ): Promise<Array<DiffLineAnnotation<DifflyCommentAnnotation>>> {
   const operations = inlineHunkOperations(source, capabilities)
   if (!operations.length) return []
@@ -38,8 +41,17 @@ export async function loadInlineHunks(
   })))
 }
 
+export async function applyInlineChange(sessionId: string, entryId: string, operation: PartialChangeOperation,
+  selection: PartialChangeSelection, refresh: RefreshAfterChange) {
+  const revisions = await loadRevisions(sessionId, entryId, operation)
+  const refreshed = await changeSession(() =>
+    applyPartialChange({ sessionId, entryId, operation, selections: [selection], ...revisions }))
+  window.dispatchEvent(new CustomEvent('diffly:partial-change-applied', { detail: { sessionId } }))
+  await refresh(refreshed)
+}
+
 function renderActions(sessionId: string, entryId: string, hunk: ReviewHunkSummary, change: ReviewChangeRange,
-  operations: ReturnType<typeof inlineHunkOperations>, refresh: () => void | Promise<void>) {
+  operations: ReturnType<typeof inlineHunkOperations>, refresh: RefreshAfterChange) {
   const row = document.createElement('div')
   row.className = 'diffly-hunk-actions'
   row.setAttribute('role', 'group')
@@ -69,11 +81,8 @@ function renderActions(sessionId: string, entryId: string, hunk: ReviewHunkSumma
           row.querySelectorAll('button').forEach(item => item.disabled = true)
           error.textContent = ''
           try {
-            const revisions = await loadRevisions(sessionId, entryId, action.operation)
-            await applyPartialChange({ sessionId, entryId, operation: action.operation,
-              selections: [{ fingerprint: hunk.fingerprint, changeIndex: change.changeIndex }], ...revisions })
-            window.dispatchEvent(new CustomEvent('diffly:partial-change-applied', { detail: { sessionId } }))
-            await refresh()
+            await applyInlineChange(sessionId, entryId, action.operation,
+              { fingerprint: hunk.fingerprint, changeIndex: change.changeIndex }, refresh)
           } catch (cause) {
             error.textContent = cause instanceof Error ? cause.message : 'Unable to apply change.'
           } finally {

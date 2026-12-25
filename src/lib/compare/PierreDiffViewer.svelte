@@ -35,6 +35,7 @@
   } from '../theme/pierre'
   import type {
     CompareViewerSettings,
+    CreateDiffSessionResponse,
     SystemMonitorSnapshot,
     TextDiffPayload,
     ViewMode,
@@ -86,7 +87,7 @@
   export let reviewRightPath = ''
   export let reviewSessionId: string | null = null
   export let reviewEntryId = 'file'
-  export let onReviewRefresh: () => Promise<void> | void = () => {}
+  export let onReviewRefresh: (refreshed?: CreateDiffSessionResponse) => Promise<void> | void = () => {}
 
   let host: HTMLDivElement | null = null
   let fileDiff: FileDiff<DifflyCommentAnnotation> | null = null

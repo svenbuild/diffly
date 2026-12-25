@@ -19,6 +19,7 @@
     CompareOptions,
     CompareTreeSettings,
     CompareViewerSettings,
+    CreateDiffSessionResponse,
     DiffSource,
     DiffStatsSnapshot,
     DirectoryDetailLoader,
@@ -32,6 +33,7 @@
   import type { SettingsSection, Side } from '../ui-types'
   import type { UpdateIndicatorState } from '../app/update-controller'
   import type { CompareLoadingState } from '../app/compare-timing'
+  import { changeSession } from '../app/session-refresh'
   import { createCodeZoomGestureState, resolveCodeZoomStep } from '../app/code-font-zoom'
   import UpdateIndicator from './UpdateIndicator.svelte'
   import {
@@ -80,7 +82,10 @@
   export let openExternalUrl: (url: string) => void = () => {}
   export let compareNeedsRefresh = false
   export let runCompare: () => Promise<void> | void
-  export let refreshSession: (invalidateRelativePath?: string) => Promise<void> | void = runCompare
+  export let refreshSession: (
+    invalidateRelativePath?: string,
+    refreshed?: CreateDiffSessionResponse,
+  ) => Promise<void> | void = runCompare
   export let openSettings: (section?: SettingsSection) => void
   export let goToSetup: () => void
   export let errorMessage = ''
@@ -282,19 +287,20 @@
     }
   }
 
-  async function handleConflictResolved() {
+  async function handleConflictResolved(refreshed?: CreateDiffSessionResponse) {
     canUndoResolution = true
     resolutionError = ''
-    await refreshSession(selectedRelativePath)
+    await refreshSession(selectedRelativePath, refreshed)
   }
 
   async function undoLastResolution() {
-    if (!activeDiffSessionId) return
+    const sessionId = activeDiffSessionId
+    if (!sessionId) return
     try {
-      await workspaceConflictController.undo(activeDiffSessionId)
+      const refreshed = await changeSession(() => workspaceConflictController.undo(sessionId))
       canUndoResolution = false
       resolutionError = ''
-      await refreshSession(selectedRelativePath)
+      await refreshSession(selectedRelativePath, refreshed)
     } catch (error) {
       resolutionError = error instanceof Error ? error.message : String(error)
     }
@@ -415,9 +421,10 @@
     undoReviewBusy = true
     undoReviewError = ''
     try {
-      await undoWorkspaceOperation(undoReviewSession)
+      const sessionId = undoReviewSession
+      const refreshed = await changeSession(() => undoWorkspaceOperation(sessionId))
       undoReviewSession = ''
-      await refreshSession(selectedRelativePath)
+      await refreshSession(selectedRelativePath, refreshed)
     } catch (error) {
       undoReviewError = error instanceof Error ? error.message : 'Unable to undo change.'
     } finally { undoReviewBusy = false }
@@ -786,7 +793,7 @@
         {reviewSourceKind}
         reviewSessionId={activeDiffSessionId}
         reviewEntryId={selectedEntryId ?? 'file'}
-        onReviewRefresh={() => refreshSession()}
+        onReviewRefresh={(refreshed) => refreshSession(undefined, refreshed)}
         {collapseAllRevision}
         {expandAllRevision}
         onDirectoryCollapseStateChange={(allCollapsed) => {

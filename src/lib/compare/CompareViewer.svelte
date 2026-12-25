@@ -8,6 +8,7 @@
     CompareMode,
     CompareOptions,
     CompareViewerSettings,
+    CreateDiffSessionResponse,
     DiffStatsSnapshot,
     SystemMonitorSnapshot,
     DirectoryDetailLoader,
@@ -55,7 +56,7 @@
   export let reviewSourceKind: CompareSourceKind = 'local'
   export let reviewSessionId: string | null = null
   export let reviewEntryId = 'file'
-  export let onReviewRefresh: () => Promise<void> | void = () => {}
+  export let onReviewRefresh: (refreshed?: CreateDiffSessionResponse) => Promise<void> | void = () => {}
   export let collapseAllRevision = 0
   export let expandAllRevision = 0
   export let onDirectoryCollapseStateChange: (allCollapsed: boolean) => void = () => {}

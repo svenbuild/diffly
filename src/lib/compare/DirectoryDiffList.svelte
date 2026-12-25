@@ -18,6 +18,7 @@
   import type {
     CompareOptions,
     CompareViewerSettings,
+    CreateDiffSessionResponse,
     DiffStatsSnapshot,
     DirectoryDetailLoader,
     DirectoryEntryResult,
@@ -82,7 +83,7 @@
   export let emptyMessage = 'No file changes.'
   export let reviewModeEnabled = false
   export let reviewSourceKind: CompareSourceKind = 'local'
-  export let onReviewRefresh: () => Promise<void> | void = () => {}
+  export let onReviewRefresh: (refreshed?: CreateDiffSessionResponse) => Promise<void> | void = () => {}
   export let collapseAllRevision = 0
   export let expandAllRevision = 0
   export let onCollapseStateChange: (allCollapsed: boolean) => void = () => {}

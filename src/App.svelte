@@ -38,6 +38,7 @@
     countGitEntriesByScope,
     mapSessionDiffEntries,
   } from './lib/app/git-diff-session'
+  import { requestRefreshedSession } from './lib/app/session-refresh'
   import {
     cancelCompareTiming,
     finishCompareTiming,
@@ -120,6 +121,7 @@
     CompareOptions,
     CompareTreeSettings,
     CompareViewerSettings,
+    CreateDiffSessionResponse,
     DiffEntry,
     DiffStatsSnapshot,
     DiffSource,
@@ -2871,7 +2873,11 @@
     }
   }
 
-  async function refreshActiveSession(invalidateRelativePath?: string) {
+  // A change that already returned the refreshed session passes it as `refreshed`.
+  async function refreshActiveSession(
+    invalidateRelativePath?: string,
+    refreshed?: CreateDiffSessionResponse,
+  ) {
     const sessionId = activeDiffSessionId
     if (!sessionId) {
       await runCompare()
@@ -2879,7 +2885,9 @@
     }
     const previousSelectedPath = selectedRelativePath
     try {
-      const session = await refreshDiffSession(sessionId)
+      const session = refreshed?.sessionId === sessionId
+        ? refreshed
+        : (await requestRefreshedSession(() => refreshDiffSession(sessionId))).session
       if (activeDiffSessionId !== sessionId) return
       const targetedRefresh = mode === 'directory' && Boolean(invalidateRelativePath)
       if (targetedRefresh) {

@@ -5,13 +5,15 @@
   import { buildPierreDiffUnsafeCss, resolvePierreDiffTheme } from '../theme/pierre'
   import { conflictStore } from './conflict-store'
   import { workspaceConflictController } from './conflict-controller'
+  import { changeSession } from '../app/session-refresh'
+  import type { CreateDiffSessionResponse } from '../types'
   import ConflictManualEditor from './ConflictManualEditor.svelte'
 
   export let sessionId: string
   export let entryId: string
   export let appearanceSettings: AppearanceSettings
   export let resolvedThemeMode: 'light' | 'dark'
-  export let onResolved: () => Promise<void> | void = () => {}
+  export let onResolved: (refreshed?: CreateDiffSessionResponse) => Promise<void> | void = () => {}
 
   let host: HTMLDivElement | null = null
   let unresolved: UnresolvedFile | null = null
@@ -67,8 +69,8 @@
 
   async function finish(side?: 'current' | 'incoming' | 'delete') {
     try {
-      await workspaceConflictController.resolve(sessionId, entryId, side)
-      await onResolved()
+      const refreshed = await changeSession(() => workspaceConflictController.resolve(sessionId, entryId, side))
+      await onResolved(refreshed)
     } catch {
       // The controller exposes the error without losing the resolution draft.
     }

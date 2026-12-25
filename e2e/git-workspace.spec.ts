@@ -44,8 +44,13 @@ test('stages a selected hunk and refreshes only the active review entry', async 
   await page.getByRole('button', { name: 'Stage change', exact: true }).first().click()
 
   await expect.poll(async () => (await git(['diff', '--cached'])).stdout).toContain('changed near start')
+  await expect(page.getByTitle('Show staged changes')).toHaveText(/Staged\s*1/)
   expect((await git(['diff', '--cached'])).stdout).not.toContain('changed near end')
   expect((await git(['diff'])).stdout).toContain('changed near end')
+
+  await page.getByRole('button', { name: 'Undo last change', exact: true }).click()
+  await expect(page.getByTitle('Show staged changes')).toHaveText(/Staged\s*0/)
+  expect((await git(['diff', '--cached'])).stdout).toBe('')
 })
 
 test('resolves a merge conflict with Current and stages the result', async () => {

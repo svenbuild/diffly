@@ -72,6 +72,7 @@
   } from './directory-code-view-renderers'
   import type {
     CompareViewerSettings,
+    CreateDiffSessionResponse,
     DirectoryEntryResult,
     FileDiffResult,
     SystemMonitorSnapshot,
@@ -120,7 +121,7 @@
   export let reviewModeEnabled = false
   export let reviewSourceKind: CompareSourceKind = 'local'
   export let reviewSessionId: string | null = null
-  export let onReviewRefresh: () => Promise<void> | void = () => {}
+  export let onReviewRefresh: (refreshed?: CreateDiffSessionResponse) => Promise<void> | void = () => {}
   export let resolveEntryBases: (relativePath: string) => {
     leftBase: string
     rightBase: string
