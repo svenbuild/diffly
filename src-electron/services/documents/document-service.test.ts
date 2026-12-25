@@ -1,6 +1,7 @@
+import type { FSWatcher } from 'node:fs'
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { DiffSource } from '../../../src/lib/types'
 import type { SaveDocumentsRequest } from '../../../src/lib/workspace-types'
@@ -11,6 +12,8 @@ import { LocalProvider } from '../providers/local-provider'
 import { sha256 } from './document-revision'
 import { DocumentService } from './document-service'
 import { DocumentWatchService } from './document-watch-service'
+import { writeDocumentAs } from './document-writer'
+import { replaceFile } from '../atomic-file'
 
 const roots: string[] = []
 const sessionsToDispose: Array<{ service: DiffSessionService; sessionId: string }> = []
@@ -97,6 +100,11 @@ describe('DocumentService integration', () => {
     }))
     expect((await runGit(root, ['show', ':file.txt'])).stdout).toBe('external index\n')
   })
+})
+
+vi.mock('../atomic-file', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../atomic-file')>()
+  return { ...actual, replaceFile: vi.fn(actual.replaceFile) }
 })
 
 describe('DocumentService saveAll', () => {
@@ -211,6 +219,101 @@ describe('DocumentService watches', () => {
     expect(() => documents.open(target)).toThrow('Diff session was not found.')
   })
 
+  it('still reports changes by other programs after the file was saved', async () => {
+    const { documents, changes, sessionId, target, path } = await watchedFile()
+    for (const text of ['first', 'second']) {
+      const { revision } = await documents.open(target)
+      const result = await documents.save({ target, contents: `${text} save\n`, expectedRevision: revision })
+      expect(result.ok).toBe(true)
+      await settle()
+      changes.length = 0
+
+      await writeFile(path, `${text} change by another program\n`)
+      await expect.poll(() => changes.length).toBeGreaterThan(0)
+      await settle()
+      const reported = changes.length
+      await settle()
+      expect(changes).toHaveLength(reported)
+    }
+    documents.disposeSession(sessionId)
+  })
+
+  it('reports changes again when a deleted file comes back later', async () => {
+    const { documents, changes, sessionId, path } = await watchedFile()
+    await rm(path)
+    await settle()
+    changes.length = 0
+    for (const text of ['back\n', 'changed after that\n']) {
+      await writeFile(path, text)
+      await expect.poll(() => changes.length, { timeout: 3000 }).toBeGreaterThan(0)
+      await settle()
+      changes.length = 0
+    }
+    documents.disposeSession(sessionId)
+  })
+
+  it('reports changes of a file that was created by saving it', async () => {
+    const { documents, changes, sessionId, target, path } = await watchedFile({ missing: true })
+    const { revision } = await documents.open(target)
+    expect(await documents.save({ target, contents: 'created\n', expectedRevision: revision })).toMatchObject({ ok: true })
+    await expect.poll(() => changes.length, { timeout: 3000 }).toBeGreaterThan(0)
+    await settle()
+    changes.length = 0
+
+    await writeFile(path, 'changed by another program\n')
+    await expect.poll(() => changes.length).toBeGreaterThan(0)
+    documents.disposeSession(sessionId)
+  })
+
+  it('reports a file that comes back after a refresh dropped it from the compare', async () => {
+    const { root, sessions, documents, changes, sessionId, path } = await watchedFile()
+    await rm(path)
+    await rm(join(root, 'left', 'file.txt'))
+    await settle()
+    await sessions.refresh(sessionId)
+    changes.length = 0
+
+    await writeFile(path, 'back\n')
+    await expect.poll(() => changes, { timeout: 3000 }).toMatchObject([{ revision: null }])
+    documents.disposeSession(sessionId)
+  })
+
+  it('finds a file again whose watcher failed without a change event', async () => {
+    const watchers = new DocumentWatchService()
+    const { path } = await watchedFile()
+    let changes = 0
+    watchers.watch('failing', 'session', path, () => { changes += 1 })
+    const { watcher } = (watchers as unknown as { watches: Map<string, { watcher: FSWatcher }> }).watches.get('failing')!
+    watcher.emit('error', new Error('folder deleted'))
+
+    await expect.poll(() => changes, { timeout: 3000 }).toBe(1)
+    await writeFile(path, 'changed\n')
+    await expect.poll(() => changes).toBe(2)
+    watchers.dispose()
+  })
+
+  it('does not call a copy saved that another program overwrote at once', async () => {
+    const path = join(await mkdtemp(join(tmpdir(), 'diffly-document-copy-')), 'copy.txt')
+    roots.push(dirname(path))
+    vi.mocked(replaceFile).mockImplementationOnce(async (_temp, filePath) => writeFile(filePath, 'foreign\n'))
+    const format = { encoding: 'utf8', lineEnding: 'lf', hasTrailingNewline: true, mode: null } as const
+
+    await expect(writeDocumentAs(path, 'mine\n', format)).rejects.toThrow('changed outside Diffly')
+    expect((await writeDocumentAs(path, 'mine\n', format)).contents).toBe('mine\n')
+  })
+
+  it('does not call a file saved that another program overwrote at once', async () => {
+    const { documents, sessionId, target, path } = await watchedFile()
+    const { revision } = await documents.open(target)
+    vi.mocked(replaceFile).mockImplementationOnce(async (_temp, filePath) => writeFile(filePath, 'foreign\n'))
+
+    const result = await documents.save({ target, contents: 'mine\n', expectedRevision: revision })
+
+    expect(result).toMatchObject({ ok: false, error: { code: 'STALE_DOCUMENT' } })
+    expect(await readFile(path, 'utf8')).toBe('foreign\n')
+    documents.disposeSession(sessionId)
+  })
+
   it('survives that the folder of a watched file is deleted', async () => {
     const { documents, root, path, sessionId } = await watchedFile()
     await rm(join(root, 'right'), { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
@@ -220,12 +323,12 @@ describe('DocumentService watches', () => {
   })
 })
 
-async function watchedFile() {
+async function watchedFile({ missing = false } = {}) {
   const root = await mkdtemp(join(tmpdir(), 'diffly-document-watch-'))
   roots.push(root)
   for (const side of ['left', 'right']) {
     await mkdir(join(root, side))
-    await writeFile(join(root, side, 'file.txt'), `${side}\n`)
+    if (side === 'left' || !missing) await writeFile(join(root, side, 'file.txt'), `${side}\n`)
   }
   const sessions = new DiffSessionService({ localProvider: new LocalProvider() })
   const { sessionId, entries } = await sessions.create(
@@ -236,7 +339,7 @@ async function watchedFile() {
   const target = { kind: 'local' as const, sessionId, entryId: entries[0]!.id, side: 'right' as const }
   const changes: unknown[] = []
   documents.watch('watch', target, (change) => changes.push(change))
-  return { root, documents, changes, sessionId, target, path: join(root, 'right', 'file.txt') }
+  return { root, sessions, documents, changes, sessionId, target, path: join(root, 'right', 'file.txt') }
 }
 
 async function gitRepository() {

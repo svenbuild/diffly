@@ -90,8 +90,9 @@ class GitRunner implements ValidatedGitRunner {
     const runOptions = normalizeGitRunOptions(options)
 
     return new Promise<GitRunBytesResult>((resolveRun, rejectRun) => {
-      // Otherwise patches name files with umlauts or emoji in an escaped form.
-      const child = spawn('git', ['-c', 'core.quotepath=false', ...gitArgs], {
+      // Without quotepath=false, patches name files with umlauts or emoji in an escaped form.
+      // Without --literal-pathspecs, `[id].ts` is a pattern that also hits `i.ts`.
+      const child = spawn('git', ['-c', 'core.quotepath=false', '--literal-pathspecs', ...gitArgs], {
         cwd: this.canonicalRepoPath,
         shell: false,
         windowsHide: true,

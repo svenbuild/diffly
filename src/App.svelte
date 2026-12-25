@@ -560,9 +560,18 @@
     })
   }
 
-  function requestUnsavedDecision() {
-    const dirty = Array.from(getWorkspaceSnapshot().documents.values()).filter((item) => item.dirty)
-    if (dirty.length === 0) return Promise.resolve(true)
+  function hasUnsavedDocuments() {
+    return Array.from(getWorkspaceSnapshot().documents.values()).some((item) => item.dirty)
+  }
+
+  async function requestUnsavedDecision(): Promise<boolean> {
+    if (hasUnsavedDocuments() && !(await askAboutUnsavedDocuments())) return false
+    await workspaceDocumentController.settled()
+    // The user can go on typing until here.
+    return hasUnsavedDocuments() ? requestUnsavedDecision() : true
+  }
+
+  function askAboutUnsavedDocuments() {
     if (unsavedDialogOpen) return Promise.resolve(false)
     unsavedDialogOpen = true
     unsavedDialogError = ''
@@ -928,7 +937,7 @@
   }
 
   function openSettings(section: SettingsSection = 'appearance') {
-    if (screen === 'compare' && Array.from(getWorkspaceSnapshot().documents.values()).some((item) => item.dirty)) {
+    if (screen === 'compare' && hasUnsavedDocuments()) {
       void requestUnsavedDecision().then((allow) => {
         if (allow) openSettings(section)
       })
@@ -1615,7 +1624,7 @@
   }
 
   function goToSetup() {
-    if (Array.from(getWorkspaceSnapshot().documents.values()).some((item) => item.dirty)) {
+    if (hasUnsavedDocuments()) {
       void requestUnsavedDecision().then((allow) => {
         if (allow) goToSetup()
       })
@@ -1841,7 +1850,7 @@
       return
     }
     // Edits typed while the folders were opening would be lost with the old session.
-    if (Array.from(getWorkspaceSnapshot().documents.values()).some((item) => item.dirty)) {
+    if (hasUnsavedDocuments()) {
       errorMessage = 'New unsaved changes were made. Drop the items again to compare them.'
       return
     }
@@ -2423,11 +2432,7 @@
   }
 
   async function runCompare() {
-    if (
-      activeDiffSessionId &&
-      Array.from(getWorkspaceSnapshot().documents.values()).some((item) => item.dirty) &&
-      !(await requestUnsavedDecision())
-    ) return
+    if (activeDiffSessionId && !(await requestUnsavedDecision())) return
     // On the compare screen, Refresh follows the active source; the setup-mode
     // slider only matters while the setup screen chooses what to compare next.
     if (screen === 'compare' && activeDiffSource?.kind === 'git') {

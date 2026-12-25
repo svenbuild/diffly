@@ -24,9 +24,10 @@ jobs:
           - name: Windows
             os: windows-latest
             build-command: npx electron-builder --win nsis portable --publish always
+          # Builds the Apple silicon app on Intel: jobs on Apple silicon runners often get no machine.
           - name: macOS
-            os: macos-latest
-            build-command: npx electron-builder --mac dmg zip --publish always
+            os: macos-15-intel
+            build-command: npx electron-builder --mac dmg zip --arm64 --publish always
           - name: Linux
             os: ubuntu-latest
             build-command: npx electron-builder --linux AppImage deb --publish always

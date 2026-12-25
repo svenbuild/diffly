@@ -57,6 +57,8 @@ const defaultApi: DocumentApi = {
 
 export class DocumentController {
   private openGeneration = 0
+  private readonly saves = new Set<Promise<void>>()
+  private readonly externalReads = new Map<string, number>()
   private readonly api: DocumentApi
   private readonly drafts: DraftController
   private unsubscribeExternal: (() => void) | null = null
@@ -126,7 +128,25 @@ export class DocumentController {
     if (updated) this.drafts.schedule(updated)
   }
 
-  async save(id: string) {
+  save(id: string) {
+    return this.trackSave(this.runSave(id))
+  }
+
+  saveAll() {
+    return this.trackSave(this.runSaveAll())
+  }
+
+  saveAs(id: string) {
+    return this.trackSave(this.runSaveAs(id))
+  }
+
+  private trackSave<T>(save: Promise<T>) {
+    const ended: Promise<void> = save.then(() => undefined, () => undefined).finally(() => this.saves.delete(ended))
+    this.saves.add(ended)
+    return save
+  }
+
+  private async runSave(id: string) {
     const current = get(documentWorkspace).documents.get(id)
     if (!current || !current.dirty) return null
     this.patch(id, { saving: true, error: null })
@@ -150,7 +170,7 @@ export class DocumentController {
     return result
   }
 
-  async saveAll() {
+  private async runSaveAll() {
     const dirty = Array.from(get(documentWorkspace).documents.values()).filter((item) => item.dirty)
     if (dirty.length === 0) return null
     for (const item of dirty) this.patch(item.id, { saving: true, error: null })
@@ -189,7 +209,7 @@ export class DocumentController {
     return result
   }
 
-  async saveAs(id: string) {
+  private async runSaveAs(id: string) {
     const current = get(documentWorkspace).documents.get(id)
     if (!current) return null
     this.patch(id, { saving: true, error: null })
@@ -201,19 +221,19 @@ export class DocumentController {
         suggestedName: current.document.name,
       })
       if (!result.canceled) {
-        this.drafts.cancel(id)
         documentWorkspace.update((state) => {
           const item = state.documents.get(id)
           if (!item) return state
           const documents = new Map(state.documents)
           documents.set(id, {
             ...item,
-            document: { ...item.document, contents: item.contents, format: item.format },
-            dirty: false,
+            document: { ...item.document, contents: current.contents, format: current.format },
+            dirty: item.contents !== current.contents || !formatsEqual(item.format, current.format),
             saving: false,
           })
           return { ...state, documents }
         })
+        this.updateDraft(id)
       } else {
         this.patch(id, { saving: false })
       }
@@ -309,29 +329,34 @@ export class DocumentController {
     return true
   }
 
-  async handleExternalChange(target: DocumentTarget) {
+  async handleExternalChange(target: DocumentTarget): Promise<void> {
     const id = workspaceDocumentId(target)
     const current = get(documentWorkspace).documents.get(id)
     if (!current) return
-    try {
-      const externalDocument = await this.api.open(target)
-      if (revisionsEqual(externalDocument.revision, current.document.revision)) return
-      if (current.dirty) {
-        this.patch(id, { externalChanged: true, externalDocument })
-      } else {
-        this.replaceExternal(id, externalDocument)
-      }
-    } catch {
-      this.patch(id, { externalChanged: true, externalDocument: null })
+    const read = (this.externalReads.get(id) ?? 0) + 1
+    this.externalReads.set(id, read)
+    const externalDocument = await this.api.open(target).catch(() => null)
+    const latest = get(documentWorkspace).documents.get(id)
+    if (!latest || this.externalReads.get(id) !== read) return
+    // A save ended during the read, so the read may hold the text from before it.
+    if (latest.document !== current.document) return this.handleExternalChange(target)
+    if (externalDocument && revisionsEqual(externalDocument.revision, latest.document.revision)) {
+      if (latest.externalChanged) this.patch(id, { externalChanged: false, externalDocument: null })
+      return
     }
+    if (externalDocument && !latest.dirty && !latest.saving) this.replaceExternal(id, externalDocument)
+    else this.patch(id, { externalChanged: true, externalDocument })
   }
 
   async reloadExternal(id: string) {
     const current = get(documentWorkspace).documents.get(id)
     if (!current) return
     const document = current.externalDocument ?? await this.api.open(current.document.target)
-    this.drafts.cancel(id)
-    this.replaceExternal(id, document)
+    const latest = get(documentWorkspace).documents.get(id)
+    // Text typed or saved during the read was not part of the user's confirmation.
+    if (latest?.contents !== current.contents || latest.document !== current.document) return
+    this.drafts.discard(id)
+    this.replaceExternal(id, latest.externalDocument ?? document)
   }
 
   focusMatch(target: DocumentTarget, lineNumber: number, startColumn: number, endColumn: number) {
@@ -356,7 +381,7 @@ export class DocumentController {
   close(id: string, discard = false) {
     const current = get(documentWorkspace).documents.get(id)
     if (!current || (current.dirty && !discard)) return false
-    this.drafts.cancel(id)
+    this.drafts.discard(id)
     void this.api.unwatch?.(current.document.target).catch(() => undefined)
     documentWorkspace.update((state) => {
       const documents = new Map(state.documents)
@@ -372,6 +397,13 @@ export class DocumentController {
     return true
   }
 
+  /** Waits for running saves, and until the drafts of saved and discarded documents are gone from the disk. */
+  async settled() {
+    while (this.saves.size > 0 || this.drafts.deletions.size > 0) {
+      await Promise.all([...this.saves, ...this.drafts.deletions])
+    }
+  }
+
   dispose() {
     this.cancelPendingOpen()
     this.drafts.dispose()
@@ -383,7 +415,7 @@ export class DocumentController {
   }
 
   private replaceSaved(id: string, document: EditableDocument, submitted?: WorkspaceDocumentState) {
-    this.drafts.cancel(id)
+    const reported = get(documentWorkspace).documents.get(id)?.externalChanged
     documentWorkspace.update((state) => {
       const current = state.documents.get(id)
       if (!current) return state
@@ -402,8 +434,16 @@ export class DocumentController {
       })
       return { ...state, documents }
     })
-    const remaining = get(documentWorkspace).documents.get(id)
-    if (remaining?.dirty) this.drafts.schedule(remaining)
+    this.updateDraft(id)
+    // Reported during the save: either the save itself or a change that came right after it.
+    if (reported) void this.handleExternalChange(document.target)
+  }
+
+  /** Deletes the draft of a saved document, or stores the text typed during the save. */
+  private updateDraft(id: string) {
+    const current = get(documentWorkspace).documents.get(id)
+    if (current) this.drafts.schedule(current)
+    else this.drafts.discard(id)
   }
 
   private patch(id: string, patch: Partial<WorkspaceDocumentState>) {

@@ -1,4 +1,4 @@
-import { mkdtemp, readdir, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -42,6 +42,15 @@ describe('DocumentDraftStore', () => {
       }),
     ])
     expect(await store.list()).toHaveLength(2)
+  })
+
+  it('offers no removed draft when the app ends during the removal', async () => {
+    const summary = await store.save(draft())
+    // The file cannot be deleted, as if the app had ended at that point.
+    await rm(join(root, `${summary.id}.draft`))
+    await mkdir(join(root, `${summary.id}.draft`))
+    await expect(store.remove(summary.id)).rejects.toThrow()
+    expect(await store.list()).toEqual([])
   })
 
   it('quarantines a corrupt draft instead of overwriting it', async () => {
