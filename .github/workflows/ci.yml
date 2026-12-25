@@ -29,8 +29,11 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      - name: Check, build and unit tests
-        run: node scripts/run-parallel.mjs check build test:unit
+      - name: Check and build
+        run: node scripts/run-parallel.mjs check build
+      # On their own: one test has a time limit that a busy Linux runner nearly reaches.
+      - name: Unit tests
+        run: npm run test:unit
       - name: Ensure Electron binary
         run: node scripts/ensure-electron.mjs
       - name: Electron E2E
