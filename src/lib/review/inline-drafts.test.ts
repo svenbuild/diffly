@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { DiffLineAnnotation } from '@pierre/diffs'
 import * as api from '../api'
 import type { DifflyCommentAnnotation } from '../compare/directory-code-view-comments'
-import { dropInlineDraft, loadInlineDrafts, saveInlineDraft, sendInlineComment, withStoredDrafts } from './inline-drafts'
+import { dropInlineDraft, loadInlineDrafts, moveToSession, saveInlineDraft, sendInlineComment, withStoredDrafts } from './inline-drafts'
 
 vi.mock('../api', () => ({
   saveReviewDraft: vi.fn(async (_session: string, key: string, body: string) => ({ key, body })),
@@ -33,14 +33,28 @@ describe('comments beside a line', () => {
     expect(open.metadata.sessionId).toBe('new session')
   })
 
-  it('move with their box to another tab, so that the old text does not come back', async () => {
+  it('belong to the file in every Git tab', async () => {
     const open = box('typed')
+    open.metadata.entryId = 'git:staged::a.txt'
     saveInlineDraft(open)
-    withStoredDrafts([open], [], 's', 'other tab')
-    expect(withStoredDrafts([], [stored(KEY, 'typed')], 's', 'a:b')).toEqual([])
     await loadInlineDrafts('s')
-    expect(api.deleteReviewDraft).toHaveBeenCalledWith('s', KEY)
-    expect(api.saveReviewDraft).toHaveBeenCalledWith('s', 'inline:additions:3:other tab', 'typed')
+    const [, key] = vi.mocked(api.saveReviewDraft).mock.lastCall!
+    expect(withStoredDrafts([], [stored(key, 'typed')], 's', 'git:all::a.txt')).toHaveLength(1)
+    expect(withStoredDrafts([], [stored(key, 'typed')], 's', 'git:all::b.txt')).toHaveLength(0)
+    expect(withStoredDrafts([open], [stored(key, 'typed')], 's', 'git:unstaged::a.txt')).toEqual([open])
+    dropInlineDraft(open)
+    expect(withStoredDrafts([], [stored(key, 'typed')], 's', 'git:all::a.txt')).toEqual([])
+  })
+
+  it('and sent ones go to the new session after a reload', () => {
+    const open = box('typed')
+    const sent = box('sent', 5)
+    Object.assign(sent.metadata, { draft: false, threadId: 't' })
+    const buttons = { side: 'additions' as const, lineNumber: 1, metadata: { id: 'hunk', text: '' } }
+    moveToSession([open, sent, buttons], 'new')
+    expect([open, sent, buttons].map(({ metadata }) => (metadata as DifflyCommentAnnotation).sessionId)).toEqual(['new', 'new', undefined])
+    dropInlineDraft(open)
+    expect(withStoredDrafts([], [stored(KEY, 'typed')], 'new', 'a:b')).toEqual([])
   })
 
   it('leave the other comments alone when they cannot be read', async () => {

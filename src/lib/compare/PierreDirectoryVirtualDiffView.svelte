@@ -1,6 +1,6 @@
 <script lang="ts">
   import { loadInlineHunks } from "../review/inline-hunks"
-  import { loadInlineDrafts, withStoredDrafts } from '../review/inline-drafts'
+  import { loadInlineDrafts, moveToSession, withStoredDrafts } from '../review/inline-drafts'
   import { onDestroy, onMount, tick } from 'svelte'
   import {
     CodeView,
@@ -1674,6 +1674,7 @@
 
   // Backend-backed annotations are hydrated again for each comparison.
   $: compareKey, resetReviewAnnotations()
+  $: moveToSession([...commentAnnotations.values()].flat(), reviewSessionId)
 
   $: {
     // Svelte does not see that needsReviewLoad reads this.

@@ -1,6 +1,6 @@
 <script lang="ts">
   import { loadInlineHunks } from "../review/inline-hunks"
-  import { loadInlineDrafts, withStoredDrafts } from '../review/inline-drafts'
+  import { loadInlineDrafts, moveToSession, withStoredDrafts } from '../review/inline-drafts'
   import { onDestroy, onMount, tick } from 'svelte'
   import {
     FileDiff,
@@ -707,6 +707,8 @@
       void hydrateReviewAnnotations(key)
     }
   }
+
+  $: moveToSession(commentAnnotations, reviewSessionId)
 
   onMount(() => {
     window.addEventListener('diffly:review-changed', handleReviewChanged)

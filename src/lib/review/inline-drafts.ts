@@ -47,19 +47,21 @@ export async function loadInlineDrafts(sessionId: string, onError: (message: str
   })
 }
 
+/** After a reload everything on screen belongs to the new session, also in files that are not loaded again. */
+export function moveToSession(annotations: Annotation[], sessionId: string | null) {
+  if (!sessionId) return
+  for (const { metadata } of annotations) {
+    if (metadata.draft || metadata.threadId) metadata.sessionId = sessionId
+  }
+}
+
 /** The open boxes of a file, together with the stored ones that are not open yet. */
 export function withStoredDrafts(open: Annotation[], stored: ReviewCommentDraft[], sessionId: string, entryId: string) {
-  // After a reload or in another Git tab they belong to another session or entry.
-  for (const annotation of open) {
-    const { metadata } = annotation
-    if (metadata.sessionId === sessionId && metadata.entryId === entryId) continue
-    if (metadata.entryId !== entryId) dropInlineDraft(annotation)
-    Object.assign(metadata, { sessionId, entryId })
-    if (metadata.text.trim()) saveInlineDraft(annotation)
-  }
+  // Another Git tab has another entry for the same file.
+  for (const { metadata } of open) Object.assign(metadata, { sessionId, entryId })
   const restored = stored.flatMap(({ key, body }) => {
     const [, side, line, id] = /^inline:(additions|deletions):(\d+):([\s\S]+)$/.exec(key) ?? []
-    if (id !== entryId || reviewThreadController.isDropped(sessionId, key) || findOpenDraft(open, side as AnnotationSide, Number(line))) return []
+    if (id !== fileOf(entryId) || reviewThreadController.isDropped(sessionId, key) || findOpenDraft(open, side as AnnotationSide, Number(line))) return []
     return [{
       side: side as AnnotationSide,
       lineNumber: Number(line),
@@ -71,5 +73,10 @@ export function withStoredDrafts(open: Annotation[], stored: ReviewCommentDraft[
 
 function draftKey(annotation: Annotation | LineAnnotation<DifflyCommentAnnotation>) {
   const { entryId } = annotation.metadata
-  return entryId && 'side' in annotation ? `inline:${annotation.side}:${annotation.lineNumber}:${entryId}` : null
+  return entryId && 'side' in annotation ? `inline:${annotation.side}:${annotation.lineNumber}:${fileOf(entryId)}` : null
+}
+
+/** A comment belongs to the file, not to the Git tab where it was typed. */
+function fileOf(entryId: string) {
+  return entryId.replace(/^git:(all|staged|unstaged|untracked):/, 'git:')
 }

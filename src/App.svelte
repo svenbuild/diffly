@@ -569,18 +569,18 @@
     errorMessage = ''
   }
 
-  let acceptedLoss: typeof $conflictStore.document = null
+  let acceptedLoss: string | null = null
 
   async function confirmLeavingApp() {
     if (
       workspaceConflictController.hasStartedResolution() &&
-      // Installing an update closes the window later, which would ask again.
-      acceptedLoss !== $conflictStore.document &&
+      // Installing an update closes the window later, which would ask again about the same text.
+      acceptedLoss !== $conflictStore.draft &&
       !window.confirm('The conflict has a started resolution, and it will be lost. Close Diffly anyway?')
     ) return false
-    const document = $conflictStore.document
+    const { draft } = $conflictStore
     if (!(await requestUnsavedDecision())) return false
-    acceptedLoss = document
+    acceptedLoss = draft
     return true
   }
 
