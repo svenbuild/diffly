@@ -62,13 +62,15 @@ export async function writeLocalDocument(input: {
   let handle: Awaited<ReturnType<typeof open>> | null = null
 
   try {
-    handle = await open(tempPath, 'wx', current.format.mode ?? 0o666)
+    // A file that is written again after it was deleted gets its old mode.
+    const mode = current.format.mode ?? format.mode
+    handle = await open(tempPath, 'wx', mode ?? 0o666)
     await handle.writeFile(bytes)
     await handle.sync()
     await handle.close()
     handle = null
-    if (current.format.mode !== null) {
-      await chmod(tempPath, current.format.mode)
+    if (mode !== null) {
+      await chmod(tempPath, mode)
     }
     await replaceFile(tempPath, input.path)
   } catch (error) {

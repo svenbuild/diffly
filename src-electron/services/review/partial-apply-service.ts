@@ -10,7 +10,8 @@ import type {
   OperationJournalEntry,
 } from '../../../src/lib/types'
 import type { DiffSessionService } from '../diff/diff-session-service'
-import { revisionsEqual } from '../documents/document-revision'
+import { encodeDocument } from '../documents/document-reader'
+import { createDocumentRevision, revisionsEqual, sha256 } from '../documents/document-revision'
 import { runGit } from '../git/git-service'
 import { applySelectedHunks, applySelectedHunksBoth, buildSelectedPatch, parseSingleFilePatch, changedRanges } from './hunk-patch'
 import { OperationJournal } from './operation-journal'
@@ -193,14 +194,12 @@ export class PartialApplyService {
       }
       const original = await this.sessions.openDocument(target)
       assertRevision(original, request.rightRevision)
-      let saved: EditableDocument
       if (entry.status === 'untracked') {
-        await unlink(this.sessions.resolveWatchPath(target)!)
-        saved = await this.sessions.openDocument(target)
-      } else {
-        const contents = applySelectedHunks(original.contents, patch, request.selections, 'reverse')
-        saved = await this.sessions.saveDocument({ target, contents, expectedRevision: original.revision })
+        await this.discardUntracked(request, patch, entry, original, journalId)
+        return
       }
+      const contents = applySelectedHunks(original.contents, patch, request.selections, 'reverse')
+      const saved = await this.sessions.saveDocument({ target, contents, expectedRevision: original.revision })
       await this.journal.complete(journalId, {
         type: 'file', target, contents: original.contents, format: original.format, afterRevision: saved.revision,
       } satisfies FileUndoData)
@@ -248,6 +247,28 @@ export class PartialApplyService {
     await this.completeIndexChange(journalId, entry, before)
   }
 
+  private async discardUntracked(
+    request: ApplyPartialChangeRequest,
+    patch: string,
+    entry: { repositoryRoot: string; path: string },
+    original: EditableDocument,
+    journalId: string,
+  ) {
+    // Throws if the file is not the one that the user saw.
+    buildSelectedPatch(patch, request.selections, 'reverse')
+    if (await readIndexEntry(entry.repositoryRoot, entry.path)) throw new Error('STALE_DOCUMENT')
+    if (!canWriteAgain(original)) {
+      throw new Error('This file could not be restored exactly by Undo. Delete it outside Diffly instead.')
+    }
+    const { gitOid, indexOid } = original.revision
+    // Before the file goes, so that it is never lost without undo data.
+    await this.journal.complete(journalId, {
+      type: 'file', target: original.target, contents: original.contents, format: original.format,
+      afterRevision: createDocumentRevision({ bytes: new Uint8Array(), gitOid, indexOid }),
+    } satisfies FileUndoData)
+    await unlink(this.sessions.resolveWatchPath(original.target)!)
+  }
+
   private async completeIndexChange(
     journalId: string,
     entry: { repositoryRoot: string; path: string },
@@ -264,6 +285,14 @@ export class PartialApplyService {
   }
 }
 
+
+function canWriteAgain(document: EditableDocument) {
+  try {
+    return sha256(encodeDocument(document.contents, document.format)) === document.revision.sha256
+  } catch {
+    return false
+  }
+}
 
 function assertRevision(document: EditableDocument, expected: EditableDocument['revision'] | null) {
   if (!expected || !revisionsEqual(document.revision, expected)) {

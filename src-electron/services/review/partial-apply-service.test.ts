@@ -1,7 +1,7 @@
-import { mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
+import { chmod, mkdtemp, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { DiffSource } from '../../../src/lib/types'
 import { DiffSessionService } from '../diff/diff-session-service'
 import { runGit } from '../git/git-service'
@@ -90,11 +90,42 @@ describe('PartialApplyService integration', () => {
     await service.undoLast(id)
     expect(await status()).toBe('?? new.txt\n')
 
+    if (process.platform !== 'win32') await chmod(path, 0o700)
     await apply('discard')
     expect(await status()).toBe('')
     await service.undoLast(id)
     expect(await status()).toBe('?? new.txt\n')
     expect(await readFile(path, 'utf8')).toBe('one\ntwo')
+    if (process.platform !== 'win32') expect((await stat(path)).mode & 0o777).toBe(0o700)
+
+    // Undo could not write these bytes again.
+    await writeFile(path, 'one\r\ntwo\n')
+    await expect(apply('discard')).rejects.toThrow('could not be restored')
+    expect(await readFile(path, 'utf8')).toBe('one\r\ntwo\n')
+
+    // The file changed after its buttons were loaded.
+    await writeFile(path, 'one\n')
+    const [shown] = await service.listHunks(id, entryId)
+    const discardShown = async () => {
+      const { revision } = await sessions!.openDocument({ kind: 'gitWorktree', sessionId: id, entryId })
+      await service.apply({
+        sessionId: id, entryId, operation: 'discard', selections: [{ fingerprint: shown!.fingerprint }],
+        leftRevision: null, rightRevision: revision,
+      })
+    }
+    await writeFile(path, 'one\nnewer\n')
+    await expect(discardShown()).rejects.toThrow('PATCH_DOES_NOT_APPLY')
+    await writeFile(path, 'one\n')
+    await runGit(root, ['add', '--', 'new.txt'])
+    await expect(discardShown()).rejects.toThrow('STALE_DOCUMENT')
+    expect(await readFile(path, 'utf8')).toBe('one\n')
+    await runGit(root, ['rm', '--cached', '-q', '--', 'new.txt'])
+
+    // Without undo data the file must stay.
+    const complete = vi.spyOn(OperationJournal.prototype, 'complete').mockRejectedValueOnce(new Error('disk full'))
+    await expect(apply('discard')).rejects.toThrow('disk full')
+    complete.mockRestore()
+    expect(await readFile(path, 'utf8')).toBe('one\n')
   })
 
   it.skipIf(process.platform === 'win32')('unstages the changed target of a link', async () => {
