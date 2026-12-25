@@ -32,6 +32,53 @@ describe('ConflictService integration', () => {
   })
 
   it('loads all index stages, resolves and stages, then restores the unmerged index', async () => {
+    const { path, session, entry } = await openConflict()
+    const reviewDiff = await sessions!.openEntry(session.sessionId, entry!.id, {
+      ignoreCase: false,
+      ignoreWhitespace: false,
+    })
+    expect(reviewDiff.text?.leftText).toBe('current\n')
+    expect(reviewDiff.text?.rightText).toBe('incoming\n')
+    const service = new ConflictService(sessions!, new OperationJournal(join(root, '.journal')))
+    const conflict = await service.open(session.sessionId, entry!.id)
+    expect(conflict.base?.contents).toBe('base\n')
+    expect(conflict.current?.contents).toBe('current\n')
+    expect(conflict.incoming?.contents).toBe('incoming\n')
+    expect(conflict.markerContents).toContain('<<<<<<<')
+
+    await service.resolve({
+      sessionId: session.sessionId,
+      entryId: entry!.id,
+      expectedRevision: conflict.revision,
+      resolution: { kind: 'side', side: 'current' },
+    })
+    expect((await runGit(root, ['ls-files', '--unmerged'])).stdout).toBe('')
+    expect(await readFile(path, 'utf8')).toBe('current\n')
+
+    await service.undoResolution(session.sessionId)
+    expect((await runGit(root, ['ls-files', '--unmerged'])).stdout).not.toBe('')
+    expect(await readFile(path, 'utf8')).toContain('<<<<<<<')
+  })
+
+  it('keeps the merged text of the user when resolving fails', async () => {
+    const { path, session, entry } = await openConflict()
+    await writeFile(path, 'merged by hand\n')
+    const service = new ConflictService(sessions!, new OperationJournal(join(root, '.journal')))
+    const conflict = await service.open(session.sessionId, entry!.id)
+    // Another git process holds the index, so neither staging nor restoring it works.
+    await writeFile(join(root, '.git', 'index.lock'), '')
+
+    await expect(service.resolve({
+      sessionId: session.sessionId,
+      entryId: entry!.id,
+      expectedRevision: conflict.revision,
+      resolution: { kind: 'side', side: 'current' },
+    })).rejects.toThrow('could not be restored')
+
+    expect(await readFile(path, 'utf8')).toBe('merged by hand\n')
+  })
+
+  async function openConflict() {
     const path = join(root, 'file.txt')
     await writeFile(path, 'base\n')
     await runGit(root, ['add', '--', 'file.txt'])
@@ -58,30 +105,6 @@ describe('ConflictService integration', () => {
     sessionId = session.sessionId
     const entry = session.entries.find((item) => item.status === 'conflicted')
     expect(entry?.conflictKind).toBe('UU')
-    const reviewDiff = await sessions.openEntry(session.sessionId, entry!.id, {
-      ignoreCase: false,
-      ignoreWhitespace: false,
-    })
-    expect(reviewDiff.text?.leftText).toBe('current\n')
-    expect(reviewDiff.text?.rightText).toBe('incoming\n')
-    const service = new ConflictService(sessions, new OperationJournal(join(root, '.journal')))
-    const conflict = await service.open(session.sessionId, entry!.id)
-    expect(conflict.base?.contents).toBe('base\n')
-    expect(conflict.current?.contents).toBe('current\n')
-    expect(conflict.incoming?.contents).toBe('incoming\n')
-    expect(conflict.markerContents).toContain('<<<<<<<')
-
-    await service.resolve({
-      sessionId: session.sessionId,
-      entryId: entry!.id,
-      expectedRevision: conflict.revision,
-      resolution: { kind: 'side', side: 'current' },
-    })
-    expect((await runGit(root, ['ls-files', '--unmerged'])).stdout).toBe('')
-    expect(await readFile(path, 'utf8')).toBe('current\n')
-
-    await service.undoResolution(session.sessionId)
-    expect((await runGit(root, ['ls-files', '--unmerged'])).stdout).not.toBe('')
-    expect(await readFile(path, 'utf8')).toContain('<<<<<<<')
-  })
+    return { path, session, entry }
+  }
 })

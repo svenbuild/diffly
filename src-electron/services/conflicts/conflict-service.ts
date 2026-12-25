@@ -131,8 +131,15 @@ export class ConflictService {
       await this.journal.complete(journalId, undo)
       return this.sessions.refresh(request.sessionId)
     } catch (error) {
-      await restoreConflict(undo).catch(() => undefined)
+      let restoreError: unknown = null
+      await restoreConflict(undo).catch((reason: unknown) => { restoreError = reason })
       await this.journal.fail(journalId).catch(() => undefined)
+      if (restoreError) {
+        throw new Error(
+          `${errorText(error)} The conflict could not be restored completely: ${errorText(restoreError)}`,
+          { cause: error },
+        )
+      }
       throw error
     }
   }
@@ -199,17 +206,22 @@ async function readWorkingSnapshot(path: string): Promise<ConflictUndoData['work
 }
 
 async function restoreConflict(data: ConflictUndoData) {
-  await runGit(data.repositoryRoot, ['update-index', '--force-remove', '--', data.path], { allowNonZeroExit: true })
-  const indexInfo = data.stages.map((stage) =>
-    `${stage.mode.toString(8)} ${stage.oid} ${stage.stage}\t${data.path}\n`
-  ).join('')
-  await runGit(data.repositoryRoot, ['update-index', '--index-info'], { stdin: indexInfo })
+  // The file comes first: its text exists nowhere else, while Git still has the stages.
   const path = repositoryPath(data.repositoryRoot, data.path)
   if (data.working.exists) {
     await writeAtomic(path, Buffer.from(data.working.bytes, 'base64'), data.working.mode ?? 0o100644)
   } else {
     await rm(path, { force: true })
   }
+  await runGit(data.repositoryRoot, ['update-index', '--force-remove', '--', data.path], { allowNonZeroExit: true })
+  const indexInfo = data.stages.map((stage) =>
+    `${stage.mode.toString(8)} ${stage.oid} ${stage.stage}\t${data.path}\n`
+  ).join('')
+  await runGit(data.repositoryRoot, ['update-index', '--index-info'], { stdin: indexInfo })
+}
+
+function errorText(error: unknown) {
+  return error instanceof Error ? error.message : String(error)
 }
 
 async function writeAtomic(path: string, bytes: Uint8Array, mode: number) {
