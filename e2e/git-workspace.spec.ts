@@ -585,6 +585,27 @@ test('keeps the selected file of a commit on reload but not when it is opened ag
   await expect.poll(selectedPath).toBe('a.txt')
 })
 
+test('ends loading, also after a reload, when the only patch cannot be read', async () => {
+  await writeChangedFiles(['file.txt'])
+  await launchGitWorkspace()
+  await app.evaluate(({ ipcMain }) => {
+    type Handler = (event: unknown, payload: unknown) => unknown
+    const handlers = (ipcMain as unknown as { _invokeHandlers: Map<string, Handler> })._invokeHandlers
+    const create = handlers.get('diffly:createDiffSession')!
+    handlers.set('diffly:createDiffSession', async (event, payload) => {
+      const session = await create(event, payload) as { entries: Array<{ diffPatchText?: string | null; diffPatchCacheKey?: string | null }> }
+      const diffPatchText = '--- a/file.txt\n+++ b/file.txt\n@@ -1 +1 @@\n-cut off\n'
+      return { ...session, entries: session.entries.map((entry) => ({ ...entry, diffPatchText, diffPatchCacheKey: 'broken' })) }
+    })
+  })
+  // The second reload changes nothing in the view.
+  for (let count = 0; count < 2; count += 1) {
+    await reloadComparison()
+    await expect(page.locator('.compare-loading-overlay')).toHaveCount(0)
+    await expect(page.locator('.directory-code-view-host').getByText('This diff could not be read.')).toBeVisible()
+  }
+})
+
 async function createConflict(...paths: string[]) {
   for (const path of paths) await writeFile(path, 'base\n')
   await git(['add', '.'])
