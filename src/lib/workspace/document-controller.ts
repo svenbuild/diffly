@@ -154,14 +154,20 @@ export class DocumentController {
     for (const item of dirty) this.patch(item.id, { saving: true, error: null })
     const writable = dirty.filter((item) => !item.document.readOnly && item.document.target.kind !== 'scratch')
     const copies = dirty.filter((item) => !writable.includes(item))
-    const result = writable.length > 0 ? await this.api.saveAll({
-      documents: writable.map((item) => ({
-        target: item.document.target,
-        contents: item.contents,
-        expectedRevision: item.document.revision,
-        format: item.format,
-      })),
-    }) : { ok: true as const, value: [] }
+    let result: MutationResult<EditableDocument[]>
+    try {
+      result = writable.length > 0 ? await this.api.saveAll({
+        documents: writable.map((item) => ({
+          target: item.document.target,
+          contents: item.contents,
+          expectedRevision: item.document.revision,
+          format: item.format,
+        })),
+      }) : { ok: true, value: [] }
+    } catch (error) {
+      for (const item of dirty) this.patch(item.id, { saving: false, error: message(error) })
+      throw error
+    }
     if (!result.ok) {
       for (const item of dirty) this.patch(item.id, { saving: false, error: result.error.code })
       return result

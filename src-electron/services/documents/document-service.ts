@@ -79,28 +79,41 @@ export class DocumentService {
         }
         return { ok: true, value: saved }
       } catch (error) {
-        await this.rollbackSavedDocuments(originals, saved).catch(() => undefined)
+        const stillChanged = await this.rollbackSavedDocuments(originals, saved)
+        if (stillChanged.length > 0) {
+          throw new Error(
+            `Save failed: ${error instanceof Error ? error.message : String(error)} These files were already saved and could not be put back: ${stillChanged.join(', ')}`,
+            { cause: error },
+          )
+        }
         return { ok: false, error: toMutationError(error) }
       }
     })
   }
 
+  /** Returns the files that could not be put back. */
   private async rollbackSavedDocuments(
     originals: EditableDocument[],
     saved: EditableDocument[],
   ) {
+    const stillChanged: string[] = []
     for (let index = saved.length - 1; index >= 0; index -= 1) {
       const original = originals[index]
       const current = saved[index]
       if (!original || !current || original.target.kind === 'scratch') continue
-      await this.diffSessions.saveDocument({
-        target: original.target,
-        contents: original.contents,
-        expectedRevision: current.revision,
-        format: original.format,
-        overwrite: true,
-      })
+      try {
+        await this.diffSessions.saveDocument({
+          target: original.target,
+          contents: original.contents,
+          expectedRevision: current.revision,
+          format: original.format,
+          overwrite: true,
+        })
+      } catch {
+        stillChanged.push(original.displayPath)
+      }
     }
+    return stillChanged
   }
 
   private enqueueMutation<T>(operation: () => Promise<T>): Promise<T> {

@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import type { DiffSource } from '../../../src/lib/types'
+import type { SaveDocumentsRequest } from '../../../src/lib/workspace-types'
 import { DiffSessionService } from '../diff/diff-session-service'
 import { runGit } from '../git/git-service'
 import { GitProvider } from '../providers/git-provider'
@@ -94,6 +95,39 @@ describe('DocumentService integration', () => {
       error: expect.objectContaining({ code: 'STALE_DOCUMENT' }),
     }))
     expect((await runGit(root, ['show', ':file.txt'])).stdout).toBe('external index\n')
+  })
+})
+
+describe('DocumentService saveAll', () => {
+  it('names the files that stay changed when they cannot be put back', async () => {
+    const text = (path: string) => ({
+      target: { kind: 'local' as const, sessionId: 'session', entryId: path, side: 'right' as const },
+      displayPath: path,
+      contents: `old ${path}`,
+      revision: { sha256: path },
+      format: {},
+    })
+    const restored: string[] = []
+    const sessions = {
+      openDocument: async (target: { entryId: string }) => text(target.entryId),
+      saveDocument: async (request: { target: { entryId: string }; contents: string }) => {
+        const path = request.target.entryId
+        if (path === 'c.txt') throw new Error('disk full')
+        if (request.contents.startsWith('old')) {
+          if (path === 'b.txt') throw new Error('locked')
+          restored.push(path)
+        }
+        return text(path)
+      },
+    } as unknown as DiffSessionService
+    const request = {
+      documents: ['a.txt', 'b.txt', 'c.txt'].map((path) => ({
+        target: text(path).target, contents: `new ${path}`, expectedRevision: text(path).revision, overwrite: true,
+      })),
+    } as unknown as SaveDocumentsRequest
+
+    await expect(new DocumentService(sessions).saveAll(request)).rejects.toThrow(/disk full.*b\.txt/)
+    expect(restored).toEqual(['a.txt'])
   })
 })
 
