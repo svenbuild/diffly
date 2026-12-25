@@ -216,7 +216,7 @@
     compareLoadingState.active &&
     !loading &&
     ($documentWorkspace.mode === 'resolve' ||
-      ($documentWorkspace.mode === 'edit' && (editorOpenError ||
+      ($documentWorkspace.mode === 'edit' && !$documentWorkspace.loading && (editorOpenError ||
         settledDocumentKey === `${$activeWorkspaceDocument?.id}:${activeDiffSessionId}:${selectedEntryId}`)))
   ) finishCompareTimingOnNextFrame('editor-ready')
 

@@ -113,6 +113,8 @@
   export let changedEntryPaths: string[] = []
   export let changedEntryRevision = 0
   export let entryStructureRevision = 0
+  /** The shown entries belong to the old session while a new one is loaded. */
+  export let sessionLoading = false
   export let toggleEntry: (relativePath: string) => void = () => {}
   export let requestVisibleEntries: (relativePaths: string[]) => void = () => {}
   export let pauseDiffLoading: () => void = () => {}
@@ -606,6 +608,7 @@
     const context = getCodeViewItemContext(args)
     const itemId = context?.item?.id
     if (
+      sessionLoading ||
       !(node instanceof HTMLElement) ||
       !itemId ||
       phase === 'unmount' ||

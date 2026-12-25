@@ -1140,6 +1140,7 @@
       {changedEntryPaths}
       {changedEntryRevision}
       {entryStructureRevision}
+      sessionLoading={loading && detailLoader.kind === 'diffSession'}
       toggleEntry={toggleEntryByPath}
       {requestVisibleEntries}
       pauseDiffLoading={pauseDirectoryDiffLoads}
