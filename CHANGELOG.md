@@ -1,5 +1,32 @@
 # Changelog
 
+## Diffly v0.2.7
+
+Released: 2026-12-25
+
+This stable release opens long files for editing without a frozen window, finds more in changed lines, keeps every button in reach in narrow windows, and protects your text in more rare cases.
+
+### Highlights
+
+- Edit no longer freezes the window for long files. A file with 3,500 lines can be edited after about 0.2 s instead of 2.1 s, one with 14,000 lines after 0.4 s instead of 8.9 s. The syntax colors follow later, for very long files after several seconds.
+- Search in changed, added, deleted and context lines now also works in folder compares, GitHub compares and new untracked files. Before, it found nothing there. Replace All in these scopes still works only for tracked Git files, and Diffly now says so.
+- Rare words in the changed lines of a Git compare are found in about 0.05 s instead of 0.6 s.
+- In narrow windows every button in the top bar stays visible and clickable. Before, some were cut off or covered by the diff.
+- Discard, Replace All and conflict resolutions change a file only after the data for Undo is stored.
+- Undo brings back a discarded file that was removed from Git but still on disk, and the All tab shows that file once and with the right text.
+- Mixed line endings in a file are kept when you save, use Replace All or undo.
+- A started conflict resolution is kept when you click something else, and text typed in the Comments panel survives F5 and a restart.
+- A paste goes only into the file where it started, also after a quick switch between files.
+- A file whose diff cannot be read shows a message instead of loading forever.
+
+### Validation
+
+- `npm run build`
+- `npm run check`
+- `npm run test:unit`
+
+**Full Changelog**: https://github.com/svenbuild/diffly/compare/v0.2.6...v0.2.7
+
 ## Diffly v0.2.6
 
 Released: 2026-12-25
