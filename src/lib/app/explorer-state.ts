@@ -1,9 +1,5 @@
 import type { CompareMode, ExplorerEntry } from '../types'
 import type { ExplorerPaneState } from '../ui-types'
-import {
-  formatCompactPath,
-  getFileName,
-} from '../path-utils'
 
 export function createExplorerPane(title: string): ExplorerPaneState {
   return {
@@ -71,14 +67,6 @@ export function currentDrive(pane: ExplorerPaneState) {
   return pane.roots.find((root) => normalized.startsWith(root.path.toLowerCase()))?.path ?? ''
 }
 
-export function formatPickerTargetLabel(path: string, emptyLabel: string) {
-  if (!path) {
-    return emptyLabel
-  }
-
-  const label = getFileName(path)
-  return label || formatCompactPath(path, 2) || path
-}
 
 export function isCurrentFolderSelected(pane: ExplorerPaneState) {
   return pane.selectedTargetKind === 'directory' && pane.selectedTargetPath === pane.currentPath
@@ -92,27 +80,6 @@ export function isTargetSelected(pane: ExplorerPaneState, entry: ExplorerEntry) 
   return pane.selectedTargetPath === entry.path
 }
 
-export function sanitizePaneForMode(pane: ExplorerPaneState, nextMode: CompareMode) {
-  if (nextMode === 'file' && pane.selectedTargetKind !== 'file') {
-    return {
-      ...pane,
-      selectedTargetPath: '',
-      selectedTargetKind: null,
-      selectedTargetPaths: [],
-    }
-  }
-
-  if (nextMode === 'directory' && pane.selectedTargetKind !== 'directory') {
-    return {
-      ...pane,
-      selectedTargetPath: '',
-      selectedTargetKind: null,
-      selectedTargetPaths: [],
-    }
-  }
-
-  return pane
-}
 
 export function retitlePane(pane: ExplorerPaneState, title: string): ExplorerPaneState {
   return {

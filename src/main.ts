@@ -32,10 +32,6 @@ for (const [name, value] of Object.entries(
 
 const app = mount(App, {
   target: document.getElementById('app')!,
-  props: {
-    initialSession: null,
-    startupFolderPath: null,
-  },
 })
 
 markStartupProfile('app-mounted')

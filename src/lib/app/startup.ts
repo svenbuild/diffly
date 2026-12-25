@@ -36,13 +36,10 @@ export interface E2EHarness {
     activeDocumentDirty: boolean
     activeDocumentSaving: boolean
     directoryEntries: number
-    errorMessage: string
     loading: boolean
-    mode: string
     screen: string
     selectedRelativePath: string
   }
-  selectPath(relativePath: string): Promise<boolean>
 }
 
 type PathInfoReader = (path: string) => Promise<PathInfo>

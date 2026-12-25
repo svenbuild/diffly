@@ -4,7 +4,6 @@ const LOADING_TICK_MS = 250
 
 export interface CompareLoadingState {
   active: boolean
-  detail: Record<string, unknown> | undefined
   elapsedMs: number
   label: string
   stage: string
@@ -15,7 +14,6 @@ interface CompareTimingMark {
   detail: Record<string, unknown> | undefined
   elapsedMs: number
   name: string
-  timestamp: number
 }
 
 interface CompareTimingRun {
@@ -60,7 +58,7 @@ export function compareTimingEnabled() {
 }
 
 export function startCompareTiming(label: string, detail?: Record<string, unknown>) {
-  startCompareLoading(label, detail)
+  startCompareLoading(label)
   if (!compareTimingEnabled()) {
     clearActiveRunTimeout()
     activeRun = null
@@ -93,7 +91,7 @@ export function markCompareTiming(
   name: string,
   detail?: Record<string, unknown>,
 ) {
-  updateCompareLoading(name, detail)
+  updateCompareLoading(name)
 
   const run = activeRun
   if (!run || run.finished) {
@@ -107,7 +105,7 @@ export function markCompareTimingOnce(
   name: string,
   detail?: Record<string, unknown>,
 ) {
-  markCompareLoadingOnce(name, detail)
+  markCompareLoadingOnce(name)
 
   const run = activeRun
   if (!run || run.finished || run.seenMarks.has(name)) {
@@ -140,7 +138,7 @@ export function finishCompareTimingOnNextFrame(
       loadingState.active &&
       loadingState.startedAt === loadingStartedAt
     ) {
-      finishCompareLoading(name, detail)
+      finishCompareLoading(name)
     }
 
     if (run && activeRun === run && !run.finished) {
@@ -153,7 +151,7 @@ export function finishCompareTiming(
   name: string,
   detail?: Record<string, unknown>,
 ) {
-  finishCompareLoading(name, detail)
+  finishCompareLoading(name)
 
   const run = activeRun
   if (!run || run.finished) {
@@ -175,7 +173,7 @@ export function cancelCompareTiming(
   name = 'compare-cancelled',
   detail?: Record<string, unknown>,
 ) {
-  finishCompareLoading(name, detail)
+  finishCompareLoading(name)
 
   const run = activeRun
   if (!run || run.finished) {
@@ -191,7 +189,6 @@ export function cancelCompareTiming(
 function createIdleLoadingState(): CompareLoadingState {
   return {
     active: false,
-    detail: undefined,
     elapsedMs: 0,
     label: '',
     stage: '',
@@ -199,7 +196,7 @@ function createIdleLoadingState(): CompareLoadingState {
   }
 }
 
-function startCompareLoading(label: string, detail?: Record<string, unknown>) {
+function startCompareLoading(label: string) {
   if (typeof window === 'undefined') {
     return
   }
@@ -208,7 +205,6 @@ function startCompareLoading(label: string, detail?: Record<string, unknown>) {
   loadingSeenStages = new Set(['compare-start'])
   loadingState = {
     active: true,
-    detail,
     elapsedMs: 0,
     label,
     stage: 'compare-start',
@@ -218,27 +214,26 @@ function startCompareLoading(label: string, detail?: Record<string, unknown>) {
   loadingTicker = window.setInterval(tickCompareLoading, LOADING_TICK_MS)
 }
 
-function updateCompareLoading(stage: string, detail?: Record<string, unknown>) {
+function updateCompareLoading(stage: string) {
   if (!loadingState.active) {
     return
   }
 
   loadingState = {
     ...loadingState,
-    detail,
     elapsedMs: performance.now() - loadingState.startedAt,
     stage,
   }
   notifyCompareLoading()
 }
 
-function markCompareLoadingOnce(stage: string, detail?: Record<string, unknown>) {
+function markCompareLoadingOnce(stage: string) {
   if (!loadingState.active || loadingSeenStages.has(stage)) {
     return
   }
 
   loadingSeenStages.add(stage)
-  updateCompareLoading(stage, detail)
+  updateCompareLoading(stage)
 }
 
 function markCompareLoadingFinishOnce(stage: string) {
@@ -250,7 +245,7 @@ function markCompareLoadingFinishOnce(stage: string) {
   return loadingState.startedAt
 }
 
-function finishCompareLoading(stage: string, detail?: Record<string, unknown>) {
+function finishCompareLoading(stage: string) {
   if (!loadingState.active) {
     return
   }
@@ -259,7 +254,6 @@ function finishCompareLoading(stage: string, detail?: Record<string, unknown>) {
   loadingState = {
     ...loadingState,
     active: false,
-    detail,
     elapsedMs: performance.now() - loadingState.startedAt,
     stage,
   }
@@ -297,13 +291,11 @@ function addMark(
   name: string,
   detail?: Record<string, unknown>,
 ) {
-  const timestamp = performance.now()
-  const elapsedMs = timestamp - run.start
+  const elapsedMs = performance.now() - run.start
   run.marks.push({
     detail,
     elapsedMs,
     name,
-    timestamp,
   })
   performance.mark(markName(run, name))
   console.info(`[Diffly timing #${run.id}] +${formatMs(elapsedMs)} ${name}`, detail ?? {})

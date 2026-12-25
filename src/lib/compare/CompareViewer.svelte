@@ -24,7 +24,6 @@
   export let selectedRelativePath = ''
   export let scrollTargetRevision = 0
   export let loading = false
-  export let detailLoading = false
   export let viewerSettings: CompareViewerSettings
   export let appearanceSettings: AppearanceSettings
   export let resolvedThemeMode: 'light' | 'dark'
@@ -91,7 +90,7 @@
       {expandAllRevision}
       onCollapseStateChange={onDirectoryCollapseStateChange}
     />
-  {:else if loading || detailLoading}
+  {:else if loading}
     <div class="compare-viewer-state">
       <span class="refresh-spinner visible"></span>
       <p>{loading ? 'Comparing files...' : 'Opening file...'}</p>

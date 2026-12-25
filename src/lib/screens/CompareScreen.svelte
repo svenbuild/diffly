@@ -61,7 +61,6 @@
   export let compareSurfaceTransitioning = false
   export let compareLoadingState: CompareLoadingState = {
     active: false,
-    detail: undefined,
     elapsedMs: 0,
     label: '',
     stage: '',
@@ -74,7 +73,6 @@
   export let textDiffActive = false
   export let toggleViewMode: () => void
   export let loading = false
-  export let detailLoading = false
   export let pickerLoading = false
   export let swapComparedSides: () => Promise<void>
   export let openExternalUrl: (url: string) => void = () => {}
@@ -605,7 +603,7 @@
           <button
             class="secondary toolbar-button icon-button swap-button"
             aria-label="Switch left and right sides"
-            disabled={loading || detailLoading || pickerLoading}
+            disabled={loading || pickerLoading}
             title="Switch left and right sides"
             type="button"
             on:click={swapComparedSides}
@@ -766,7 +764,6 @@
         {selectedRelativePath}
         scrollTargetRevision={directoryScrollTargetRevision}
         {loading}
-        {detailLoading}
         {viewerSettings}
         {appearanceSettings}
         {resolvedThemeMode}
