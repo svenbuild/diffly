@@ -28,8 +28,8 @@ export class ConflictController {
   }
 
   hasStartedResolution() {
-    const { document, draft } = get(conflictStore)
-    return document !== null && draft !== initialDraft(document)
+    const { document, draft, resolved } = get(conflictStore)
+    return document !== null && !resolved && draft !== initialDraft(document)
   }
 
   updateDraft(contents: string) {
@@ -83,7 +83,10 @@ export class ConflictController {
             ? { kind: 'side', side: resolution }
             : { kind: 'contents', contents: state.draft },
       })
-      conflictStore.update((value) => ({ ...value, resolving: false }))
+      // Another conflict may have been opened meanwhile.
+      conflictStore.update((value) => value.document === state.document
+        ? { ...value, resolving: false, resolved: true }
+        : value)
       return result
     } catch (error) {
       conflictStore.update((value) => ({ ...value, resolving: false, error: message(error) }))

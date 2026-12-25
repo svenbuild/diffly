@@ -160,6 +160,23 @@ test('keeps the selected file when the comparison is reloaded twice', async () =
   await selectFile('b.txt')
 })
 
+test('keeps loading while the old comparison is drawn during a reload', async () => {
+  await writeChangedFiles(['a.txt', 'b.txt', 'c.txt'])
+  await launchGitWorkspace()
+  await selectFile('c.txt')
+
+  const release = await holdBack('diffly:createDiffSession')
+  await page.keyboard.press('F5')
+  await release.called()
+  // Draws the diffs again. The loading screen covers the button for the mouse.
+  await page.locator('.view-mode-button').evaluate((button) => (button as HTMLButtonElement).click())
+  await page.waitForTimeout(500)
+  await expect(page.locator('.compare-loading-overlay')).toBeVisible()
+  await release()
+  await expect(page.locator('.compare-loading-overlay')).toHaveCount(0)
+  expect(await selectedPath()).toBe('c.txt')
+})
+
 test('ends loading after a reload with the editor open and keeps unsaved text', async () => {
   await writeChangedFiles(['a.txt', 'b.txt', 'c.txt'])
   await launchGitWorkspace()
@@ -238,6 +255,33 @@ test('keeps loading after a reload until the editor shows the new document', asy
   await expect.poll(() => readFile(join(root, 'c.txt'), 'utf8')).toContain('typed after ')
 })
 
+test('keeps loading after a reload while the document is still being opened', async () => {
+  await writeChangedFiles(['a.txt', 'b.txt', 'c.txt'])
+  await launchGitWorkspace()
+  await selectFile('c.txt')
+  await page.getByRole('button', { name: 'Edit', exact: true }).click()
+  const text = page.getByRole('region', { name: /Editing.*c.txt/ }).locator('[contenteditable="true"]').first()
+  await text.click()
+
+  const release = await holdBack('diffly:documents:open')
+  await page.keyboard.press('F5')
+  await release.called()
+  // The comparison is loaded by now, only the document is still missing.
+  await page.waitForTimeout(500)
+  await expect(page.locator('.compare-loading-overlay')).toBeVisible()
+  await page.keyboard.insertText('typed too early')
+  await release()
+  await expect(page.locator('.compare-loading-overlay')).toHaveCount(0)
+
+  await expect(text).toContainText('changed c.txt')
+  await expect(page.getByRole('button', { name: /Save All/ })).toHaveCount(0)
+  await expect(text).toBeFocused()
+  await page.keyboard.type('typed after ')
+  await page.keyboard.press('ControlOrMeta+s')
+  await expect.poll(() => readFile(join(root, 'c.txt'), 'utf8')).toContain('typed after ')
+  expect(await readFile(join(root, 'c.txt'), 'utf8')).not.toContain('typed too early')
+})
+
 test('ends loading after a reload when the editor cannot show the file', async () => {
   await writeChangedFiles(['a.txt', 'b.txt', 'c.txt'])
   await launchGitWorkspace()
@@ -308,6 +352,77 @@ test('keeps a resolution that is started while the comparison reloads', async ()
   })
   await expect(page.getByText(/started resolution/)).toBeVisible()
   await expect(page.getByText('1 of 1 conflicts resolved')).toBeVisible()
+})
+
+test('keeps a started resolution while another conflict is selected', async () => {
+  await createConflict(join(root, 'a.txt'), join(root, 'b.txt'))
+  await launchGitWorkspace()
+  await selectFile('a.txt')
+  await page.getByRole('button', { name: 'Resolve', exact: true }).click()
+  const viewer = page.locator('.merge-conflict-viewer')
+  await page.getByRole('button', { name: 'Accept current change', exact: true }).click()
+  await expect(viewer.getByText('1 of 1 conflicts resolved')).toBeVisible()
+
+  await selectFile('b.txt')
+  await selectFile('a.txt')
+  await expect(viewer.getByText('1 of 1 conflicts resolved')).toBeVisible()
+  await viewer.getByRole('button', { name: 'Resolve & Stage', exact: true }).click()
+  await expect.poll(unmergedFiles).toEqual(['b.txt'])
+  expect((await readFile(join(root, 'a.txt'), 'utf8')).trim()).toBe('current')
+
+  await selectFile('b.txt')
+  await expect(viewer.locator('header strong')).toHaveText('b.txt')
+  await expect(viewer.getByText('0 of 1 conflicts resolved')).toBeVisible()
+})
+
+test('opens the selected conflict as soon as the started one is resolved or reset', async () => {
+  await createConflict(join(root, 'a.txt'), join(root, 'b.txt'), join(root, 'c.txt'))
+  await launchGitWorkspace()
+  await selectFile('a.txt')
+  await page.getByRole('button', { name: 'Resolve', exact: true }).click()
+  const viewer = page.locator('.merge-conflict-viewer')
+  const shown = viewer.locator('header strong')
+  await page.getByRole('button', { name: 'Accept current change', exact: true }).click()
+
+  await selectFile('b.txt')
+  await expect(shown).toHaveText('a.txt')
+  await viewer.getByRole('button', { name: 'Resolve & Stage', exact: true }).click()
+  await expect(shown).toHaveText('b.txt')
+  await expect(viewer.getByText('0 of 1 conflicts resolved')).toBeVisible()
+  await expect.poll(unmergedFiles).toEqual(['b.txt', 'c.txt'])
+
+  await page.getByRole('button', { name: 'Accept current change', exact: true }).click()
+  await selectFile('c.txt')
+  await expect(shown).toHaveText('b.txt')
+  await viewer.getByRole('button', { name: 'Reset', exact: true }).click()
+  await expect(shown).toHaveText('c.txt')
+  await expect(viewer.getByText('0 of 1 conflicts resolved')).toBeVisible()
+})
+
+test('protects a resolution that is started while the previous one is still being saved', async () => {
+  await createConflict(join(root, 'a.txt'), join(root, 'b.txt'))
+  // A deleted file can be resolved without starting a draft.
+  await git(['merge', '--abort'])
+  await git(['checkout', 'incoming'])
+  await git(['rm', 'a.txt'])
+  await git(['commit', '-m', 'delete'])
+  await git(['checkout', '-'])
+  await git(['merge', 'incoming'], true)
+  await launchGitWorkspace()
+  await selectFile('a.txt')
+  await page.getByRole('button', { name: 'Resolve', exact: true }).click()
+  const viewer = page.locator('.merge-conflict-viewer')
+  const release = await holdBack('diffly:conflicts:resolve')
+  await viewer.getByRole('button', { name: 'Keep Current', exact: true }).click()
+  await release.called()
+
+  await selectFile('b.txt')
+  await page.getByRole('button', { name: 'Accept current change', exact: true }).click()
+  await release()
+  await expect.poll(unmergedFiles).toEqual(['b.txt'])
+  await page.keyboard.press('F5')
+  await expect(page.getByText(/started resolution/)).toBeVisible()
+  await expect(viewer.getByText('1 of 1 conflicts resolved')).toBeVisible()
 })
 
 for (const [name, prepare] of [
@@ -387,18 +502,23 @@ test('keeps the selected file of a commit on reload but not when it is opened ag
   await expect.poll(selectedPath).toBe('a.txt')
 })
 
-async function createConflict(path: string) {
-  await writeFile(path, 'base\n')
+async function createConflict(...paths: string[]) {
+  for (const path of paths) await writeFile(path, 'base\n')
   await git(['add', '.'])
   await git(['commit', '-m', 'base'])
   const mainBranch = (await git(['branch', '--show-current'])).stdout.trim()
   await git(['checkout', '-b', 'incoming'])
-  await writeFile(path, 'incoming\n')
+  for (const path of paths) await writeFile(path, 'incoming\n')
   await git(['commit', '-am', 'incoming'])
   await git(['checkout', mainBranch])
-  await writeFile(path, 'current\n')
+  for (const path of paths) await writeFile(path, 'current\n')
   await git(['commit', '-am', 'current'])
   await git(['merge', 'incoming'], true)
+}
+
+async function unmergedFiles() {
+  const names = (await git(['diff', '--name-only', '--diff-filter=U'])).stdout.trim()
+  return names ? names.split('\n') : []
 }
 
 /** Makes calls of the channel wait until the returned function is called. */
@@ -406,7 +526,8 @@ async function holdBack(channel: string) {
   await app.evaluate(({ ipcMain }, name) => {
     type Handler = (...args: unknown[]) => unknown
     const handlers = (ipcMain as unknown as { _invokeHandlers: Map<string, Handler> })._invokeHandlers
-    const original = handlers.get(name)!
+    const original = handlers.get(name)
+    if (!original) throw new Error(`Unknown channel ${name}`)
     const held = { calls: 0, release: () => {} }
     const released = new Promise<void>((resolve) => { held.release = resolve })
     ;(globalThis as unknown as { held: typeof held }).held = held

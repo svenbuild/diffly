@@ -18,13 +18,19 @@
   let manual = false
   let initialConflictCount = 0
   let renderedDraft = ''
+  let openedSessionId = ''
+  let openedEntryId = ''
 
   $: remaining = countMarkers($conflictStore.draft)
   $: solved = Math.max(0, initialConflictCount - remaining)
   $: canResolveContents = Boolean($conflictStore.document) && remaining === 0
 
-  // A reload keeps this view but brings a new session.
-  $: void openConflict(sessionId, entryId)
+  // A started resolution stays on screen until it is resolved or reset, also when another
+  // conflict is selected.
+  $: started = Boolean($conflictStore) && workspaceConflictController.hasStartedResolution()
+  $: if (!started && (sessionId !== openedSessionId || entryId !== openedEntryId)) {
+    void openConflict(sessionId, entryId)
+  }
 
   onDestroy(() => {
     unresolved?.cleanUp()
@@ -32,6 +38,8 @@
   })
 
   async function openConflict(session: string, entry: string) {
+    openedSessionId = session
+    openedEntryId = entry
     manual = false
     renderedDraft = ''
     const document = await workspaceConflictController.open(session, entry).catch(() => null)
@@ -72,7 +80,7 @@
 
   async function finish(side?: 'current' | 'incoming' | 'delete') {
     try {
-      await workspaceConflictController.resolve(sessionId, entryId, side)
+      await workspaceConflictController.resolve(openedSessionId, openedEntryId, side)
       await onResolved()
     } catch {
       // The controller exposes the error without losing the resolution draft.

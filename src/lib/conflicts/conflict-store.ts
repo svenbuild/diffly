@@ -7,6 +7,7 @@ export interface ConflictState {
   renderRevision: number
   loading: boolean
   resolving: boolean
+  resolved: boolean
   error: string | null
 }
 
@@ -16,6 +17,7 @@ export const emptyConflictState: ConflictState = {
   renderRevision: 0,
   loading: false,
   resolving: false,
+  resolved: false,
   error: null,
 }
 
