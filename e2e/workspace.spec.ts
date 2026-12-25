@@ -809,6 +809,25 @@ test('copies just one visible block when nearby changes share a patch hunk', asy
   await expect.poll(() => readFile(join(right, 'app.ts'), 'utf8')).toContain('new second')
   await expect(changes).toHaveCount(2)
 })
+test('keeps the change buttons of two compared files after one change was copied', async () => {
+  await writeFile(join(left, 'app.ts'), 'context\nold first\nunchanged\nold second\ntail\n')
+  await writeFile(join(right, 'app.ts'), 'context\nnew first\nunchanged\nnew second\ntail\n')
+  await page.getByRole('button', { name: 'Back', exact: true }).click()
+  for (const side of ['Left', 'Right']) {
+    await page.getByRole('listbox', { name: new RegExp(`^${side} folder entries`) }).getByRole('button', { name: /app.ts/ }).click()
+  }
+  await page.getByRole('button', { name: 'Compare', exact: true }).click()
+  await page.getByRole('button', { name: 'Review', exact: true }).click()
+  const changes = page.locator('.diffly-hunk-actions')
+  await expect(changes).toHaveCount(2)
+  await changes.last().getByRole('button', { name: 'Copy left → right', exact: true }).click()
+  await changes.last().getByRole('button', { name: 'Confirm', exact: true }).click()
+  await expect.poll(() => readFile(join(right, 'app.ts'), 'utf8')).toContain('old second')
+  await expect(changes).toHaveCount(1)
+  await changes.getByRole('button', { name: 'Copy left → right', exact: true }).click()
+  await changes.getByRole('button', { name: 'Confirm', exact: true }).click()
+  await expect.poll(() => readFile(join(right, 'app.ts'), 'utf8')).toBe(await readFile(join(left, 'app.ts'), 'utf8'))
+})
 test('places actions on moved and deleted text rather than unchanged context', async () => {
   await page.evaluate(() => window.diffly.workspaceLifecycle.respondToClose(true)).catch(() => undefined)
   await app.close().catch(() => undefined)

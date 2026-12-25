@@ -647,6 +647,39 @@ test('ends loading, also after a reload, when the only patch cannot be read', as
   }
 })
 
+test('stays on the start page when Back is pressed during a reload', async () => {
+  await writeChangedFiles(['a.txt'])
+  await launchGitWorkspace()
+  const release = await holdBack('diffly:createDiffSession')
+  await page.keyboard.press('F5')
+  await release.called()
+  // The loading screen covers the button for the mouse only.
+  await page.getByRole('button', { name: 'Back', exact: true }).press('Enter')
+  const start = page.getByRole('region', { name: 'Compare setup' })
+  await expect(start).toBeVisible()
+  await release()
+  await page.waitForTimeout(500)
+  await expect(start).toBeVisible()
+  await expect(page.locator('.compare-loading-overlay')).toHaveCount(0)
+})
+
+test('shows only the changed line in the editor when Git converts line endings', async () => {
+  const lines = Array.from({ length: 20 }, (_, index) => `line ${index + 1}`)
+  await writeFile(join(root, 'a.txt'), `${lines.join('\n')}\n`)
+  await git(['add', '.'])
+  await git(['commit', '-m', 'base'])
+  await git(['config', 'core.autocrlf', 'true'])
+  lines[9] = 'changed'
+  await writeFile(join(root, 'a.txt'), `${lines.join('\r\n')}\r\n`)
+
+  await launchGitWorkspace()
+  await page.getByRole('button', { name: 'Edit', exact: true }).click()
+  const editor = page.locator('.workspace-editor')
+  await expect(editor.getByText('changed', { exact: true })).toBeVisible()
+  await expect(editor.locator('[data-content] [data-line-type="change-addition"]')).toHaveCount(1)
+  await expect(editor.locator('[data-content] [data-line-type="change-deletion"]')).toHaveCount(1)
+})
+
 async function createConflict(...paths: string[]) {
   for (const path of paths) await writeFile(path, 'base\n')
   await git(['add', '.'])
