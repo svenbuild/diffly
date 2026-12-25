@@ -9,7 +9,7 @@ This stable release keeps your place while you work, protects your changes in ma
 ### Highlights
 
 - Clicking a file keeps the view on that file. Before, it jumped away in about half of the clicks while other files were loading.
-- F5 keeps the selected file and tab in Git, commit and GitHub compares, and no longer blocks the window while the editor is open (about 0.2 s instead of more than 12 s).
+- F5 keeps the selected file and tab in Git, commit and GitHub compares, and no longer blocks the window for good while the editor is open (usable again in about a second or less).
 - The editor opens faster: about 0.6 s instead of 0.9 s for a file with 300 lines.
 - Discard, Stage and Unstage only touch the chosen file, also with names like `[id].ts`. Before, changes in another file could be lost.
 - Stage, Unstage and Discard also work for new files, partly staged files and in every Git tab.
