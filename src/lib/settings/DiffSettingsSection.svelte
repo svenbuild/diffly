@@ -1,6 +1,8 @@
 <script lang="ts">
   import type { CompareViewerSettings, ViewMode } from '../types'
-  import Dropdown from '../components/Dropdown.svelte'
+  import NumberRow from './NumberRow.svelte'
+  import SelectRow from './SelectRow.svelte'
+  import ToggleRow from './ToggleRow.svelte'
   import { PIERRE_SETTING_LABELS } from './pierre-setting-labels'
 
   const labels = PIERRE_SETTING_LABELS
@@ -13,11 +15,6 @@
 
   function updateViewerSettings(patch: Partial<CompareViewerSettings>) {
     onSetViewerSettings({ ...viewerSettings, ...patch })
-  }
-
-  function readNumber(event: Event) {
-    const value = (event.currentTarget as HTMLInputElement).valueAsNumber
-    return Number.isFinite(value) ? value : 0
   }
 
   const lineDiffTypeOptions = [
@@ -86,91 +83,37 @@
         </div>
       </div>
 
-      <label class="settings-row settings-row-interactive">
-        <div class="settings-row-copy">
-          <strong>{labels.overflow.label}</strong>
-          <p>{labels.overflow.description}</p>
-        </div>
-        <span class="settings-control">
-          <span class="settings-switch">
-            <input
-              checked={viewerSettings.codeOverflow === 'wrap'}
-              role="switch"
-              type="checkbox"
-              on:change={() => updateViewerSettings({ codeOverflow: viewerSettings.codeOverflow === 'wrap' ? 'scroll' : 'wrap' })}
-            />
-            <span aria-hidden="true" class="settings-switch-ui"></span>
-          </span>
-        </span>
-      </label>
+      <ToggleRow
+        {...labels.overflow}
+        checked={viewerSettings.codeOverflow === 'wrap'}
+        onToggle={() => updateViewerSettings({ codeOverflow: viewerSettings.codeOverflow === 'wrap' ? 'scroll' : 'wrap' })}
+      />
 
-      <label class="settings-row settings-row-interactive">
-        <div class="settings-row-copy">
-          <strong>{labels.expandUnchanged.label}</strong>
-          <p>{labels.expandUnchanged.description}</p>
-        </div>
-        <span class="settings-control">
-          <span class="settings-switch">
-            <input
-              checked={viewerSettings.expandUnchanged}
-              role="switch"
-              type="checkbox"
-              on:change={() => updateViewerSettings({ expandUnchanged: !viewerSettings.expandUnchanged })}
-            />
-            <span aria-hidden="true" class="settings-switch-ui"></span>
-          </span>
-        </span>
-      </label>
+      <ToggleRow
+        {...labels.expandUnchanged}
+        checked={viewerSettings.expandUnchanged}
+        onToggle={() => updateViewerSettings({ expandUnchanged: !viewerSettings.expandUnchanged })}
+      />
 
-      <div class="settings-row">
-        <div class="settings-row-copy">
-          <strong>{labels.collapsedContextThreshold.label}</strong>
-          <p>{labels.collapsedContextThreshold.description}</p>
-        </div>
-        <div class="settings-control">
-          <input
-            min="0"
-            max="500"
-            type="number"
-            value={viewerSettings.collapsedContextThreshold}
-            on:input={(event) => updateViewerSettings({ collapsedContextThreshold: readNumber(event) })}
-          />
-        </div>
-      </div>
+      <NumberRow
+        {...labels.collapsedContextThreshold}
+        min={0} max={500}
+        value={viewerSettings.collapsedContextThreshold}
+        onChange={(value) => updateViewerSettings({ collapsedContextThreshold: value })}
+      />
 
-      <div class="settings-row">
-        <div class="settings-row-copy">
-          <strong>{labels.expansionLineCount.label}</strong>
-          <p>{labels.expansionLineCount.description}</p>
-        </div>
-        <div class="settings-control">
-          <input
-            min="1"
-            max="5000"
-            type="number"
-            value={viewerSettings.expansionLineCount}
-            on:input={(event) => updateViewerSettings({ expansionLineCount: readNumber(event) })}
-          />
-        </div>
-      </div>
+      <NumberRow
+        {...labels.expansionLineCount}
+        min={1} max={5000}
+        value={viewerSettings.expansionLineCount}
+        onChange={(value) => updateViewerSettings({ expansionLineCount: value })}
+      />
 
-      <label class="settings-row settings-row-interactive">
-        <div class="settings-row-copy">
-          <strong>{labels.stickyHeader.label}</strong>
-          <p>{labels.stickyHeader.description}</p>
-        </div>
-        <span class="settings-control">
-          <span class="settings-switch">
-            <input
-              checked={viewerSettings.stickyHeader}
-              role="switch"
-              type="checkbox"
-              on:change={() => updateViewerSettings({ stickyHeader: !viewerSettings.stickyHeader })}
-            />
-            <span aria-hidden="true" class="settings-switch-ui"></span>
-          </span>
-        </span>
-      </label>
+      <ToggleRow
+        {...labels.stickyHeader}
+        checked={viewerSettings.stickyHeader}
+        onToggle={() => updateViewerSettings({ stickyHeader: !viewerSettings.stickyHeader })}
+      />
     </div>
   </section>
 {/if}
@@ -178,104 +121,44 @@
 {#if activeSection === 'rendering'}
   <section class="settings-group compare-section-card">
     <div class="settings-group-grid">
-      <div class="settings-row">
-        <div class="settings-row-copy">
-          <strong>{labels.lineDiffType.label}</strong>
-          <p>{labels.lineDiffType.description}</p>
-        </div>
-        <div class="settings-control">
-          <Dropdown
-            ariaLabel={labels.lineDiffType.label}
-            options={lineDiffTypeOptions}
-            value={viewerSettings.lineDiffType}
-            onChange={(value) => updateViewerSettings({ lineDiffType: value as CompareViewerSettings['lineDiffType'] })}
-          />
-        </div>
-      </div>
+      <SelectRow
+        {...labels.lineDiffType}
+        options={lineDiffTypeOptions}
+        value={viewerSettings.lineDiffType}
+        onChange={(value) => updateViewerSettings({ lineDiffType: value as CompareViewerSettings['lineDiffType'] })}
+      />
 
-      <div class="settings-row">
-        <div class="settings-row-copy">
-          <strong>{labels.diffIndicators.label}</strong>
-          <p>{labels.diffIndicators.description}</p>
-        </div>
-        <div class="settings-control">
-          <Dropdown
-            ariaLabel={labels.diffIndicators.label}
-            options={diffIndicatorOptions}
-            value={viewerSettings.diffIndicators}
-            onChange={(value) => updateViewerSettings({ diffIndicators: value as CompareViewerSettings['diffIndicators'] })}
-          />
-        </div>
-      </div>
+      <SelectRow
+        {...labels.diffIndicators}
+        options={diffIndicatorOptions}
+        value={viewerSettings.diffIndicators}
+        onChange={(value) => updateViewerSettings({ diffIndicators: value as CompareViewerSettings['diffIndicators'] })}
+      />
 
-      <div class="settings-row">
-        <div class="settings-row-copy">
-          <strong>{labels.hunkSeparators.label}</strong>
-          <p>{labels.hunkSeparators.description}</p>
-        </div>
-        <div class="settings-control">
-          <Dropdown
-            ariaLabel={labels.hunkSeparators.label}
-            options={hunkSeparatorOptions}
-            value={viewerSettings.hunkSeparators}
-            onChange={(value) => updateViewerSettings({ hunkSeparators: value as CompareViewerSettings['hunkSeparators'] })}
-          />
-        </div>
-      </div>
+      <SelectRow
+        {...labels.hunkSeparators}
+        options={hunkSeparatorOptions}
+        value={viewerSettings.hunkSeparators}
+        onChange={(value) => updateViewerSettings({ hunkSeparators: value as CompareViewerSettings['hunkSeparators'] })}
+      />
 
-      <label class="settings-row settings-row-interactive">
-        <div class="settings-row-copy">
-          <strong>{labels.disableLineNumbers.label}</strong>
-          <p>{labels.disableLineNumbers.description}</p>
-        </div>
-        <span class="settings-control">
-          <span class="settings-switch">
-            <input
-              checked={!viewerSettings.disableLineNumbers}
-              role="switch"
-              type="checkbox"
-              on:change={() => updateViewerSettings({ disableLineNumbers: !viewerSettings.disableLineNumbers })}
-            />
-            <span aria-hidden="true" class="settings-switch-ui"></span>
-          </span>
-        </span>
-      </label>
+      <ToggleRow
+        {...labels.disableLineNumbers}
+        checked={!viewerSettings.disableLineNumbers}
+        onToggle={() => updateViewerSettings({ disableLineNumbers: !viewerSettings.disableLineNumbers })}
+      />
 
-      <label class="settings-row settings-row-interactive">
-        <div class="settings-row-copy">
-          <strong>{labels.disableFileHeader.label}</strong>
-          <p>{labels.disableFileHeader.description}</p>
-        </div>
-        <span class="settings-control">
-          <span class="settings-switch">
-            <input
-              checked={!viewerSettings.disableFileHeader}
-              role="switch"
-              type="checkbox"
-              on:change={() => updateViewerSettings({ disableFileHeader: !viewerSettings.disableFileHeader })}
-            />
-            <span aria-hidden="true" class="settings-switch-ui"></span>
-          </span>
-        </span>
-      </label>
+      <ToggleRow
+        {...labels.disableFileHeader}
+        checked={!viewerSettings.disableFileHeader}
+        onToggle={() => updateViewerSettings({ disableFileHeader: !viewerSettings.disableFileHeader })}
+      />
 
-      <label class="settings-row settings-row-interactive">
-        <div class="settings-row-copy">
-          <strong>{labels.disableBackground.label}</strong>
-          <p>{labels.disableBackground.description}</p>
-        </div>
-        <span class="settings-control">
-          <span class="settings-switch">
-            <input
-              checked={!viewerSettings.disableBackground}
-              role="switch"
-              type="checkbox"
-              on:change={() => updateViewerSettings({ disableBackground: !viewerSettings.disableBackground })}
-            />
-            <span aria-hidden="true" class="settings-switch-ui"></span>
-          </span>
-        </span>
-      </label>
+      <ToggleRow
+        {...labels.disableBackground}
+        checked={!viewerSettings.disableBackground}
+        onToggle={() => updateViewerSettings({ disableBackground: !viewerSettings.disableBackground })}
+      />
     </div>
   </section>
 {/if}
@@ -283,87 +166,39 @@
 {#if activeSection === 'syntax'}
   <section class="settings-group compare-section-card">
     <div class="settings-group-grid">
-      <label class="settings-row settings-row-interactive">
-        <div class="settings-row-copy">
-          <strong>{labels.useTokenTransformer.label}</strong>
-          <p>{labels.useTokenTransformer.description}</p>
-        </div>
-        <span class="settings-control">
-          <span class="settings-switch">
-            <input
-              checked={viewerSettings.syntaxMode === 'shiki'}
-              role="switch"
-              type="checkbox"
-              on:change={() => updateViewerSettings({ syntaxMode: viewerSettings.syntaxMode === 'shiki' ? 'plain' : 'shiki' })}
-            />
-            <span aria-hidden="true" class="settings-switch-ui"></span>
-          </span>
-        </span>
-      </label>
+      <ToggleRow
+        {...labels.useTokenTransformer}
+        checked={viewerSettings.syntaxMode === 'shiki'}
+        onToggle={() => updateViewerSettings({ syntaxMode: viewerSettings.syntaxMode === 'shiki' ? 'plain' : 'shiki' })}
+      />
 
-      <div class="settings-row">
-        <div class="settings-row-copy">
-          <strong>{labels.preferredHighlighter.label}</strong>
-          <p>{labels.preferredHighlighter.description}</p>
-        </div>
-        <div class="settings-control">
-          <Dropdown
-            ariaLabel={labels.preferredHighlighter.label}
-            options={highlighterOptions}
-            value={viewerSettings.preferredHighlighter}
-            onChange={(value) => updateViewerSettings({ preferredHighlighter: value as CompareViewerSettings['preferredHighlighter'] })}
-          />
-        </div>
-      </div>
+      <SelectRow
+        {...labels.preferredHighlighter}
+        options={highlighterOptions}
+        value={viewerSettings.preferredHighlighter}
+        onChange={(value) => updateViewerSettings({ preferredHighlighter: value as CompareViewerSettings['preferredHighlighter'] })}
+      />
 
+      <NumberRow
+        {...labels.tokenizeMaxLineLength}
+        min={0} max={20000}
+        value={viewerSettings.tokenizeMaxLineLength}
+        onChange={(value) => updateViewerSettings({ tokenizeMaxLineLength: value })}
+      />
 
-      <div class="settings-row">
-        <div class="settings-row-copy">
-          <strong>{labels.tokenizeMaxLineLength.label}</strong>
-          <p>{labels.tokenizeMaxLineLength.description}</p>
-        </div>
-        <div class="settings-control">
-          <input
-            min="0"
-            max="20000"
-            type="number"
-            value={viewerSettings.tokenizeMaxLineLength}
-            on:input={(event) => updateViewerSettings({ tokenizeMaxLineLength: readNumber(event) })}
-          />
-        </div>
-      </div>
+      <NumberRow
+        {...labels.tokenizeMaxLength}
+        min={0} max={1000000}
+        value={viewerSettings.tokenizeMaxLength}
+        onChange={(value) => updateViewerSettings({ tokenizeMaxLength: value })}
+      />
 
-      <div class="settings-row">
-        <div class="settings-row-copy">
-          <strong>{labels.tokenizeMaxLength.label}</strong>
-          <p>{labels.tokenizeMaxLength.description}</p>
-        </div>
-        <div class="settings-control">
-          <input
-            min="0"
-            max="1000000"
-            type="number"
-            value={viewerSettings.tokenizeMaxLength}
-            on:input={(event) => updateViewerSettings({ tokenizeMaxLength: readNumber(event) })}
-          />
-        </div>
-      </div>
-
-      <div class="settings-row">
-        <div class="settings-row-copy">
-          <strong>{labels.maxLineDiffLength.label}</strong>
-          <p>{labels.maxLineDiffLength.description}</p>
-        </div>
-        <div class="settings-control">
-          <input
-            min="0"
-            max="20000"
-            type="number"
-            value={viewerSettings.maxLineDiffLength}
-            on:input={(event) => updateViewerSettings({ maxLineDiffLength: readNumber(event) })}
-          />
-        </div>
-      </div>
+      <NumberRow
+        {...labels.maxLineDiffLength}
+        min={0} max={20000}
+        value={viewerSettings.maxLineDiffLength}
+        onChange={(value) => updateViewerSettings({ maxLineDiffLength: value })}
+      />
     </div>
   </section>
 {/if}
@@ -371,77 +206,30 @@
 {#if activeSection === 'mouse'}
   <section class="settings-group compare-section-card">
     <div class="settings-group-grid">
-      <div class="settings-row">
-        <div class="settings-row-copy">
-          <strong>{labels.lineHoverHighlight.label}</strong>
-          <p>{labels.lineHoverHighlight.description}</p>
-        </div>
-        <div class="settings-control">
-          <Dropdown
-            ariaLabel={labels.lineHoverHighlight.label}
-            options={lineHoverOptions}
-            value={viewerSettings.lineHoverHighlight}
-            onChange={(value) => updateViewerSettings({ lineHoverHighlight: value as CompareViewerSettings['lineHoverHighlight'] })}
-          />
-        </div>
-      </div>
+      <SelectRow
+        {...labels.lineHoverHighlight}
+        options={lineHoverOptions}
+        value={viewerSettings.lineHoverHighlight}
+        onChange={(value) => updateViewerSettings({ lineHoverHighlight: value as CompareViewerSettings['lineHoverHighlight'] })}
+      />
 
+      <ToggleRow
+        {...labels.tokenHover}
+        checked={viewerSettings.tokenHover}
+        onToggle={() => updateViewerSettings({ tokenHover: !viewerSettings.tokenHover })}
+      />
 
-      <label class="settings-row settings-row-interactive">
-        <div class="settings-row-copy">
-          <strong>{labels.tokenHover.label}</strong>
-          <p>{labels.tokenHover.description}</p>
-        </div>
-        <span class="settings-control">
-          <span class="settings-switch">
-            <input
-              checked={viewerSettings.tokenHover}
-              role="switch"
-              type="checkbox"
-              on:change={() => updateViewerSettings({ tokenHover: !viewerSettings.tokenHover })}
-            />
-            <span aria-hidden="true" class="settings-switch-ui"></span>
-          </span>
-        </span>
-      </label>
+      <ToggleRow
+        {...labels.enableGutterUtility}
+        checked={viewerSettings.enableGutterUtility}
+        onToggle={() => updateViewerSettings({ enableGutterUtility: !viewerSettings.enableGutterUtility })}
+      />
 
-      <label class="settings-row settings-row-interactive">
-        <div class="settings-row-copy">
-          <strong>{labels.enableGutterUtility.label}</strong>
-          <p>{labels.enableGutterUtility.description}</p>
-        </div>
-        <span class="settings-control">
-          <span class="settings-switch">
-            <input
-              checked={viewerSettings.enableGutterUtility}
-              role="switch"
-              type="checkbox"
-              on:change={() => updateViewerSettings({ enableGutterUtility: !viewerSettings.enableGutterUtility })}
-            />
-            <span aria-hidden="true" class="settings-switch-ui"></span>
-          </span>
-        </span>
-      </label>
-
-      <label class="settings-row settings-row-interactive">
-        <div class="settings-row-copy">
-          <strong>{labels.enableLineSelection.label}</strong>
-          <p>{labels.enableLineSelection.description}</p>
-        </div>
-        <span class="settings-control">
-          <span class="settings-switch">
-            <input
-              checked={viewerSettings.enableLineSelection}
-              role="switch"
-              type="checkbox"
-              on:change={() => updateViewerSettings({ enableLineSelection: !viewerSettings.enableLineSelection })}
-            />
-            <span aria-hidden="true" class="settings-switch-ui"></span>
-          </span>
-        </span>
-      </label>
-
-
+      <ToggleRow
+        {...labels.enableLineSelection}
+        checked={viewerSettings.enableLineSelection}
+        onToggle={() => updateViewerSettings({ enableLineSelection: !viewerSettings.enableLineSelection })}
+      />
     </div>
   </section>
 {/if}
