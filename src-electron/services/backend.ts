@@ -35,6 +35,7 @@ import type {
   ExternalDocumentChange,
 } from '../../src/lib/types'
 import compareWorkerPath from './providers/directory-compare-worker?modulePath'
+import { isRecord } from './type-guards'
 
 interface CompareServices {
   diffSessionService: import('./diff/diff-session-service').DiffSessionService
@@ -1252,8 +1253,4 @@ function readApplyGitWorkingTreeActionPayload(
 
 function isGitWorkingTreeReviewAction(value: unknown): value is GitWorkingTreeReviewAction {
   return value === 'stage' || value === 'unstage' || value === 'discard'
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
 }

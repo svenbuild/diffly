@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from 'node:crypto'
+import { randomUUID } from 'node:crypto'
 import type {
   CreateReviewThreadRequest,
   ReplyReviewThreadRequest,
@@ -10,6 +10,7 @@ import type {
   HunkFingerprint,
   ReviewDecisionStatus,
 } from '../../../src/lib/review-types'
+import { sha256 } from '../documents/document-revision'
 import type { DiffSessionService } from '../diff/diff-session-service'
 import { createReviewAnchor, relocateReviewAnchor } from './review-anchor'
 import { ReviewStore } from './review-store'
@@ -56,7 +57,7 @@ export class ReviewService {
     }
     return Object.fromEntries(this.sessions.listEntries(sessionId).map((entry) => [
       entry.id,
-      byIdentity.get(hash(JSON.stringify({ path: entry.path, oldPath: entry.oldPath ?? null }))) ?? {
+      byIdentity.get(sha256(JSON.stringify({ path: entry.path, oldPath: entry.oldPath ?? null }))) ?? {
         open: 0, resolved: 0, outdated: 0, total: 0,
       },
     ]))
@@ -244,12 +245,12 @@ export class ReviewService {
   }
 
   private compareIdentity(sessionId: string) {
-    return hash(JSON.stringify(this.sessions.getSource(sessionId)))
+    return sha256(JSON.stringify(this.sessions.getSource(sessionId)))
   }
 
   private entryIdentity(sessionId: string, entryId: string) {
     const entry = this.sessions.getEntry(sessionId, entryId)
-    return hash(JSON.stringify({ path: entry.path, oldPath: entry.oldPath ?? null }))
+    return sha256(JSON.stringify({ path: entry.path, oldPath: entry.oldPath ?? null }))
   }
 
   private requirePreferences() {
@@ -287,8 +288,8 @@ function reviewSide(
   const text = diff.text
   if (!text) throw new Error('Review comments require a text diff.')
   return side === 'deletions'
-    ? { contents: text.leftText, revision: text.leftSha256 ?? text.leftCacheKey ?? hash(text.leftText) }
-    : { contents: text.rightText, revision: text.rightSha256 ?? text.rightCacheKey ?? hash(text.rightText) }
+    ? { contents: text.leftText, revision: text.leftSha256 ?? text.leftCacheKey ?? sha256(text.leftText) }
+    : { contents: text.rightText, revision: text.rightSha256 ?? text.rightCacheKey ?? sha256(text.rightText) }
 }
 
 function createComment(author: ReviewAuthor, body: string, createdAt: string): ReviewComment {
@@ -320,10 +321,6 @@ function renderMarkdown(bundle: ReviewBundle) {
     }
   }
   return lines.join('\n')
-}
-
-function hash(value: string) {
-  return createHash('sha256').update(value).digest('hex')
 }
 
 function decisionKey(entryIdentity: string, fingerprint: HunkFingerprint, changeIndex: number | null) {

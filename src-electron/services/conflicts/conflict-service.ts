@@ -13,6 +13,7 @@ import { replaceFile } from '../atomic-file'
 import { encodeDocument, readMemoryDocument } from '../documents/document-reader'
 import { readGitObjectByOid } from '../git/git-object-store'
 import { runGit } from '../git/git-service'
+import { isNotFound } from '../type-guards'
 import { OperationJournal } from '../review/operation-journal'
 import { inferConflictKind, readUnmergedStages, type UnmergedStage } from './conflict-index'
 
@@ -206,7 +207,7 @@ async function readWorkingSnapshot(path: string): Promise<ConflictUndoData['work
     if (info.isSymbolicLink() || !info.isFile()) throw new Error('Conflict path is not a regular file.')
     return { exists: true, bytes: (await readFile(path)).toString('base64'), mode: info.mode }
   } catch (error) {
-    if (typeof error === 'object' && error !== null && 'code' in error && error.code === 'ENOENT') {
+    if (isNotFound(error)) {
       return { exists: false, bytes: '', mode: null }
     }
     throw error

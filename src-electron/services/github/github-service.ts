@@ -5,6 +5,7 @@ import type {
   GithubPullRequestMetadata,
   GithubPullRequestSource,
 } from '../../../src/lib/types'
+import { isRecord } from '../type-guards'
 
 // Unauthenticated GitHub REST client for public pull requests. No tokens are
 // read or stored; private repositories surface as not-found/forbidden errors.
@@ -423,8 +424,4 @@ function readNonNegativeInteger(value: unknown): number | null {
   return typeof value === 'number' && Number.isInteger(value) && value >= 0
     ? value
     : null
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
 }

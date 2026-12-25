@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto'
 import { rename, rm } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
+import { isNotFound } from './type-guards'
 
 export async function replaceFile(tempPath: string, filePath: string) {
   try {
@@ -42,8 +43,4 @@ function isWindowsReplaceError(error: unknown) {
 
   const code = 'code' in error ? error.code : null
   return code === 'EPERM' || code === 'EACCES' || code === 'EEXIST'
-}
-
-function isNotFound(error: unknown) {
-  return typeof error === 'object' && error !== null && 'code' in error && error.code === 'ENOENT'
 }
