@@ -98,6 +98,19 @@ describe('results of a git working tree', () => {
     expect(await search([all, match('unstaged', 'the auth line'), staged], new Map([[open.id, open]]))).toEqual([staged])
   })
 
+  it('does not join a line with the unsaved copy of an old version', async () => {
+    const all = match('all', 'the auth line')
+    const copy = {
+      id: 'copy', dirty: true, contents: '\n\nthe auth line',
+      document: {
+        displayPath: 'a.ts',
+        target: { kind: 'scratch', sourceSessionId: 'session', sourceEntryId: all.entryId, sourceSide: 'left' },
+      },
+    } as unknown as WorkspaceDocumentState
+    const results = await search([all], new Map([[copy.id, copy]]))
+    expect(results.map((result) => [result.side, result.target.kind])).toEqual([['left', 'scratch'], ['right', 'gitWorktree']])
+  })
+
   it('shows versions with different text, sides, lines or columns', async () => {
     const results = await search([
       match('all', 'the auth line'),

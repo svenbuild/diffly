@@ -362,7 +362,8 @@
     const match = matchInEntries(result, directoryEntries)
     const editing = $documentWorkspace.mode === 'edit'
     // The diff can show another version of the file, the editor opens exactly the one that was found.
-    const entry = directoryEntries.find((candidate) => candidate.diffEntryId === match.entryId) ??
+    const exact = directoryEntries.find((candidate) => candidate.diffEntryId === match.entryId)
+    const entry = exact ??
       (editing ? undefined : directoryEntries.find((candidate) => candidate.relativePath === match.path))
     if (entry && selectedRelativePath !== entry.relativePath) await selectEntry(entry)
     if (editing) {
@@ -373,9 +374,9 @@
         match.startColumn,
         match.endColumn,
       )
-    } else if (entry || directoryEntries.length === 0) {
+    } else if (exact || directoryEntries.length === 0) {
       window.dispatchEvent(new CustomEvent('diffly:scroll-to-diff-line', {
-        detail: { entryId: entry?.diffEntryId ?? match.entryId, side: match.side === 'left' ? 'deletions' : 'additions', lineNumber: match.lineNumber },
+        detail: { entryId: match.entryId, side: match.side === 'left' ? 'deletions' : 'additions', lineNumber: match.lineNumber },
       }))
     }
   }

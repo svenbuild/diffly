@@ -141,7 +141,7 @@ function draftMatches(query: ComparisonSearchQuery): SearchResult[] {
           entryId: targetEntryId(item.document.target),
           path: item.document.displayPath,
           target: item.document.target,
-          side: item.document.target.kind === 'local' ? item.document.target.side : 'right',
+          side: targetSide(item.document.target),
           lineNumber: index + 1,
           startColumn: range.startColumn,
           endColumn: range.endColumn,
@@ -151,6 +151,11 @@ function draftMatches(query: ComparisonSearchQuery): SearchResult[] {
     })
   }
   return results
+}
+
+function targetSide(target: DocumentTarget) {
+  if (target.kind === 'local') return target.side
+  return target.kind === 'scratch' ? target.sourceSide : 'right'
 }
 
 function targetEntryId(target: SearchMatch['target']) {
