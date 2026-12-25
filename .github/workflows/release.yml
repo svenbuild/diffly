@@ -28,8 +28,9 @@ jobs:
           - name: macOS
             os: macos-15-intel
             build-command: npx electron-builder --mac dmg zip --arm64 --publish always
+          # Not ubuntu-latest: the tools for the AppImage bring an old libm that programs of newer Ubuntu versions cannot use.
           - name: Linux
-            os: ubuntu-latest
+            os: ubuntu-24.04
             build-command: npx electron-builder --linux AppImage deb --publish always
 
     steps:
