@@ -311,6 +311,40 @@ describe('changes by other programs', () => {
     expect(state()).toMatchObject({ contents: 'typed and more', dirty: true })
     controller.dispose()
   })
+  it('do not undo typing while a save is running', async () => {
+    vi.stubGlobal('window', { setTimeout, clearTimeout })
+    let file = documentFor(target('first'))
+    let endSave!: () => void
+    const api = {
+      open: async () => file,
+      save: () => new Promise((resolve) => { endSave = () => resolve({ ok: true, value: { document: file } }) }),
+      saveDraft: async () => ({ id: 'draft' }), deleteDraft: async () => {},
+    } as unknown as ConstructorParameters<typeof DocumentController>[0]
+    const controller = new DocumentController(api)
+    const { id } = await controller.open(target('first'))
+    controller.updateContents(id, 'typed')
+    const saving = controller.save(id)
+    controller.updateContents(id, 'original')
+    // The watcher reports the file that Diffly itself has just written.
+    file = changed('typed')
+    await controller.handleExternalChange(target('first'))
+    endSave()
+    await saving
+    expect(get(documentWorkspace).documents.get(id)).toMatchObject({ contents: 'original', dirty: true, externalChanged: false })
+    controller.dispose()
+  })
+  it('are loaded in their newest version by "Reload from disk"', async () => {
+    const { controller, id, reads, state } = await openWithPendingRead()
+    controller.updateContents(id, 'typed')
+    const reloading = controller.reloadExternal(id)
+    const handling = controller.handleExternalChange(target('first'))
+    reads[1]!(changed('newest'))
+    await handling
+    reads[0]!(changed('older'))
+    await reloading
+    expect(state()).toMatchObject({ contents: 'newest', dirty: false })
+    controller.dispose()
+  })
   it('offer the newest version when the reads end out of order', async () => {
     const { controller, id, reads, state } = await openWithPendingRead()
     controller.updateContents(id, 'typed')
@@ -321,7 +355,7 @@ describe('changes by other programs', () => {
     expect(state()?.externalDocument?.contents).toBe('newest')
     controller.dispose()
   })
-  it('stay clean when they are loaded while a copy is saved', async () => {
+  it('are offered, not loaded, while a copy is saved', async () => {
     vi.stubGlobal('window', { setTimeout, clearTimeout })
     let endCopy!: () => void
     let file = documentFor(target('first'))
@@ -338,7 +372,8 @@ describe('changes by other programs', () => {
     endCopy()
     await copying
     expect(get(documentWorkspace).documents.get(id)).toMatchObject({
-      contents: 'foreign', document: { contents: 'foreign' }, dirty: false, saving: false,
+      contents: 'original', dirty: false, saving: false,
+      externalChanged: true, externalDocument: { contents: 'foreign' },
     })
     controller.dispose()
   })

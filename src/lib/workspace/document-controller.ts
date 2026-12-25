@@ -206,7 +206,7 @@ export class DocumentController {
           const item = state.documents.get(id)
           if (!item) return state
           const documents = new Map(state.documents)
-          documents.set(id, item.document !== current.document ? { ...item, saving: false } : {
+          documents.set(id, {
             ...item,
             document: { ...item.document, contents: current.contents, format: current.format },
             dirty: item.contents !== current.contents || !formatsEqual(item.format, current.format),
@@ -322,7 +322,7 @@ export class DocumentController {
     // A save ended during the read, so the read may hold the text from before it.
     if (latest.document !== current.document) return this.handleExternalChange(target)
     if (externalDocument && revisionsEqual(externalDocument.revision, latest.document.revision)) return
-    if (externalDocument && !latest.dirty) this.replaceExternal(id, externalDocument)
+    if (externalDocument && !latest.dirty && !latest.saving) this.replaceExternal(id, externalDocument)
     else this.patch(id, { externalChanged: true, externalDocument })
   }
 
@@ -334,7 +334,7 @@ export class DocumentController {
     // Text typed or saved during the read was not part of the user's confirmation.
     if (latest?.contents !== current.contents || latest.document !== current.document) return
     this.drafts.discard(id)
-    this.replaceExternal(id, document)
+    this.replaceExternal(id, latest.externalDocument ?? document)
   }
 
   focusMatch(target: DocumentTarget, lineNumber: number, startColumn: number, endColumn: number) {
