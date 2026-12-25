@@ -260,10 +260,6 @@ export class LocalProvider implements DiffSessionProvider {
     return openLocalCompareItem(leftBase, rightBase, relativePath, options)
   }
 
-  clearDirectoryCompareCache() {
-    this.directoryCache.clear()
-    this.finishedCompare = null
-  }
 
   // The renderer opens a session right after its compare job has finished.
   // That session gets the entries of the job instead of a second full scan.

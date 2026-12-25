@@ -2,12 +2,8 @@ import type {
   ApplyFileChangePayload,
   ApplyGitWorkingTreeActionPayload,
   CompareOptions,
-  CompareResponse,
   CreateDiffSessionResponse,
-  DiffEntry,
-  DiffEntryFilter,
   DiffSource,
-  FileDiffResult,
   GithubPullRequestMetadata,
   GitRefValidation,
   GitRefsResponse,
@@ -106,16 +102,6 @@ export const downloadUpdate = (channel: UpdateChannel) =>
 export const installUpdate = (channel: UpdateChannel) =>
   window.diffly.installUpdate(channel)
 
-export const comparePaths = (
-  leftPath: string,
-  rightPath: string,
-  mode: 'file' | 'directory',
-  options: CompareOptions,
-) =>
-  window.diffly
-    .comparePaths(leftPath, rightPath, mode, options)
-    .then(normalizeCompareResponse)
-
 export const startDirectoryCompare = (
   leftPath: string,
   rightPath: string,
@@ -135,9 +121,7 @@ export const openCompareItem = (
   relativePath: string,
   options: CompareOptions,
 ) =>
-  window.diffly
-    .openCompareItem(leftBase, rightBase, relativePath, options)
-    .then(normalizeFileDiffResult)
+  window.diffly.openCompareItem(leftBase, rightBase, relativePath, options)
 
 export const createDiffSession = (
   source: DiffSource,
@@ -145,20 +129,12 @@ export const createDiffSession = (
 ): Promise<CreateDiffSessionResponse> =>
   window.diffly.createDiffSession(source, options)
 
-export const listDiffEntries = (
-  sessionId: string,
-  filter?: DiffEntryFilter,
-): Promise<DiffEntry[]> =>
-  window.diffly.listDiffEntries(sessionId, filter)
-
 export const openDiffEntry = (
   sessionId: string,
   entryId: string,
   options: CompareOptions,
 ) =>
-  window.diffly
-    .openDiffEntry(sessionId, entryId, options)
-    .then(normalizeFileDiffResult)
+  window.diffly.openDiffEntry(sessionId, entryId, options)
 
 export const refreshDiffSession = (sessionId: string): Promise<CreateDiffSessionResponse> =>
   window.diffly.refreshDiffSession(sessionId)
@@ -363,19 +339,4 @@ export const getGitReviewApi = (): GitReviewApi | null => {
     applyGitWorkingTreeAction: (payload: ApplyGitWorkingTreeActionPayload) =>
       bridge.applyGitWorkingTreeAction!(payload),
   }
-}
-
-function normalizeCompareResponse(response: CompareResponse): CompareResponse {
-  if (response.kind === 'file') {
-    return {
-      ...response,
-      result: normalizeFileDiffResult(response.result),
-    }
-  }
-
-  return response
-}
-
-function normalizeFileDiffResult(result: FileDiffResult): FileDiffResult {
-  return result
 }

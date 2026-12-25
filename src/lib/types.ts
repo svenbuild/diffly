@@ -241,10 +241,6 @@ export interface DiffEntry {
   capabilities: DiffEntryCapabilities
 }
 
-export interface DiffEntryFilter {
-  scope?: GitWorkingTreeScope
-  search?: string
-}
 
 export interface CreateDiffSessionResponse {
   sessionId: string

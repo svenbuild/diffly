@@ -2,10 +2,7 @@ import type {
   ApplyFileChangePayload,
   ApplyGitWorkingTreeActionPayload,
   CompareOptions,
-  CompareResponse,
   CreateDiffSessionResponse,
-  DiffEntry,
-  DiffEntryFilter,
   DiffSource,
   DirectoryListing,
   ExplorerEntry,
@@ -64,7 +61,7 @@ declare global {
   interface Window {
     __difflyStartupProfile?: import('./lib/app/startup-profile').StartupProfileSnapshot
     diffly: {
-      clipboard: { readText(): Promise<string>; writeText(text: string): Promise<void> }
+      clipboard: { readText(): Promise<string> }
       choosePath(kind: PathKind): Promise<string | null>
       getPathForFile(file: File): string
       openExternal(url: string): Promise<void>
@@ -94,12 +91,6 @@ declare global {
       checkForUpdates(channel: UpdateChannel): Promise<UpdateCheckResult>
       downloadUpdate(channel: UpdateChannel): Promise<UpdateActionResult>
       installUpdate(channel: UpdateChannel): Promise<UpdateActionResult>
-      comparePaths(
-        leftPath: string,
-        rightPath: string,
-        mode: 'file' | 'directory',
-        options: CompareOptions,
-      ): Promise<CompareResponse>
       startDirectoryCompare(
         leftPath: string,
         rightPath: string,
@@ -117,10 +108,6 @@ declare global {
         source: DiffSource,
         options: CompareOptions,
       ): Promise<CreateDiffSessionResponse>
-      listDiffEntries(
-        sessionId: string,
-        filter?: DiffEntryFilter,
-      ): Promise<DiffEntry[]>
       openDiffEntry(
         sessionId: string,
         entryId: string,

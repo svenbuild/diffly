@@ -4,7 +4,6 @@ import type {
   CompareOptions,
   CreateDiffSessionResponse,
   DiffEntry,
-  DiffEntryFilter,
   DiffSource,
   FileDiffResult,
   GitWorkingTreeReviewAction,
@@ -95,10 +94,6 @@ export class DiffSessionService {
     return toCreateDiffSessionResponse(session)
   }
 
-  listEntries(sessionId: string, filter?: DiffEntryFilter): DiffEntry[] {
-    const session = this.getSession(sessionId)
-    return session.entries.filter((entry) => matchesDiffEntryFilter(entry, filter))
-  }
 
   getProviderEntry(sessionId: string, entryId: string) {
     const entry = this.getSession(sessionId).entryData.get(entryId)
@@ -115,6 +110,10 @@ export class DiffSessionService {
     const entry = session.entries.find((item) => item.id === entryId)
     if (!entry) throw new Error('Diff entry was not found.')
     return entry
+  }
+
+  listEntries(sessionId: string): DiffEntry[] {
+    return this.getSession(sessionId).entries
   }
 
   listSearchDocuments(sessionId: string): SearchDocumentDescriptor[] {
@@ -290,26 +289,6 @@ function createUnsupportedProvider(message: string): DiffSessionProvider {
   }
 }
 
-function matchesDiffEntryFilter(entry: DiffEntry, filter?: DiffEntryFilter) {
-  if (!filter) {
-    return true
-  }
-
-  if (filter.scope && entry.scope !== filter.scope) {
-    return false
-  }
-
-  const search = filter.search?.trim().toLowerCase()
-  if (!search) {
-    return true
-  }
-
-  return [
-    entry.displayPath,
-    entry.path,
-    entry.oldPath ?? '',
-  ].some((value) => value.toLowerCase().includes(search))
-}
 
 function toCreateDiffSessionResponse(session: DiffSessionRecord): CreateDiffSessionResponse {
   return {

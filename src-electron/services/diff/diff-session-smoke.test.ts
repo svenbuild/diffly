@@ -96,10 +96,11 @@ describe('git compare flow', () => {
     const service = createService()
     const session = await service.create(gitWorkingTreeSource(repoPath), options)
 
-    const all = service.listEntries(session.sessionId, { scope: 'all' })
-    const staged = service.listEntries(session.sessionId, { scope: 'staged' })
-    const unstaged = service.listEntries(session.sessionId, { scope: 'unstaged' })
-    const untracked = service.listEntries(session.sessionId, { scope: 'untracked' })
+    const entries = service.listEntries(session.sessionId)
+    const all = entries.filter((entry) => entry.scope === 'all')
+    const staged = entries.filter((entry) => entry.scope === 'staged')
+    const unstaged = entries.filter((entry) => entry.scope === 'unstaged')
+    const untracked = entries.filter((entry) => entry.scope === 'untracked')
 
     expect(all.map((entry) => entry.path).sort()).toEqual(['both.txt', 'new.txt'])
     expect(staged.map((entry) => entry.path)).toEqual(['both.txt'])
