@@ -223,8 +223,9 @@ async function restoreWorkingFile(data: ConflictUndoData) {
 }
 
 async function restoreIndex(data: ConflictUndoData) {
-  await runGit(data.repositoryRoot, ['update-index', '--force-remove', '--', data.path], { allowNonZeroExit: true })
-  const indexInfo = data.stages.map((stage) =>
+  // Mode 0 removes the resolved entry. One call, so a lock cannot come in between.
+  const removal = `0 ${'0'.repeat(data.stages[0]?.oid.length ?? 40)}\t${data.path}\n`
+  const indexInfo = removal + data.stages.map((stage) =>
     `${stage.mode.toString(8)} ${stage.oid} ${stage.stage}\t${data.path}\n`
   ).join('')
   await runGit(data.repositoryRoot, ['update-index', '--index-info'], { stdin: indexInfo })

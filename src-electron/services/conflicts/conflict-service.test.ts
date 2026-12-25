@@ -1,7 +1,7 @@
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { DiffSource } from '../../../src/lib/types'
 import { DiffSessionService } from '../diff/diff-session-service'
 import { runGit } from '../git/git-service'
@@ -9,6 +9,18 @@ import { GitProvider } from '../providers/git-provider'
 import { LocalProvider } from '../providers/local-provider'
 import { OperationJournal } from '../review/operation-journal'
 import { ConflictService } from './conflict-service'
+
+const git = vi.hoisted(() => ({ calls: [] as string[][] }))
+vi.mock('../git/git-service', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../git/git-service')>()
+  return {
+    ...actual,
+    runGit: (...args: Parameters<typeof actual.runGit>) => {
+      git.calls.push(args[1])
+      return actual.runGit(...args)
+    },
+  }
+})
 
 describe('ConflictService integration', () => {
   let root: string
@@ -112,6 +124,25 @@ describe('ConflictService integration', () => {
     await expect(service.undoResolution(session.sessionId)).rejects.toThrow()
 
     expect(await readFile(path, 'utf8')).toBe('edited after resolving\n')
+  })
+
+  it('restores the index in one step', async () => {
+    const { session, entry } = await openConflict()
+    const service = new ConflictService(sessions!, new OperationJournal(join(root, '.journal')))
+    const conflict = await service.open(session.sessionId, entry!.id)
+    await service.resolve({
+      sessionId: session.sessionId,
+      entryId: entry!.id,
+      expectedRevision: conflict.revision,
+      resolution: { kind: 'side', side: 'current' },
+    })
+    git.calls.length = 0
+
+    await service.undoResolution(session.sessionId)
+
+    // A lock between two writes would leave the index without the file.
+    expect(git.calls.filter(([command]) => command === 'update-index')).toHaveLength(1)
+    expect((await runGit(root, ['ls-files', '--unmerged'])).stdout.trim().split('\n')).toHaveLength(3)
   })
 
   async function openConflict() {
