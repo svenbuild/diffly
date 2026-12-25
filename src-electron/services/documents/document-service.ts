@@ -79,7 +79,7 @@ export class DocumentService {
         }
         return { ok: true, value: saved }
       } catch (error) {
-        const stillChanged = await this.rollbackSavedDocuments(originals, saved)
+        const stillChanged = await this.rollbackSavedDocuments(originals, saved, request.documents)
         if (stillChanged.length > 0) {
           throw new Error(
             `Save failed: ${error instanceof Error ? error.message : String(error)} These files were already saved and could not be put back: ${stillChanged.join(', ')}`,
@@ -95,12 +95,18 @@ export class DocumentService {
   private async rollbackSavedDocuments(
     originals: EditableDocument[],
     saved: EditableDocument[],
+    requests: SaveDocumentRequest[],
   ) {
     const stillChanged: string[] = []
     for (let index = saved.length - 1; index >= 0; index -= 1) {
       const original = originals[index]
       const current = saved[index]
       if (!original || !current || original.target.kind === 'scratch') continue
+      // Another program can write between the save and the read that follows it.
+      if (plainText(current.contents) !== plainText(requests[index]!.contents)) {
+        stillChanged.push(original.displayPath)
+        continue
+      }
       try {
         await this.diffSessions.saveDocument({
           target: original.target,
@@ -120,6 +126,11 @@ export class DocumentService {
     this.mutationQueue = result.catch(() => undefined)
     return result
   }
+}
+
+/** Without the parts that the chosen file format decides: line endings and the last line break. */
+function plainText(contents: string) {
+  return contents.replace(/\r\n?/g, '\n').replace(/\n+$/, '')
 }
 
 function toMutationError(error: unknown): MutationError {
