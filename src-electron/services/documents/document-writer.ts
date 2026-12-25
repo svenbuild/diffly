@@ -6,7 +6,7 @@ import type {
   DocumentRevision,
 } from '../../../src/lib/workspace-types'
 import { replaceFile } from '../atomic-file'
-import { encodeDocument, hasTrailingNewline, readLocalDocument } from './document-reader'
+import { encodeDocument, hasMixedLineEndings, hasTrailingNewline, readLocalDocument } from './document-reader'
 import { revisionsEqual, sha256 } from './document-revision'
 
 export class StaleDocumentError extends Error {
@@ -18,7 +18,7 @@ export class StaleDocumentError extends Error {
   }
 }
 
-export function formatForSaving(
+function formatForSaving(
   original: DocumentFormat,
   requested: Partial<DocumentFormat> | undefined,
   contents: string,
@@ -28,6 +28,17 @@ export function formatForSaving(
     ...requested,
     hasTrailingNewline: requested?.hasTrailingNewline ?? hasTrailingNewline(contents),
   }
+}
+
+/** The bytes to save. The editor keeps every line ending of the file, so only a file with one kind is unified. */
+export function encodeForSaving(
+  original: { contents: string; format: DocumentFormat },
+  requested: Partial<DocumentFormat> | undefined,
+  contents: string,
+) {
+  const format = formatForSaving(original.format, requested, contents)
+  const keepLineEndings = format.lineEnding === original.format.lineEnding && hasMixedLineEndings(original.contents)
+  return { format, bytes: encodeDocument(contents, format, keepLineEndings) }
 }
 
 export async function writeLocalDocument(input: {
@@ -53,8 +64,9 @@ export async function writeLocalDocument(input: {
     throw new StaleDocumentError(current.revision)
   }
 
-  const format = formatForSaving(input.originalFormat, input.format, input.contents)
-  const bytes = encodeDocument(input.contents, format)
+  const { format, bytes } = encodeForSaving(
+    { contents: current.contents, format: input.originalFormat }, input.format, input.contents,
+  )
   const tempPath = join(
     dirname(input.path),
     `.diffly-save-${process.pid}-${randomBytes(8).toString('hex')}.tmp`,
@@ -100,7 +112,7 @@ export async function assertRegularNonSymlink(path: string) {
 }
 
 export async function writeDocumentAs(path: string, contents: string, format: DocumentFormat) {
-  const bytes = encodeDocument(contents, format)
+  const bytes = encodeDocument(contents, format, hasMixedLineEndings(contents))
   const tempPath = join(dirname(path), `.diffly-export-${process.pid}-${randomBytes(8).toString('hex')}.tmp`)
   let handle: Awaited<ReturnType<typeof open>> | null = null
   try {

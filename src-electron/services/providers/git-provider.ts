@@ -43,15 +43,13 @@ import {
 } from '../diff/capabilities'
 import {
   decodeDocument,
-  encodeDocument,
-  hasTrailingNewline,
   readLocalDocument,
   NotARegularFileError,
   readLocalDocumentText,
   readMemoryDocument,
 } from '../documents/document-reader'
 import { revisionsEqual, sha256 } from '../documents/document-revision'
-import { StaleDocumentError, writeLocalDocument } from '../documents/document-writer'
+import { encodeForSaving, StaleDocumentError, writeLocalDocument } from '../documents/document-writer'
 import { readUnmergedStages, type UnmergedStage } from '../conflicts/conflict-index'
 import { fileContentsCache } from '../file-contents-cache'
 
@@ -489,12 +487,7 @@ async function saveGitDocument(
   if (!request.overwrite && !revisionsEqual(current.revision, request.expectedRevision)) {
     throw new StaleDocumentError(current.revision)
   }
-  const format = {
-    ...current.format,
-    ...request.format,
-    hasTrailingNewline: request.format?.hasTrailingNewline ?? hasTrailingNewline(request.contents),
-  }
-  const bytes = encodeDocument(request.contents, format)
+  const { bytes } = encodeForSaving(current, request.format, request.contents)
   const hashed = await runGit(entry.repositoryRoot, ['hash-object', '-w', '--stdin'], {
     ...GIT_ENTRY_OPTIONS,
     stdin: bytes,

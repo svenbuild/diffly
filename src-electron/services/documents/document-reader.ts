@@ -185,11 +185,9 @@ export function decodeDocument(bytes: Uint8Array): {
   }
 }
 
-export function encodeDocument(contents: string, format: DocumentFormat): Uint8Array {
-  const normalized = normalizeLineEndings(
-    setTrailingNewline(contents, format.hasTrailingNewline),
-    format.lineEnding,
-  )
+export function encodeDocument(contents: string, format: DocumentFormat, keepLineEndings = false): Uint8Array {
+  const text = setTrailingNewline(contents, format.hasTrailingNewline)
+  const normalized = keepLineEndings ? text : normalizeLineEndings(text, format.lineEnding)
 
   switch (format.encoding) {
     case 'utf8':
@@ -271,6 +269,12 @@ export function detectLineEnding(contents: string): DocumentFormat['lineEnding']
   if (crlf >= lf && crlf >= cr && crlf > 0) return 'crlf'
   if (cr > lf && cr > 0) return 'cr'
   return 'lf'
+}
+
+export function hasMixedLineEndings(contents: string) {
+  const first = /\r\n|\r|\n/.exec(contents)?.[0]
+  if (!first) return false
+  return (first === '\r\n' ? /(?<!\r)\n|\r(?!\n)/ : first === '\n' ? /\r/ : /\n/).test(contents)
 }
 
 export function hasTrailingNewline(contents: string) {

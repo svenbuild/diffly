@@ -7,9 +7,9 @@ import type {
   SaveDocumentsRequest,
 } from '../../../src/lib/workspace-types'
 import { documentTargetSessionId, type DiffSessionService } from '../diff/diff-session-service'
-import { encodeDocument, UnsupportedDocumentEncodingError } from './document-reader'
+import { UnsupportedDocumentEncodingError } from './document-reader'
 import { revisionsEqual, sha256 } from './document-revision'
-import { formatForSaving, StaleDocumentError } from './document-writer'
+import { encodeForSaving, StaleDocumentError } from './document-writer'
 import type { DocumentWatchService } from './document-watch-service'
 
 export class DocumentService {
@@ -105,7 +105,7 @@ export class DocumentService {
       if (!original || !current || original.target.kind === 'scratch') continue
       // Another program can write between the save and the read that follows it.
       const { contents, format } = requests[index]!
-      const written = encodeDocument(contents, formatForSaving(original.format, format, contents))
+      const written = encodeForSaving(original, format, contents).bytes
       if (current.revision.sha256 !== sha256(written)) {
         stillChanged.push(original.displayPath)
         continue

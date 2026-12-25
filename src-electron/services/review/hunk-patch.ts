@@ -67,27 +67,9 @@ export function applySelectedHunks(
   selections: PartialChangeSelection[],
   direction: 'forward' | 'reverse',
 ) {
-  const parsed = parseSingleFilePatch(patch)
-  const hunks = selectHunks(parsed.hunks, selections, direction)
-  const eol = contents.includes('\r\n') ? '\r\n' : contents.includes('\r') ? '\r' : '\n'
-  const trailing = /(?:\r\n|\r|\n)$/.test(contents)
-  const source = contents.split(/\r\n|\r|\n/)
-  if (trailing) source.pop()
-  let offset = 0
-
-  for (const hunk of hunks) {
-    const before = hunk.lines.filter((line) => line[0] !== '+').map(stripPrefix)
-    const after = hunk.lines.filter((line) => line[0] !== '-').map(stripPrefix)
-    const expected = direction === 'forward' ? before : after
-    const replacement = direction === 'forward' ? after : before
-    const start = (direction === 'forward' ? hunk.oldStart : hunk.newStart) - 1 + offset
-    if (start < 0 || !arraysEqual(source.slice(start, start + expected.length), expected)) {
-      throw new Error('PATCH_DOES_NOT_APPLY')
-    }
-    source.splice(start, expected.length, ...replacement)
-    offset += replacement.length - expected.length
-  }
-  return source.join(eol) + (trailing ? eol : '')
+  const hunks = selectHunks(parseSingleFilePatch(patch).hunks, selections, direction)
+  const removed = direction === 'forward' ? '-' : '+'
+  return replaceHunks(contents, hunks, direction, (line) => line[0] !== removed)
 }
 
 export function applySelectedHunksBoth(
@@ -96,27 +78,44 @@ export function applySelectedHunksBoth(
   selections: PartialChangeSelection[],
   targetSide: 'left' | 'right',
 ) {
-  const parsed = parseSingleFilePatch(patch)
-  const hunks = selectHunks(parsed.hunks, selections, targetSide === 'left' ? 'forward' : 'reverse')
+  const direction = targetSide === 'left' ? 'forward' : 'reverse'
+  const hunks = selectHunks(parseSingleFilePatch(patch).hunks, selections, direction)
+  return replaceHunks(contents, hunks, direction, () => true)
+}
+
+/** Lines that stay keep their own line ending, new ones get that of the file. */
+function replaceHunks(
+  contents: string,
+  hunks: ParsedHunk[],
+  direction: 'forward' | 'reverse',
+  isKept: (line: string) => boolean,
+) {
   const eol = contents.includes('\r\n') ? '\r\n' : contents.includes('\r') ? '\r' : '\n'
-  const trailing = /(?:\r\n|\r|\n)$/.test(contents)
+  const eols: string[] = contents.match(/\r\n|\r|\n/g) ?? []
   const source = contents.split(/\r\n|\r|\n/)
+  const trailing = source.at(-1) === '' && eols.length > 0
   if (trailing) source.pop()
+  const added = direction === 'forward' ? '+' : '-'
   let offset = 0
 
   for (const hunk of hunks) {
-    const before = hunk.lines.filter((line) => line[0] !== '+').map(stripPrefix)
-    const after = hunk.lines.filter((line) => line[0] !== '-').map(stripPrefix)
-    const expected = targetSide === 'left' ? before : after
-    const combined = hunk.lines.filter((line) => !line.startsWith('\\')).map(stripPrefix)
-    const start = (targetSide === 'left' ? hunk.oldStart : hunk.newStart) - 1 + offset
+    const lines = hunk.lines.filter((line) => !line.startsWith('\\'))
+    const expected = lines.filter((line) => line[0] !== added).map(stripPrefix)
+    const start = (direction === 'forward' ? hunk.oldStart : hunk.newStart) - 1 + offset
     if (start < 0 || !arraysEqual(source.slice(start, start + expected.length), expected)) {
       throw new Error('PATCH_DOES_NOT_APPLY')
     }
-    source.splice(start, expected.length, ...combined)
-    offset += combined.length - expected.length
+    let next = start
+    const replacement = lines.flatMap((line) => {
+      const own = line[0] === added ? undefined : eols[next++]
+      return isKept(line) ? [{ text: stripPrefix(line), eol: own ?? eol }] : []
+    })
+    source.splice(start, expected.length, ...replacement.map((line) => line.text))
+    eols.splice(start, expected.length, ...replacement.map((line) => line.eol))
+    offset += replacement.length - expected.length
   }
-  return source.join(eol) + (trailing ? eol : '')
+  const last = source.length - 1
+  return source.map((line, index) => index < last || trailing ? line + (eols[index] ?? eol) : line).join('')
 }
 
 export function fingerprintHunk(hunk: Omit<ParsedHunk, 'fingerprint'>): HunkFingerprint {

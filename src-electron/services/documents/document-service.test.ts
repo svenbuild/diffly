@@ -300,6 +300,7 @@ describe('DocumentService watches', () => {
 
     await expect(writeDocumentAs(path, 'mine\n', format)).rejects.toThrow('changed outside Diffly')
     expect((await writeDocumentAs(path, 'mine\n', format)).contents).toBe('mine\n')
+    expect((await writeDocumentAs(path, 'a\r\nb\n', format)).contents).toBe('a\r\nb\n')
   })
 
   it('keeps mixed line endings on save, and unifies foreign ones in other files', async () => {
