@@ -36,8 +36,9 @@ const DICTIONARIES: Record<string, TokenDictionary> = {
   go: goTokens,
 }
 
-export function hasTokenDictionary(language: string | null | undefined): boolean {
-  return Boolean(language && DICTIONARIES[language])
+// A plain property read would also find members of every object, such as `constructor`.
+function own<T>(record: Record<string, T>, key: string): T | undefined {
+  return Object.hasOwn(record, key) ? record[key] : undefined
 }
 
 export function lookupToken(
@@ -48,7 +49,7 @@ export function lookupToken(
     return null
   }
 
-  const dictionary = DICTIONARIES[language]
+  const dictionary = own(DICTIONARIES, language)
   if (!dictionary) {
     return null
   }
@@ -58,7 +59,7 @@ export function lookupToken(
     return null
   }
 
-  const direct = dictionary[key]
+  const direct = own(dictionary, key)
   if (direct) {
     return direct
   }
@@ -67,9 +68,7 @@ export function lookupToken(
   // fall back to a case-insensitive match there (e.g. `@Media`, `DISPLAY`).
   if (language === 'css') {
     const lower = key.toLowerCase()
-    if (lower !== key && dictionary[lower]) {
-      return dictionary[lower]
-    }
+    return own(dictionary, lower) ?? null
   }
 
   return null
