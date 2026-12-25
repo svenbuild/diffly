@@ -339,6 +339,51 @@ test('compares many files and edits the end of a large file', async () => {
     .toBe(`${rightText.trimEnd()}// the end`)
 })
 
+for (const [name, late] of [
+  ['keeps the caret of a jump in a large file when the browser reports its old one late', true],
+  ['follows the caret of the browser after a jump in a large file', false],
+] as const) {
+  test(name, async () => {
+    const lines = Array.from({ length: 3000 }, (_, index) => `const value${index} = ${index}`)
+    await writeFile(join(left, 'app.ts'), lines.join('\n'))
+    await writeFile(join(right, 'app.ts'), lines.join('\n').replace('= 1500', '= 0'))
+    await reloadPage()
+    await page.getByRole('button', { name: 'Edit', exact: true }).click()
+    const host = page.locator('.workspace-editor-host')
+    const caret = host.locator('[data-caret]')
+    await expect(caret).toBeVisible()
+    // The editor ignores the browser for two frames after it takes the focus or renders.
+    const passFrames = () => page.evaluate(async () => {
+      for (let frame = 0; frame < 5; frame += 1) await new Promise(requestAnimationFrame)
+    })
+    await passFrames()
+    if (late) {
+      // On a slow machine the event for the first line comes only after the jump.
+      await page.evaluate(() => window.addEventListener('keydown', ({ key }) => {
+        if (key === 'End' || key === 'ArrowDown') document.dispatchEvent(new Event('selectionchange'))
+      }))
+    }
+    await page.keyboard.press(editorEndShortcut)
+    await expect(host.getByText('const value2999 = 2999').first()).toBeVisible()
+    if (!late) {
+      await expect(caret).toBeInViewport()
+      await host.evaluate((element) => { element.scrollTop = 0 })
+      await expect(caret).toHaveCount(0)
+      await passFrames()
+      await host.evaluate((element) => {
+        const root = element.querySelector('diffs-container')!.shadowRoot as ShadowRoot & { getSelection(): Selection }
+        const row = root.querySelector('[contenteditable="true"] [data-line="3"]')!
+        root.getSelection().collapse(document.createTreeWalker(row, NodeFilter.SHOW_TEXT).nextNode(), 0)
+      })
+    }
+    await expect(caret).toBeInViewport()
+    await page.keyboard.type('/*x*/')
+    await page.getByRole('button', { name: 'Save', exact: true }).click()
+    await expect.poll(async () => (await readFile(join(right, 'app.ts'), 'utf8')).split('\n').findIndex(line => line.includes('/*x*/')))
+      .toBe(late ? 2999 : 2)
+  })
+}
+
 test('selects lines of a large file that are far apart', async () => {
   await page.evaluate(() => window.diffly.workspaceLifecycle.respondToClose(true)).catch(() => undefined)
   await app.close().catch(() => undefined)

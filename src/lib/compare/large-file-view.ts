@@ -22,6 +22,8 @@ const overscrollPx = () => Math.max(1000, window.innerHeight)
 // How far a plain caret keeps its row rendered, so that scrolling and then
 // Shift+clicking still selects everything in between.
 const CARET_KEEP_DISTANCE_PX = 20_000
+// In so many frames the editor has long drawn its caret after a jump.
+const JUMP_FRAMES = 30
 const TAB_SIZE = 2
 
 export function isLargeFile(...texts: string[]) {
@@ -167,7 +169,7 @@ export function createLargeEditorDiff(
   beforeRender(fileDiff)
   fileDiff.render({ oldFile: baseline, newFile: file, fileDiff: parsed, fileContainer: container })
   const releaseSelection = keepSelectionRendered(host, container, virtualizer, fileDiff)
-  const { select, dispose: releaseEditorSelection } = createEditorSelection(host, editor, container)
+  const { select, dispose: releaseEditorSelection } = createEditorSelection(host, editor, container, fileDiff)
   const releasePageKeys = handlePageKeys(host, editor, container, fileDiff, select)
   return {
     fileDiff,
@@ -187,7 +189,12 @@ type SelectInEditor = (anchor: Position, focus: Position) => void
  * Selects in the document of the editor, whichever rows are rendered. The browser
  * can only select from a rendered row, and renders while scrolling disturb it.
  */
-function createEditorSelection(host: HTMLElement, editor: Editor<undefined>, container: HTMLElement) {
+function createEditorSelection(
+  host: HTMLElement,
+  editor: Editor<undefined>,
+  container: HTMLElement,
+  fileDiff: VirtualizedFileDiff<undefined>,
+) {
   // The start of the selection that the pressed mouse button makes.
   let anchor: Position | null = null
   let extending = false
@@ -198,6 +205,9 @@ function createEditorSelection(host: HTMLElement, editor: Editor<undefined>, con
   let scrollFrame = 0
   let releaseFrame = 0
   let unknownToBrowser = false
+  let jumpFramesLeft = 0
+  let jumpFrame = 0
+  let beforeInput: ReturnType<typeof readView> | null = null
 
   function select(start: Position, end: Position) {
     const order = end.line - start.line || end.character - start.character
@@ -238,7 +248,52 @@ function createEditorSelection(host: HTMLElement, editor: Editor<undefined>, con
     }
   }
 
+  /** Whether the editor still has to draw its caret, although the line can have a row. */
+  function caretIsMissing() {
+    const selection = container.shadowRoot!.querySelector('[data-caret]') ? undefined : editor.getState().selections?.at(-1)
+    if (!selection) {
+      return false
+    }
+    const { line } = selection.direction === -1 ? selection.start : selection.end
+    // The empty line after a final line break never has a row.
+    return fileDiff.getLinePosition(line + 1) !== undefined
+  }
+
+  const readView = () => ({ selections: editor.getState().selections, scrollTop: host.scrollTop })
+
+  function rememberView() {
+    beforeInput = readView()
+  }
+
+  /**
+   * A key can move the caret to a row that only the next renders show. Until the
+   * editor draws its caret there, the browser still has the old one or, when its
+   * row goes away, some other one. The editor must not take that over.
+   */
+  function followJump() {
+    const { selections, scrollTop } = readView()
+    // Select all also ends in a row that is not drawn, but leaves the view where it is.
+    if (selections !== beforeInput?.selections && scrollTop !== beforeInput?.scrollTop && caretIsMissing()) {
+      jumpFramesLeft = JUMP_FRAMES
+      cancelAnimationFrame(jumpFrame)
+      jumpFrame = requestAnimationFrame(waitForCaret)
+    }
+  }
+
+  function waitForCaret() {
+    jumpFramesLeft = caretIsMissing() ? jumpFramesLeft - 1 : 0
+    if (jumpFramesLeft > 0) {
+      jumpFrame = requestAnimationFrame(waitForCaret)
+    }
+  }
+
+  function endJump() {
+    jumpFramesLeft = 0
+    cancelAnimationFrame(jumpFrame)
+  }
+
   function handlePointerDown(event: PointerEvent) {
+    endJump()
     anchor = null
     extending = false
     startRowLost = false
@@ -306,7 +361,10 @@ function createEditorSelection(host: HTMLElement, editor: Editor<undefined>, con
   }
 
   function handleSelectionChange(event: Event) {
-    if (pressed && !browserSelects()) {
+    if (jumpFramesLeft > 0 && caretIsMissing()) {
+      unknownToBrowser = true
+      event.stopPropagation()
+    } else if (pressed && !browserSelects()) {
       event.stopPropagation()
     }
   }
@@ -336,6 +394,11 @@ function createEditorSelection(host: HTMLElement, editor: Editor<undefined>, con
 
   host.addEventListener('pointerdown', handlePointerDown, { capture: true })
   host.addEventListener('mousedown', handleMouseDown, { capture: true })
+  host.addEventListener('wheel', endJump, { passive: true })
+  for (const type of ['keydown', 'beforeinput']) {
+    window.addEventListener(type, rememberView, { capture: true })
+    window.addEventListener(type, followJump)
+  }
   window.addEventListener('pointermove', handlePointerMove)
   host.addEventListener('scroll', handleScroll, { passive: true })
   window.addEventListener('selectionchange', handleSelectionChange, { capture: true })
@@ -346,6 +409,11 @@ function createEditorSelection(host: HTMLElement, editor: Editor<undefined>, con
     dispose() {
       host.removeEventListener('pointerdown', handlePointerDown, { capture: true })
       host.removeEventListener('mousedown', handleMouseDown, { capture: true })
+      host.removeEventListener('wheel', endJump)
+      for (const type of ['keydown', 'beforeinput']) {
+        window.removeEventListener(type, rememberView, { capture: true })
+        window.removeEventListener(type, followJump)
+      }
       window.removeEventListener('pointermove', handlePointerMove)
       host.removeEventListener('scroll', handleScroll)
       window.removeEventListener('selectionchange', handleSelectionChange, { capture: true })
@@ -353,6 +421,7 @@ function createEditorSelection(host: HTMLElement, editor: Editor<undefined>, con
       window.removeEventListener('pointercancel', handlePointerUp, { capture: true })
       cancelAnimationFrame(scrollFrame)
       cancelAnimationFrame(releaseFrame)
+      cancelAnimationFrame(jumpFrame)
       editor.focus = focusEditor
     },
   }
