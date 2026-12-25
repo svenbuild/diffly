@@ -266,6 +266,8 @@ export class PartialApplyService {
       type: 'file', target: original.target, contents: original.contents, format: original.format,
       afterRevision: createDocumentRevision({ bytes: new Uint8Array(), gitOid, indexOid }),
     } satisfies FileUndoData)
+    // Another program can have saved the file meanwhile.
+    assertRevision(await this.sessions.openDocument(original.target), original.revision)
     await unlink(this.sessions.resolveWatchPath(original.target)!)
   }
 
