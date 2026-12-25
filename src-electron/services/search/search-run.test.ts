@@ -299,6 +299,15 @@ describe('searching and replacing', () => {
     sessions.dispose(sessionId)
   })
 
+  it('does not create a file that is missing on disk', async () => {
+    const { sessions, sessionId, search } = await openWorkingTree({ 'a.txt': ['x\n', 'x\n', 'x\n'], 'b.txt': [null, 'y', 'y'] })
+    await rm(join(root, 'b.txt'))
+    await sessions.refresh(sessionId)
+    const { files } = await search.previewReplace({ sessionId, query: query('^$', { regex: true }), replacement: 'owl' })
+    expect(files.filter((file) => file.target.kind === 'gitWorktree')).toEqual([])
+    sessions.dispose(sessionId)
+  })
+
   it('replaces in all lines that the search lists for a scope', async () => {
     const { sessions, sessionId, search, replaceAll, texts } = await openWorkingTree({
       'a.txt': ['cat\n', 'dog\n', 'cat\n'],

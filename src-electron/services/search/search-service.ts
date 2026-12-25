@@ -75,6 +75,8 @@ export class SearchService {
       if (!needsDocument) continue
       const document = await this.sessions.openDocument(descriptor.target)
       if (document.readOnly && descriptor.target.kind !== 'scratch') continue
+      // The file is missing on disk, and a replace must not create it.
+      if (descriptor.target.kind === 'gitWorktree' && document.revision.modifiedNs === null) continue
       const allowed = request.query.scope === 'all'
         ? null
         : await Promise.all(descriptor.entryIds.map((entryId) =>
