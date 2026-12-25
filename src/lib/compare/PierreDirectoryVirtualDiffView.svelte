@@ -231,7 +231,8 @@
   // Pierre notices a scroll only in its own listener, which runs after ours.
   function syncUserScroll(view: CodeView<DifflyCommentAnnotation>) {
     const scrollTop = (host?.scrollTop ?? 0) + view['scrollPageOffset']
-    if (Math.abs(scrollTop - view['renderState'].scrollTop) <= 1) {
+    // Both are on the device pixel grid, so even the smallest scroll is a whole device pixel.
+    if (Math.abs(scrollTop - view['renderState'].scrollTop) * window.devicePixelRatio < 0.5) {
       noticedScrollTop = -1
       return
     }
