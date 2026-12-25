@@ -4,7 +4,8 @@ import { formatPatch, OMIT_HEADERS, structuredPatch } from 'diff'
 export const MAX_PATCH_SOURCE_LENGTH = 4 * 1024 * 1024
 
 // Limits how long the window can stand still for a huge, heavily changed file.
-const DIFF_TIMEOUT_MS = 1000
+const MAX_CHANGED_LINES = 2000
+const DIFF_TIMEOUT_MS = 200
 
 export interface UnifiedPatchInput {
   leftLabel: string
@@ -22,6 +23,7 @@ export function buildUnifiedPatch(input: UnifiedPatchInput): string {
 
   const patch = structuredPatch(leftLabel, rightLabel, leftText, rightText, undefined, undefined, {
     context,
+    maxEditLength: MAX_CHANGED_LINES,
     timeout: DIFF_TIMEOUT_MS,
   }) ?? replaceAllPatch(input)
   return header + formatPatch(patch, OMIT_HEADERS)

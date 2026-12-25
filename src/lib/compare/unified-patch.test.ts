@@ -162,6 +162,14 @@ describe('buildUnifiedPatch', () => {
     expect(applyPatch(left, patch(left, right))).toBe(right)
   })
 
+  it('gives up on a line diff early when two large files have nothing in common', () => {
+    const text = (name: string) => Array.from({ length: 4000 }, (_, index) => `${name}${index}\n`).join('')
+    const start = performance.now()
+    const result = patch(text('left'), text('right'))
+    expect(performance.now() - start).toBeLessThan(500)
+    expect(applyPatch(text('left'), result)).toBe(text('right'))
+  })
+
   it('keeps carriage returns from CRLF input on patch lines', () => {
     const result = patch('one\r\ntwo\r\n', 'one\r\nTWO\r\n', 0)
     expect(result).toContain('-two\r')
