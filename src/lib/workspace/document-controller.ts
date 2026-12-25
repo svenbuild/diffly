@@ -279,6 +279,7 @@ export class DocumentController {
       dirty: draft.contents !== document.contents || !formatsEqual(draft.format, document.format),
       saving: false,
       externalChanged: externalDocument !== null,
+      outdatedDraft: externalDocument !== null,
       externalDocument,
       error: null,
       selections: draft.selections,
@@ -341,8 +342,9 @@ export class DocumentController {
     // A save ended during the read, so the read may hold the text from before it.
     if (latest.document !== current.document) return this.handleExternalChange(target)
     if (externalDocument && revisionsEqual(externalDocument.revision, latest.document.revision)) {
-      // A restored draft is offered the version that it is compared with.
-      if (latest.externalChanged && latest.externalDocument !== latest.document) this.patch(id, { externalChanged: false, externalDocument: null })
+      if (latest.externalChanged) {
+        this.patch(id, latest.outdatedDraft ? { externalDocument } : { externalChanged: false, externalDocument: null })
+      }
       return
     }
     if (externalDocument && !latest.dirty && !latest.saving) this.replaceExternal(id, externalDocument)
@@ -431,6 +433,7 @@ export class DocumentController {
         saving: false,
         externalChanged: false,
         externalDocument: null,
+        outdatedDraft: false,
         error: null,
       })
       return { ...state, documents }
@@ -470,6 +473,7 @@ export class DocumentController {
         dirty: false,
         externalChanged: false,
         externalDocument: null,
+        outdatedDraft: false,
         renderRevision: current.renderRevision + 1,
       })
       return { ...state, documents }

@@ -18,6 +18,8 @@ export interface WorkspaceDocumentState {
   saving: boolean
   externalChanged: boolean
   externalDocument: EditableDocument | null
+  /** Restored from a draft of an older version than `document`, until it is saved or reloaded. */
+  outdatedDraft?: boolean
   error: string | null
   selections: DocumentDraft['selections']
   scrollTop: number
