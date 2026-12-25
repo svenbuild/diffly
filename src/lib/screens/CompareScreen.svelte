@@ -408,11 +408,12 @@
 
   function handlePartialChange(event: Event) {
     const sessionId = (event as CustomEvent<{ sessionId: string }>).detail.sessionId
-    if (sessionId === activeDiffSessionId) allowUndo(sessionId)
+    allowUndo(sessionId)
   }
 
-  function allowUndo(sessionId: string | null) {
-    undoReviewSession = sessionId ?? ''
+  function allowUndo(sessionId: string) {
+    if (sessionId !== activeDiffSessionId) return
+    undoReviewSession = sessionId
     undoReviewError = ''
   }
 
@@ -814,7 +815,7 @@
       <SearchPanel
         sessionId={activeDiffSessionId}
         onNavigate={navigateToSearchMatch}
-        onReplaced={() => { allowUndo(activeDiffSessionId); return refreshSession() }}
+        onReplaced={(sessionId) => { allowUndo(sessionId); return refreshSession() }}
       />
     {/if}
     {#if showHunkReviewPanel && activeDiffSessionId && selectedEntryId}

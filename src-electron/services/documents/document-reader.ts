@@ -15,6 +15,13 @@ export const MAX_EDITABLE_DOCUMENT_BYTES = 64 * 1024 * 1024
 
 export class UnsupportedDocumentEncodingError extends Error {}
 
+/** For a link, a folder or a submodule. */
+export class NotARegularFileError extends Error {
+  constructor() {
+    super('Only regular files can be opened for editing.')
+  }
+}
+
 export async function readLocalDocument(input: {
   path: string
   target: DocumentTarget
@@ -68,7 +75,7 @@ async function statLocalDocument(path: string) {
     throw error
   }
   if (info.isSymbolicLink() || !info.isFile()) {
-    throw new Error('Only regular files can be opened for editing.')
+    throw new NotARegularFileError()
   }
   if (info.size > BigInt(MAX_EDITABLE_DOCUMENT_BYTES)) {
     throw new Error('The document is too large to edit safely.')

@@ -308,6 +308,23 @@ describe('searching and replacing', () => {
     sessions.dispose(sessionId)
   })
 
+  it.skipIf(process.platform === 'win32')('leaves a staged link and a staged submodule alone', async () => {
+    const { sessions, sessionId, replaceAll, texts } = await openWorkingTree({
+      'a.txt': ['x\n', 'x\n', 'cat\n'], 'cat.txt': ['x\n', 'x\n', 'x\n'],
+    })
+    await symlink('cat.txt', join(root, 'link'))
+    await git_('init', '-q', 'cat-module')
+    await git_('-C', 'cat-module', '-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '-q', '--allow-empty', '-m', 'first')
+    await git_('add', 'link', 'cat-module')
+    const links = (await git_('ls-files', '--stage', 'link', 'cat-module')).stdout
+    await sessions.refresh(sessionId)
+
+    expect(await replaceAll(query('cat'), 'owl')).toMatchObject({ ok: true })
+    expect((await texts())['a.txt']).toEqual(['x\n', 'owl\n'])
+    expect((await git_('ls-files', '--stage', 'link', 'cat-module')).stdout).toBe(links)
+    sessions.dispose(sessionId)
+  })
+
   it('does not create a file that is missing on disk', async () => {
     const { sessions, sessionId, search } = await openWorkingTree({ 'a.txt': ['x\n', 'x\n', 'x\n'], 'b.txt': [null, 'y', 'y'] })
     await rm(join(root, 'b.txt'))

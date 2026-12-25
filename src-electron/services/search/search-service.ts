@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { lstat, stat } from 'node:fs/promises'
+import { stat } from 'node:fs/promises'
 import type {
   ApplyComparisonReplaceRequest,
   ComparisonSearchQuery,
@@ -8,8 +8,10 @@ import type {
   SearchMatch,
   StartComparisonSearchRequest,
 } from '../../../src/lib/search-types'
+import type { EditableDocument } from '../../../src/lib/workspace-types'
 import type { DiffSessionService, SearchDocumentDescriptor } from '../diff/diff-session-service'
 import type { DocumentService } from '../documents/document-service'
+import { NotARegularFileError } from '../documents/document-reader'
 import { revisionsEqual } from '../documents/document-revision'
 import type { OperationJournal } from '../review/operation-journal'
 import { SearchJobStore, type SearchJob } from './search-job-store'
@@ -73,8 +75,15 @@ export class SearchService {
     })
     for await (const [descriptor, needsDocument] of mayChange) {
       if (!needsDocument) continue
-      if (descriptor.target.kind === 'gitWorktree' && !await this.isFile(descriptor.target)) continue
-      const document = await this.sessions.openDocument(descriptor.target)
+      let document: EditableDocument
+      try {
+        document = await this.sessions.openDocument(descriptor.target)
+      } catch (error) {
+        if (error instanceof NotARegularFileError) continue
+        throw error
+      }
+      // The file is missing on disk, and a replace must not create it.
+      if (descriptor.target.kind === 'gitWorktree' && document.revision.modifiedNs === null) continue
       if (document.readOnly && descriptor.target.kind !== 'scratch') continue
       const allowed = request.query.scope === 'all'
         ? null
@@ -213,12 +222,6 @@ export class SearchService {
       heldBytes -= size
       resume()
     }
-  }
-
-  /** False for a missing file, a link or a submodule. A replace leaves all of them alone. */
-  private async isFile(target: SearchDocumentDescriptor['target']) {
-    const path = this.sessions.resolveWatchPath(target)
-    return path !== null && (await lstat(path).catch(() => null))?.isFile() === true
   }
 
   private async documentBytes(target: SearchDocumentDescriptor['target']) {

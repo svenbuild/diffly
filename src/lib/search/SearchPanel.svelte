@@ -9,7 +9,7 @@
 
   export let sessionId: string
   export let onNavigate: (match: SearchResult) => Promise<void> | void = () => {}
-  export let onReplaced: () => Promise<void> | void = () => {}
+  export let onReplaced: (sessionId: string) => Promise<void> | void = () => {}
 
   let query: ComparisonSearchQuery = $comparisonSearch.query
   let searchInput: HTMLInputElement | null = null
@@ -87,13 +87,14 @@
     if (!replacePreview) return
     replaceError = ''
     replacing = true
+    const replacedSession = sessionId
     try {
       const files = replacePreview.files.filter((file) => selectedTargets.has(targetKey(file.target)))
       const writable = files.filter((file) => file.target.kind !== 'scratch')
       const scratch = files.filter((file) => file.target.kind === 'scratch')
       if (writable.length > 0) {
         const result = await applyComparisonReplace({
-          sessionId,
+          sessionId: replacedSession,
           query: { ...query },
           replacement,
           documents: writable.map((file) => ({ target: file.target, expectedRevision: file.revision })),
@@ -108,7 +109,7 @@
         workspaceDocumentController.updateContents(document.id, file.after)
       }
       replacePreview = null
-      if (writable.length > 0) await onReplaced()
+      if (writable.length > 0) await onReplaced(replacedSession)
       run()
     } catch (error) {
       replaceError = error instanceof Error ? error.message : String(error)

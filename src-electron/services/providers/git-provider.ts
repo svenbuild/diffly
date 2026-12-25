@@ -46,6 +46,7 @@ import {
   encodeDocument,
   hasTrailingNewline,
   readLocalDocument,
+  NotARegularFileError,
   readLocalDocumentText,
   readMemoryDocument,
 } from '../documents/document-reader'
@@ -519,6 +520,7 @@ async function openGitIndexDocument(
 ) {
   const index = await readIndexEntry(entry.repositoryRoot, entry.path)
   if (!index) throw new Error('The file is no longer present in the Git index.')
+  if (index.mode !== 0o100644 && index.mode !== 0o100755) throw new NotARegularFileError()
   return openGitBlob(
     entry.repositoryRoot,
     index.oid,
