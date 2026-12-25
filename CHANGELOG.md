@@ -1,5 +1,33 @@
 # Changelog
 
+## Diffly v0.2.6
+
+Released: 2026-12-25
+
+This stable release keeps your place while you work, protects your changes in many rare cases, and makes the app smaller.
+
+### Highlights
+
+- Clicking a file keeps the view on that file. Before, it jumped away in about half of the clicks while other files were loading.
+- F5 keeps the selected file and tab in Git, commit and GitHub compares, and no longer blocks the window while the editor is open (about 0.2 s instead of more than 12 s).
+- The editor opens faster: about 0.6 s instead of 0.9 s for a file with 300 lines.
+- Discard, Stage and Unstage only touch the chosen file, also with names like `[id].ts`. Before, changes in another file could be lost.
+- Stage, Unstage and Discard also work for new files, partly staged files and in every Git tab.
+- Replace All can be undone, writes each file once and leaves links and submodules alone.
+- Text typed during a save, a reload or while the window closes is kept, and outside changes are noticed more reliably.
+- A started conflict resolution is kept when another conflict is selected.
+- Copied patches are valid and small, also for large changes.
+- The Linux AppImage starts without libfuse2.
+- Smaller app: the Windows installer is about 107 MB instead of 110 MB, the Linux app takes 26 MB less on disk.
+
+### Validation
+
+- `npm run build`
+- `npm run check`
+- `npm run test:unit`
+
+**Full Changelog**: https://github.com/svenbuild/diffly/compare/v0.2.5...v0.2.6
+
 ## Diffly v0.2.5
 
 Released: 2026-12-23

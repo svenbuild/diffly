@@ -18,7 +18,7 @@ Diffly is a Svelte, TypeScript, and Electron desktop app focused on fast navigat
 
 Install the latest Windows, macOS, or Linux build from [GitHub Releases](https://github.com/svenbuild/diffly/releases/latest).
 
-Current release: `v0.2.5`
+Current release: `v0.2.6`
 
 Supported desktop builds:
 
