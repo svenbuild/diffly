@@ -23,6 +23,7 @@ import {
 } from '../github/github-service'
 import { readOnlyEntryCapabilities } from '../diff/capabilities'
 import { readMemoryDocument } from '../documents/document-reader'
+import { sha256 } from '../documents/document-revision'
 
 // Serves GitHub diffs through the normal diff session flow. Public PR and
 // compare URLs load from GitHub's raw .diff endpoint, avoiding the low
@@ -327,5 +328,5 @@ export function reconstructPatchText(patch: string) {
 }
 
 function patchTextIdentity(ref: string, path: string, text: string) {
-  return `${ref}:${path}:${text.length}`
+  return `${ref}:${path}:${sha256(text)}`
 }
