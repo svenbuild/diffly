@@ -91,7 +91,7 @@ export class DocumentService {
     })
   }
 
-  /** Returns the files that could not be put back. */
+  /** Returns the files that could not be put back, also because another program changed them since. */
   private async rollbackSavedDocuments(
     originals: EditableDocument[],
     saved: EditableDocument[],
@@ -107,7 +107,6 @@ export class DocumentService {
           contents: original.contents,
           expectedRevision: current.revision,
           format: original.format,
-          overwrite: true,
         })
       } catch {
         stillChanged.push(original.displayPath)

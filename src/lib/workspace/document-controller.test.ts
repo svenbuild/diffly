@@ -69,6 +69,23 @@ describe('document switching', () => {
     })
     controller.dispose()
   })
+  it('ends the saving state of every copy when saving one of them throws', async () => {
+    vi.stubGlobal('window', { setTimeout, clearTimeout })
+    const api = {
+      open: async (item: DocumentTarget) => ({ ...documentFor(item), readOnly: true }),
+      saveAs: async () => { throw new Error('disk full') },
+      saveDraft: async () => {}, deleteDraft: async () => {},
+    } as unknown as ConstructorParameters<typeof DocumentController>[0]
+    const controller = new DocumentController(api)
+    for (const name of ['first', 'second']) {
+      controller.updateContents((await controller.open(target(name))).id, 'draft')
+    }
+
+    await expect(controller.saveAll()).rejects.toThrow('disk full')
+
+    expect(Array.from(get(documentWorkspace).documents.values(), (item) => item.saving)).toEqual([false, false])
+    controller.dispose()
+  })
   it('keeps the most recently selected file active when reads finish out of order', async () => {
     const { controller, finish } = controllerWithPendingReads()
     const first = controller.open(target('first'))

@@ -175,12 +175,13 @@ export class DocumentController {
       const item = writable[index]
       if (item) this.replaceSaved(item.id, document, item)
     })
-    for (const item of copies) {
-      const exported = await this.saveAs(item.id)
-      if (exported?.canceled) {
-        for (const pending of copies) this.patch(pending.id, { saving: false })
-        return { ok: false as const, error: { code: 'READ_ONLY_SOURCE' as const } }
+    try {
+      for (const item of copies) {
+        const exported = await this.saveAs(item.id)
+        if (exported?.canceled) return { ok: false as const, error: { code: 'READ_ONLY_SOURCE' as const } }
       }
+    } finally {
+      for (const item of copies) this.patch(item.id, { saving: false })
     }
     return result
   }
