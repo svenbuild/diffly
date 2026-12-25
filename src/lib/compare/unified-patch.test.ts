@@ -1,3 +1,4 @@
+import { applyPatch } from 'diff'
 import { describe, expect, it } from 'vitest'
 import { buildUnifiedPatch } from './unified-patch'
 
@@ -140,6 +141,25 @@ describe('buildUnifiedPatch', () => {
         '',
       ].join('\n'),
     )
+  })
+
+  it('shows a change of only the last line break', () => {
+    expect(patch('a\nb', 'a\nb\n', 0)).toBe(
+      [
+        '--- a/file.txt',
+        '+++ b/file.txt',
+        '@@ -2,1 +2,1 @@',
+        '-b',
+        '\\ No newline at end of file',
+        '+b',
+        '',
+      ].join('\n'),
+    )
+  })
+
+  it('makes a patch that applies when text follows a last line without line break', () => {
+    const [left, right] = ['a\nb', 'a\nb\nc\n']
+    expect(applyPatch(left, patch(left, right))).toBe(right)
   })
 
   it('keeps carriage returns from CRLF input on patch lines', () => {
