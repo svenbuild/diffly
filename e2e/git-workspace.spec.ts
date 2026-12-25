@@ -439,6 +439,45 @@ test('keeps a started resolution while another conflict is selected', async () =
   await expect(viewer.getByText('0 of 1 conflicts resolved')).toBeVisible()
 })
 
+test('keeps a started resolution while a file without a conflict or another mode is selected', async () => {
+  await createConflict(join(root, 'a.txt'))
+  await writeFile(join(root, 'new.txt'), 'new\n')
+  await launchGitWorkspace()
+  await selectFile('a.txt')
+  await page.getByRole('button', { name: 'Resolve', exact: true }).click()
+  const viewer = page.locator('.merge-conflict-viewer')
+  await page.getByRole('button', { name: 'Accept current change', exact: true }).click()
+  await expect(viewer.getByText('1 of 1 conflicts resolved')).toBeVisible()
+
+  await selectFile('new.txt')
+  await expect(viewer.getByText('Finish or reset this conflict to open new.txt')).toBeVisible()
+  await page.getByRole('button', { name: 'Edit', exact: true }).click()
+  await expect(page.locator('.error-banner')).toContainText('started resolution')
+  await selectFile('a.txt')
+  await expect(viewer.getByText('1 of 1 conflicts resolved')).toBeVisible()
+
+  // Once it is reset, the selected file decides again.
+  await selectFile('new.txt')
+  await viewer.getByRole('button', { name: 'Reset', exact: true }).click()
+  await expect(page.getByText('Select a conflicted file to resolve.')).toBeVisible()
+  await selectFile('a.txt')
+  await expect(viewer.getByText('0 of 1 conflicts resolved')).toBeVisible()
+})
+
+test('keeps a review comment that was typed right before a reload or Back', async () => {
+  await writeChangedFiles(['a.txt'])
+  await launchGitWorkspace()
+  const openComments = async () => {
+    await page.getByRole('button', { name: 'Review', exact: true }).click()
+    await page.getByRole('button', { name: 'Comments', exact: true }).click()
+    return page.getByPlaceholder('Add a multiline review comment…')
+  }
+  const comment = await openComments()
+  await comment.fill('typed right before F5')
+  await reloadComparison()
+  await expect(comment).toHaveValue('typed right before F5')
+})
+
 test('opens the selected conflict as soon as the started one is resolved or reset', async () => {
   await createConflict(join(root, 'a.txt'), join(root, 'b.txt'), join(root, 'c.txt'))
   await launchGitWorkspace()
