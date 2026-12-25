@@ -622,7 +622,10 @@ test('shows a file whose diff cannot be read', async () => {
     }
   })
   await page.getByRole('button', { name: 'Reload compare', exact: true }).click()
-  await expect(page.locator('.directory-code-view-host').getByText('This diff could not be read.')).toBeVisible()
+  const message = page.locator('.directory-code-view-host').getByText('This diff could not be read.')
+  await expect(message).toBeVisible()
+  await page.getByRole('button', { name: 'Collapse all file diffs', exact: true }).click()
+  await expect(message).toHaveCount(0)
 })
 
 test('switches editable files without losing unsaved drafts or comparing the wrong side', async () => {

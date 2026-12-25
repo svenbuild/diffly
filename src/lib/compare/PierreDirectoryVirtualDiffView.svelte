@@ -855,6 +855,11 @@
     return item
   }
 
+  function errorItem(loadedEntry: LoadedDirectoryDiff, error: string): CodeViewItem<DifflyCommentAnnotation> {
+    const { file, version } = placeholderItem({ ...loadedEntry, error })
+    return { id: loadedEntry.entry.relativePath, type: 'file', file, collapsed: false, version }
+  }
+
   function codeViewItemFor(loadedEntry: LoadedDirectoryDiff): CodeViewItem<DifflyCommentAnnotation> {
     const { entry, diff } = loadedEntry
     const collapsed = collapsedPaths.has(entry.relativePath)
@@ -872,24 +877,7 @@
     }
 
     if (!nativePatchText && expectsNativeGitPatch(entry)) {
-      const key = `${entry.relativePath}\u0000missing-native-patch`
-      const file = buildPlaceholderFile(
-        {
-          entry,
-          error: 'Git patch was not included for this file.',
-          hasTextDiff: false,
-        },
-        key,
-        placeholderBlankLineSuffixes,
-      )
-
-      return {
-        id: entry.relativePath,
-        type: 'file',
-        file,
-        collapsed,
-        version: 1,
-      }
+      return errorItem(loadedEntry, 'Git patch was not included for this file.')
     }
 
     if (!nativePatchText && (!diff?.text || !diffRenderPaths.has(entry.relativePath))) {
@@ -991,14 +979,7 @@
       }
     } catch (error) {
       console.error('Unable to parse directory diff item', entry.relativePath, error)
-      const placeholder = placeholderItem({ ...loadedEntry, error: 'This diff could not be read.' })
-      return {
-        id: entry.relativePath,
-        type: 'file',
-        file: placeholder.file,
-        collapsed,
-        version: placeholder.version,
-      }
+      return errorItem(loadedEntry, 'This diff could not be read.')
     }
   }
 
