@@ -5,7 +5,7 @@ const MISSING_FILE_RETRY_MS = 1000
 
 interface WatchRecord {
   sessionId: string
-  watcher: FSWatcher
+  watcher: FSWatcher | null
   timeout: NodeJS.Timeout | null
 }
 
@@ -33,25 +33,26 @@ export class DocumentWatchService {
       try {
         record.watcher = start()
       } catch {
-        // The file is gone. Look for it until it comes back.
+        // The file is missing. Look for it until it is there.
         record.timeout = setTimeout(() => {
           record.timeout = null
           if (renew()) onChange()
         }, MISSING_FILE_RETRY_MS)
         return false
       }
-      previous.close()
+      previous?.close()
       return true
     }
-    const record: WatchRecord = { sessionId, watcher: start(), timeout: null }
+    const record: WatchRecord = { sessionId, watcher: null, timeout: null }
     this.watches.set(id, record)
+    renew()
   }
 
   unwatch(id: string) {
     const record = this.watches.get(id)
     if (!record) return
     if (record.timeout !== null) clearTimeout(record.timeout)
-    record.watcher.close()
+    record.watcher?.close()
     this.watches.delete(id)
   }
 

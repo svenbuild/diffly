@@ -250,6 +250,19 @@ describe('DocumentService watches', () => {
     documents.disposeSession(sessionId)
   })
 
+  it('reports changes of a file that was created by saving it', async () => {
+    const { documents, changes, sessionId, target, path } = await watchedFile({ missing: true })
+    const { revision } = await documents.open(target)
+    expect(await documents.save({ target, contents: 'created\n', expectedRevision: revision })).toMatchObject({ ok: true })
+    await expect.poll(() => changes.length, { timeout: 3000 }).toBeGreaterThan(0)
+    await settle()
+    changes.length = 0
+
+    await writeFile(path, 'changed by another program\n')
+    await expect.poll(() => changes.length).toBeGreaterThan(0)
+    documents.disposeSession(sessionId)
+  })
+
   it('does not call a file saved that another program overwrote at once', async () => {
     const { documents, sessionId, target, path } = await watchedFile()
     const { revision } = await documents.open(target)
@@ -271,12 +284,12 @@ describe('DocumentService watches', () => {
   })
 })
 
-async function watchedFile() {
+async function watchedFile({ missing = false } = {}) {
   const root = await mkdtemp(join(tmpdir(), 'diffly-document-watch-'))
   roots.push(root)
   for (const side of ['left', 'right']) {
     await mkdir(join(root, side))
-    await writeFile(join(root, side, 'file.txt'), `${side}\n`)
+    if (side === 'left' || !missing) await writeFile(join(root, side, 'file.txt'), `${side}\n`)
   }
   const sessions = new DiffSessionService({ localProvider: new LocalProvider() })
   const { sessionId, entries } = await sessions.create(
