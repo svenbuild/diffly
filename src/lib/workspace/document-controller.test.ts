@@ -353,6 +353,17 @@ describe('changes by other programs', () => {
     expect(get(documentWorkspace).documents.get(id)).toMatchObject({ contents: 'original', dirty: true, externalChanged: false })
     controller.dispose()
   })
+  it('are no longer offered when the file is back in its old version', async () => {
+    const { controller, id, reads, state } = await openWithPendingRead()
+    controller.updateContents(id, 'typed')
+    for (const [index, version] of [changed(''), documentFor(target('first'))].entries()) {
+      const handling = controller.handleExternalChange(target('first'))
+      reads[index]!(version)
+      await handling
+    }
+    expect(state()).toMatchObject({ contents: 'typed', dirty: true, externalChanged: false, externalDocument: null })
+    controller.dispose()
+  })
   it('are still reported when Save All ends after them', async () => {
     vi.stubGlobal('window', { setTimeout, clearTimeout })
     let file = documentFor(target('first'))
