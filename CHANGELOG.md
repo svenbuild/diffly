@@ -1,5 +1,30 @@
 # Changelog
 
+## Diffly v0.2.8
+
+Released: 2026-12-25
+
+This stable release fixes eight older bugs. Most of them could cost you text in rare cases.
+
+### Highlights
+
+- Undo of a resolved conflict no longer overwrites newer edits. It refuses with a message when the file, its staged version or the merge changed since.
+- Closing the window asks before a started conflict resolution is lost.
+- Replace All leaves read-only files alone and names them in the preview. Before, it overwrote them.
+- Replace All in changed lines hits the right line in files with old Mac line endings (a single CR).
+- A comment typed in the box beside a line is still there after F5 and in the other Git tabs.
+- The Undo button is shown even when the reload after a change fails.
+- After you discard unsaved text and the reload fails, or you open the settings, the file opens for editing again instead of staying on "Opening editable diff".
+- GitHub compares no longer show an unchanged last line as changed.
+
+### Validation
+
+- `npm run build`
+- `npm run check`
+- `npm run test:unit`
+
+**Full Changelog**: https://github.com/svenbuild/diffly/compare/v0.2.7...v0.2.8
+
 ## Diffly v0.2.7
 
 Released: 2026-12-25
