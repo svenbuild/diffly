@@ -170,6 +170,13 @@ describe('buildUnifiedPatch', () => {
     expect(applyPatch(text('left'), result)).toBe(text('right'))
   })
 
+  it('keeps a large addition to a large file small', () => {
+    const left = Array.from({ length: 20000 }, (_, index) => `line${index}\n`).join('')
+    const right = left + Array.from({ length: 2500 }, (_, index) => `new${index}\n`).join('')
+    const changed = patch(left, right).split('\n').filter((line) => /^[-+](?![-+])/.test(line))
+    expect(changed).toHaveLength(2500)
+  })
+
   it('keeps carriage returns from CRLF input on patch lines', () => {
     const result = patch('one\r\ntwo\r\n', 'one\r\nTWO\r\n', 0)
     expect(result).toContain('-two\r')
