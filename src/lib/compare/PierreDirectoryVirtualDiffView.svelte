@@ -855,9 +855,16 @@
     return item
   }
 
-  function codeViewItemFor(
-    loadedEntry: LoadedDirectoryDiff,
-  ): CodeViewItem<DifflyCommentAnnotation> | null {
+  function errorItem(entry: DirectoryEntryResult, error: string, key: string): CodeViewItem<DifflyCommentAnnotation> {
+    const file = buildPlaceholderFile(
+      { entry, error, hasTextDiff: false },
+      `${entry.relativePath}\u0000${key}`,
+      placeholderBlankLineSuffixes,
+    )
+    return { id: entry.relativePath, type: 'file', file, collapsed: false, version: 1 }
+  }
+
+  function codeViewItemFor(loadedEntry: LoadedDirectoryDiff): CodeViewItem<DifflyCommentAnnotation> {
     const { entry, diff } = loadedEntry
     const collapsed = collapsedPaths.has(entry.relativePath)
     const nativePatchText = hasNativePatch(entry) ? entry.diffPatchText ?? null : null
@@ -874,24 +881,7 @@
     }
 
     if (!nativePatchText && expectsNativeGitPatch(entry)) {
-      const key = `${entry.relativePath}\u0000missing-native-patch`
-      const file = buildPlaceholderFile(
-        {
-          entry,
-          error: 'Git patch was not included for this file.',
-          hasTextDiff: false,
-        },
-        key,
-        placeholderBlankLineSuffixes,
-      )
-
-      return {
-        id: entry.relativePath,
-        type: 'file',
-        file,
-        collapsed,
-        version: 1,
-      }
+      return errorItem(entry, 'Git patch was not included for this file.', 'missing-native-patch')
     }
 
     if (!nativePatchText && (!diff?.text || !diffRenderPaths.has(entry.relativePath))) {
@@ -993,7 +983,7 @@
       }
     } catch (error) {
       console.error('Unable to parse directory diff item', entry.relativePath, error)
-      return null
+      return errorItem(entry, 'This diff could not be read.', signature)
     }
   }
 
@@ -1135,12 +1125,10 @@
       }
 
       const item = codeViewItemFor(loadedEntry)
-      if (item) {
-        const itemKey = codeViewItemKey(item)
-        nextItemIndexByPath.set(entry.relativePath, items.length)
-        nextItemKeyByPath.set(entry.relativePath, itemKey)
-        items.push(item)
-      }
+      const itemKey = codeViewItemKey(item)
+      nextItemIndexByPath.set(entry.relativePath, items.length)
+      nextItemKeyByPath.set(entry.relativePath, itemKey)
+      items.push(item)
     }
 
     pruneItemCaches(activePaths)
@@ -1217,10 +1205,6 @@
       }
 
       const item = codeViewItemFor(loadedEntry)
-      if (!item) {
-        return false
-      }
-
       const itemKey = codeViewItemKey(item)
       if (itemKey === nextItemKeyByPath.get(path)) {
         continue
