@@ -281,6 +281,8 @@
     diffCache: 0,
   }
   let compareRevision = 0
+  /** Counts up for every session compare and for Back, so that an older one that ends late is dropped. */
+  let sessionCompareRun = 0
   let invalidatedEntryPath = ''
   let invalidatedEntryRevision = 0
   let directoryComparePollTimer: number | null = null
@@ -1640,8 +1642,10 @@
     gitScope = 'all'
     disposeDiffSessionQuietly(previousSessionId)
     compareRevision += 1
+    sessionCompareRun += 1
     stopDirectoryComparePolling(false)
     loading = false
+    finishCompareTiming('compare-left')
     compareDirtyReason = null
     screen = 'setup'
     errorMessage = ''
@@ -2317,6 +2321,7 @@
     const options = getPendingCompareOptions()
     const wasCompareScreen = screen === 'compare'
     const previousSessionId = activeDiffSessionId
+    const run = ++sessionCompareRun
 
     startCompareTiming(compareTimingLabel(source), {
       sourceKind: source.kind,
@@ -2339,6 +2344,10 @@
     try {
       markCompareTiming('session-request-start')
       const session = await createDiffSession(source, options)
+      if (run !== sessionCompareRun) {
+        disposeDiffSessionQuietly(session.sessionId)
+        return false
+      }
       markCompareTiming('session-created', {
         entries: session.entries.length,
         sessionId: session.sessionId,
@@ -2403,6 +2412,7 @@
       }
       return true
     } catch (error) {
+      if (run !== sessionCompareRun) return false
       finishCompareTiming('compare-failed', {
         message: error instanceof Error ? error.message : 'Compare failed.',
       })
@@ -2411,7 +2421,7 @@
         : 'Compare failed.'
       return false
     } finally {
-      loading = false
+      if (run === sessionCompareRun) loading = false
     }
   }
 
@@ -2462,7 +2472,10 @@
       errorMessage = STARTED_RESOLUTION_MESSAGE
       return
     }
+    const run = sessionCompareRun
     if (activeDiffSessionId && !(await requestUnsavedDecision())) return
+    // Back was pressed meanwhile.
+    if (run !== sessionCompareRun) return
     // On the compare screen, Refresh follows the active source; the setup-mode
     // slider only matters while the setup screen chooses what to compare next.
     if (screen === 'compare' && activeDiffSource?.kind === 'git') {
