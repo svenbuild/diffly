@@ -36,7 +36,7 @@ import {
 } from '../git/git-status'
 import { disposeGitObjectStore, readGitObjectByOid } from '../git/git-object-store'
 import { resolveGitCommitRef } from '../git/git-refs'
-import { runGit } from '../git/git-service'
+import { runGit, type GitRunResult } from '../git/git-service'
 import {
   gitWorkingTreeEntryCapabilities,
   readOnlyEntryCapabilities,
@@ -614,14 +614,22 @@ async function unstageGitWorkingTreeEntry(
   entry: Extract<ProviderEntryData, { kind: 'gitWorkingTree' }>,
   snapshot: GitStatusSnapshot,
 ) {
-  const pathspecs = gitActionPathspecs(entry)
-  const result = await runGit(
-    entry.repositoryRoot,
-    ['restore', '--staged', '--', ...pathspecs],
-    { ...GIT_ENTRY_OPTIONS, allowNonZeroExit: true },
-  )
+  // The source of a copy can have staged changes of its own.
+  const pathspecs = gitActionPathspecs(entry.status === 'copied' ? { ...entry, oldPath: null } : entry)
+  if (entry.status === 'deleted' || entry.status === 'renamed') await assertNothingStagedInPlaceOf(entry)
 
-  if (result.exitCode === 0) {
+  let result: GitRunResult | null = null
+  // The new path first: it can be inside a folder that has the name of the old one.
+  for (const path of pathspecs.reverse()) {
+    result = await runGit(
+      entry.repositoryRoot,
+      ['restore', '--staged', '--', path],
+      { ...GIT_ENTRY_OPTIONS, allowNonZeroExit: true },
+    )
+    if (result.exitCode !== 0) break
+  }
+
+  if (!result || result.exitCode === 0) {
     return
   }
 
@@ -645,7 +653,7 @@ async function discardGitWorkingTreeEntry(
   if (entry.status !== 'modified') {
     for (const path of pathspecs) await assertNothingInPlaceOf(entry.repositoryRoot, path)
   }
-  await runGit(entry.repositoryRoot, ['restore', '--worktree', '--', ...pathspecs], GIT_ENTRY_OPTIONS)
+  await runGit(entry.repositoryRoot, ['restore', '--worktree', '--no-recurse-submodules', '--', ...pathspecs], GIT_ENTRY_OPTIONS)
 }
 
 /** Git deletes without a warning whatever stands where it restores a deleted file. */
@@ -662,6 +670,26 @@ async function assertNothingInPlaceOf(repositoryRoot: string, gitPath: string) {
     if (inPlace) {
       throw new Error(`"${gitPath}" cannot be restored, because "${path}" is in its place now. Move that away first.`)
     }
+  }
+}
+
+/** Git drops from the index whatever stands where it restores a deleted file. */
+async function assertNothingStagedInPlaceOf(entry: Extract<ProviderEntryData, { kind: 'gitWorkingTree' }>) {
+  const restoredPath = entry.oldPath ?? entry.path
+  const parts = restoredPath.split('/')
+  const parents = parts.slice(1).map((_part, index) => parts.slice(0, index + 1).join('/'))
+  const [inside, parentFiles] = await Promise.all([
+    runGit(entry.repositoryRoot, ['ls-files', '-z', '--', restoredPath], GIT_ENTRY_OPTIONS),
+    Promise.all(parents.map(async (path) => {
+      const options = { ...GIT_ENTRY_OPTIONS, allowNonZeroExit: true }
+      const { exitCode } = await runGit(entry.repositoryRoot, ['cat-file', '-e', `:${path}`], options)
+      return exitCode === 0 ? path : null
+    })),
+  ])
+  const inPlace = [...inside.stdout.split('\0'), ...parentFiles]
+    .find((path) => path && path !== restoredPath && path !== entry.path)
+  if (inPlace) {
+    throw new Error(`"${restoredPath}" cannot be unstaged, because "${inPlace}" is staged in its place. Unstage that first.`)
   }
 }
 

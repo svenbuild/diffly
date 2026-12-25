@@ -309,6 +309,64 @@ describe('git compare flow', () => {
     expect(await readFile(join(repoPath, 'new.txt'), 'utf8')).toBe('changed\n')
   }, 15000)
 
+  it('does not touch the files inside a submodule on discard', async () => {
+    const inner = await createRepo()
+    await commitFile(inner, 'file.txt', 'base\n')
+    const repoPath = await createRepo()
+    await git(repoPath, ['-c', 'protocol.file.allow=always', 'submodule', 'add', inner, 'sub'])
+    await git(repoPath, ['commit', '-m', 'Add submodule'])
+    await git(repoPath, ['config', 'submodule.recurse', 'true'])
+    await writeFile(join(repoPath, 'sub', 'file.txt'), 'mine\n')
+
+    const service = createService()
+    const session = await service.create(gitWorkingTreeSource(repoPath), options)
+    const entry = findSessionEntry(session.entries, 'unstaged', 'sub')
+    await service.applyGitWorkingTreeAction(session.sessionId, entry.id, 'discard')
+    expect(await readFile(join(repoPath, 'sub', 'file.txt'), 'utf8')).toBe('mine\n')
+  }, 15000)
+
+  it.each([
+    ['foo', 'foo/bar'],
+    ['dir/foo', 'dir'],
+  ])('does not unstage a deleted %s when that would drop the staged %s', async (path, staged) => {
+    const repoPath = await createRepo()
+    await mkdir(join(repoPath, 'dir'))
+    await commitFile(repoPath, path, 'base\n')
+    await rm(join(repoPath, path.split('/')[0]!), { recursive: true })
+    await mkdir(join(repoPath, staged, '..'), { recursive: true })
+    await writeFile(join(repoPath, staged), 'something else\n')
+    await git(repoPath, ['add', '-A'])
+
+    const service = createService()
+    const session = await service.create(gitWorkingTreeSource(repoPath), options)
+    const entry = findSessionEntry(session.entries, 'staged', path)
+    await expect(service.applyGitWorkingTreeAction(session.sessionId, entry.id, 'unstage'))
+      .rejects.toThrow('is staged in its place')
+    expect(normalizeLineEndings(await gitOutput(repoPath, ['show', `:${staged}`]))).toBe('something else\n')
+
+    // The other way round works: first the new file, then the deletion if it is still staged.
+    for (const next of [staged, path]) {
+      const { sessionId, entries } = await service.create(gitWorkingTreeSource(repoPath), options)
+      const nextEntry = entries.find((item) => item.scope === 'staged' && item.path === next)
+      if (nextEntry) await service.applyGitWorkingTreeAction(sessionId, nextEntry.id, 'unstage')
+    }
+    expect((await gitOutput(repoPath, ['diff', '--cached'])).trim()).toBe('')
+  }, 15000)
+
+  it('unstages a rename into a folder with the old name', async () => {
+    const repoPath = await createRepo()
+    await commitFile(repoPath, 'foo', 'one\ntwo\nthree\n')
+    await git(repoPath, ['mv', 'foo', 'tmp'])
+    await mkdir(join(repoPath, 'foo'))
+    await git(repoPath, ['mv', 'tmp', 'foo/bar'])
+
+    const service = createService()
+    const session = await service.create(gitWorkingTreeSource(repoPath), options)
+    const entry = findSessionEntry(session.entries, 'staged', 'foo/bar')
+    await service.applyGitWorkingTreeAction(session.sessionId, entry.id, 'unstage')
+    expect((await gitOutput(repoPath, ['diff', '--cached'])).trim()).toBe('')
+  }, 15000)
+
   it('discards a deleted file whose folder is gone or empty', async () => {
     const repoPath = await createRepo()
     await mkdir(join(repoPath, 'dir'))
