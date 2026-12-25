@@ -2,15 +2,10 @@ import { getParentPath, ROOT_GROUP } from '../path-utils'
 import type { DirectoryEntryResult } from '../types'
 
 const LOW_PRIORITY_DEFAULT_BASENAMES = new Set([
-  'bun.lock',
   'bun.lockb',
-  'cargo.lock',
-  'composer.lock',
   'go.sum',
   'package-lock.json',
   'pnpm-lock.yaml',
-  'poetry.lock',
-  'yarn.lock',
 ])
 
 const LOW_PRIORITY_DEFAULT_DIRECTORIES = new Set([

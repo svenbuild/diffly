@@ -228,26 +228,16 @@
 
   function selectedDocumentTarget(side: 'left' | 'right'): DocumentTarget | null {
     if (!activeDiffSessionId || !activeDiffSource) return null
-    const entryId = mode === 'file'
-      ? 'file'
-      : directoryEntries.find((entry) => entry.relativePath === selectedRelativePath)?.diffEntryId
+    const entryId = selectedEntryId
     if (!entryId) return null
 
     if (activeDiffSource.kind === 'local') {
       return { kind: 'local', sessionId: activeDiffSessionId, entryId, side }
     }
-    if (activeDiffSource.kind === 'git') {
-      if (activeDiffSource.selection.kind === 'workingTree') {
-        return gitScope === 'staged'
-          ? { kind: 'gitIndex', sessionId: activeDiffSessionId, entryId }
-          : { kind: 'gitWorktree', sessionId: activeDiffSessionId, entryId }
-      }
-      return {
-        kind: 'scratch',
-        sourceSessionId: activeDiffSessionId,
-        sourceEntryId: entryId,
-        sourceSide: side,
-      }
+    if (activeDiffSource.kind === 'git' && activeDiffSource.selection.kind === 'workingTree') {
+      return gitScope === 'staged'
+        ? { kind: 'gitIndex', sessionId: activeDiffSessionId, entryId }
+        : { kind: 'gitWorktree', sessionId: activeDiffSessionId, entryId }
     }
     return {
       kind: 'scratch',
@@ -355,7 +345,6 @@
     }
     if (
       mode !== 'directory' ||
-      event.defaultPrevented ||
       event.altKey ||
       event.ctrlKey ||
       event.metaKey ||
@@ -653,7 +642,6 @@
         <button
           class="secondary toolbar-button"
           type="button"
-          disabled={$dirtyDocumentCount === 0}
           on:click={saveAllDocuments}
         >Save All ({$dirtyDocumentCount})</button>
         {/if}

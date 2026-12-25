@@ -14,14 +14,7 @@ export interface StartupProfileSnapshot {
   wallReadyAtMs: number | null
 }
 
-interface StartupProfileState {
-  enabled: boolean
-  marks: StartupProfileMark[]
-  ready: boolean
-  readyAtMs: number | null
-  readyLabel: string
-  wallReadyAtMs: number | null
-}
+type StartupProfileState = Omit<StartupProfileSnapshot, 'timeOriginMs'> & { enabled: boolean }
 
 let startupProfileState: StartupProfileState | null = null
 
@@ -117,12 +110,5 @@ function logStartupProfile() {
     return
   }
 
-  console.log(`[diffly-startup-renderer] ${JSON.stringify({
-    marks: startupProfileState.marks,
-    ready: startupProfileState.ready,
-    readyAtMs: startupProfileState.readyAtMs,
-    readyLabel: startupProfileState.readyLabel,
-    timeOriginMs: performance.timeOrigin,
-    wallReadyAtMs: startupProfileState.wallReadyAtMs,
-  })}`)
+  console.log(`[diffly-startup-renderer] ${JSON.stringify(window.__difflyStartupProfile)}`)
 }

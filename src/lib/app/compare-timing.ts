@@ -159,7 +159,7 @@ export function finishCompareTiming(
   clearActiveRunTimeout()
 
   const totalMs = performance.now() - run.start
-  performance.measure(measureName(run, 'total'), markName(run, 'start'), markName(run, name))
+  performance.measure(markName(run, 'total'), markName(run, 'start'), markName(run, name))
   console.info(`[Diffly timing #${run.id}] ${run.label} first diff ready in ${formatMs(totalMs)}`)
   console.table(timingRows(run))
   activeRun = null
@@ -316,10 +316,6 @@ function clearActiveRunTimeout() {
 }
 
 function markName(run: CompareTimingRun, name: string) {
-  return `diffly.compare.${run.id}.${name}`
-}
-
-function measureName(run: CompareTimingRun, name: string) {
   return `diffly.compare.${run.id}.${name}`
 }
 

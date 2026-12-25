@@ -2228,6 +2228,14 @@
     }
   }
 
+  function rememberRecentSource(...args: Parameters<typeof addRecentSource>) {
+    void addRecentSource(...args)
+      .then(() => {
+        recentsReloadRequestId += 1
+      })
+      .catch(() => undefined)
+  }
+
   async function openSessionSource(
     source: GitDiffSource | GithubDiffSource,
     metadata: GithubPullRequestMetadata | null = null,
@@ -2235,11 +2243,7 @@
     if (source.kind === 'git') {
       const succeeded = await runSessionCompare(source)
       if (succeeded) {
-        void addRecentSource(source)
-          .then(() => {
-            recentsReloadRequestId += 1
-          })
-          .catch(() => undefined)
+        rememberRecentSource(source)
       }
       return
     }
@@ -2260,11 +2264,7 @@
     // metadata; PRs only attach a title when the setup metadata belongs to
     // this PR (a refresh may have stale metadata).
     if (source.kind === 'githubCompare') {
-      void addRecentSource(source)
-        .then(() => {
-          recentsReloadRequestId += 1
-        })
-        .catch(() => undefined)
+      rememberRecentSource(source)
       return
     }
     if (source.kind === 'githubCommit') {
@@ -2276,16 +2276,12 @@
       metadata.owner.toLowerCase() === source.owner.toLowerCase() &&
       metadata.repo.toLowerCase() === source.repo.toLowerCase() &&
       metadata.pullNumber === source.pullNumber
-    void addRecentSource(
+    rememberRecentSource(
       source,
       metadataMatchesSource && metadata
         ? { title: metadata.title || null }
         : undefined,
     )
-      .then(() => {
-        recentsReloadRequestId += 1
-      })
-      .catch(() => undefined)
   }
 
   // Shared compare entry point for diff-session sources (git, GitHub): the
