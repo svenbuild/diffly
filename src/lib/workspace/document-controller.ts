@@ -178,7 +178,7 @@ export class DocumentController {
     try {
       for (const item of copies) {
         const exported = await this.saveAs(item.id)
-        if (exported?.canceled) return { ok: false as const, error: { code: 'READ_ONLY_SOURCE' as const } }
+        if (exported?.canceled) return { ok: false as const, canceled: true, error: { code: 'READ_ONLY_SOURCE' as const } }
       }
     } finally {
       for (const item of copies) this.patch(item.id, { saving: false })

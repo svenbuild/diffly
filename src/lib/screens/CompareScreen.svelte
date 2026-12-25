@@ -142,6 +142,8 @@
   let undoReviewBusy = false
   let undoReviewError = ''
   let saveAllError = ''
+  let saveAllErrorSession: string | null = null
+  $: if (saveAllError && (saveAllErrorSession !== activeDiffSessionId || $dirtyDocumentCount === 0)) saveAllError = ''
   $: if (undoReviewSession && undoReviewSession !== activeDiffSessionId) undoReviewSession = ''
   let editSide: 'left' | 'right' = 'right'
   let editSurface: 'diff' | 'file' = 'diff'
@@ -257,10 +259,11 @@
 
   async function saveAllDocuments() {
     saveAllError = ''
+    saveAllErrorSession = activeDiffSessionId
     try {
       const result = await workspaceDocumentController.saveAll()
       if (result?.ok) await runCompare()
-      else if (result) saveAllError = `Save failed: ${result.error.code}`
+      else if (result && !('canceled' in result)) saveAllError = `Save failed: ${result.error.code}`
     } catch (error) {
       saveAllError = error instanceof Error ? error.message : String(error)
     }
@@ -653,7 +656,6 @@
           disabled={$dirtyDocumentCount === 0}
           on:click={saveAllDocuments}
         >Save All ({$dirtyDocumentCount})</button>
-        {#if saveAllError}<span role="alert">{saveAllError}</span>{/if}
         {/if}
         <button
           class="secondary toolbar-button icon-button settings-button"
@@ -678,8 +680,8 @@
     {/snippet}
   </AppTopBar>
 
-  {#if errorMessage}
-    <p class="error-banner">{errorMessage}</p>
+  {#if errorMessage || saveAllError}
+    <p class="error-banner">{errorMessage || saveAllError}</p>
   {/if}
 
   <section
