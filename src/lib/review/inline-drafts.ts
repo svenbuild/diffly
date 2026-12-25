@@ -22,6 +22,22 @@ export function dropInlineDraft(annotation: Annotation | LineAnnotation<DifflyCo
   if (sessionId && key) reviewThreadController.dropDraft(sessionId, key)
 }
 
+export function sendInlineComment(
+  annotation: Annotation | LineAnnotation<DifflyCommentAnnotation>,
+  send: () => void | Promise<void>,
+) {
+  return reviewThreadController.whileSending(async () => {
+    // Before the comments load again, or the sent text would come back with them.
+    dropInlineDraft(annotation)
+    try {
+      await send()
+    } catch (error) {
+      saveInlineDraft(annotation)
+      throw error
+    }
+  })
+}
+
 export async function loadInlineDrafts(sessionId: string) {
   await reviewThreadController.flushDrafts()
   return listReviewDrafts(sessionId)
@@ -33,7 +49,7 @@ export function withStoredDrafts(open: Annotation[], stored: ReviewCommentDraft[
   for (const { metadata } of open) Object.assign(metadata, { sessionId, entryId })
   const restored = stored.flatMap(({ key, body }) => {
     const [, side, line, id] = /^inline:(additions|deletions):(\d+):([\s\S]+)$/.exec(key) ?? []
-    if (id !== entryId || findOpenDraft(open, side as AnnotationSide, Number(line))) return []
+    if (id !== entryId || reviewThreadController.isDropped(sessionId, key) || findOpenDraft(open, side as AnnotationSide, Number(line))) return []
     return [{
       side: side as AnnotationSide,
       lineNumber: Number(line),

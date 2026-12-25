@@ -6,7 +6,7 @@ import type {
 import { getReviewProfile, replyReviewThread, resolveReviewThread, reopenReviewThread } from '../api'
 import { createAppIcon } from '../icons/app-icons'
 import type { ReviewAuthor, ReviewThread } from '../review-types'
-import { dropInlineDraft, saveInlineDraft } from '../review/inline-drafts'
+import { dropInlineDraft, saveInlineDraft, sendInlineComment } from '../review/inline-drafts'
 import { markDraftSaved, registerDraftEditor } from './comment-drafts'
 
 export interface DifflyCommentAnnotation {
@@ -243,15 +243,12 @@ function buildComposer(
     submit.disabled = true
     cancel.disabled = true
     input.readOnly = true
-    // Before the comments load again, or the sent text would come back with them.
-    dropInlineDraft(annotation)
     try {
-      await callbacks.onSave(annotation)
+      await sendInlineComment(annotation, () => callbacks.onSave(annotation))
       markDraftSaved(annotation)
       unregisterDraftEditor()
       onSaved()
     } catch (error) {
-      saveInlineDraft(annotation)
       input.setCustomValidity(error instanceof Error ? error.message : 'Unable to save comment.')
       input.reportValidity()
     } finally {

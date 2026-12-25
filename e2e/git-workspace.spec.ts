@@ -396,15 +396,22 @@ test('asks before a started resolution is lost with the window', async () => {
   await page.getByRole('button', { name: 'Resolve', exact: true }).click()
   await page.getByRole('button', { name: 'Accept current change', exact: true }).click()
   await expect(page.getByText('1 of 1 conflicts resolved')).toBeVisible()
-  const closeWindow = (answer: 'accept' | 'dismiss') => {
-    const asked = page.waitForEvent('dialog').then(async (dialog) => { await dialog[answer](); return dialog.message() })
-    return Promise.all([asked, app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.close())])
+  // The real question is a native box, which a test cannot answer.
+  const closeWindow = async (answer: boolean) => {
+    await page.evaluate((answer) => {
+      window.confirm = (question) => {
+        document.body.dataset.question = question
+        return answer
+      }
+    }, answer)
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.close())
   }
-  const [question] = await closeWindow('dismiss')
-  expect(question).toContain('started resolution')
+  await closeWindow(false)
+  await expect.poll(() => page.evaluate(() => document.body.dataset.question)).toContain('started resolution')
+  await page.waitForTimeout(300)
   await expect(page.getByText('1 of 1 conflicts resolved')).toBeVisible()
   const closed = page.waitForEvent('close')
-  await closeWindow('accept')
+  await closeWindow(true)
   await closed
 })
 

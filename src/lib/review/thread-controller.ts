@@ -23,6 +23,8 @@ export class ThreadController {
   private generation = 0
   /** The last typed text per session and key. */
   private typedDrafts = new Map<string, string>()
+  /** Sent or cancelled drafts, which an older list can still contain. */
+  private droppedDrafts = new Set<string>()
   /** Drafts that are being saved and comments that are being sent. They never reject. */
   private running = new Set<Promise<void>>()
   private pendingDrafts = new Map<string, { timer: number; save: () => void }>()
@@ -82,6 +84,7 @@ export class ThreadController {
     if (!sessionId) return
     const pendingKey = `${sessionId}:${key}`
     this.typedDrafts.set(pendingKey, body)
+    this.droppedDrafts.delete(pendingKey)
     this.cancelPendingDraft(pendingKey)
     const save = () => {
       this.cancelPendingDraft(pendingKey)
@@ -95,6 +98,17 @@ export class ThreadController {
       }).catch((error) => reviewThreads.update((state) => ({ ...state, error: message(error) }))))
     }
     this.pendingDrafts.set(pendingKey, { timer: window.setTimeout(save, 400), save })
+  }
+
+  isDropped(sessionId: string, key: string) {
+    return this.droppedDrafts.has(`${sessionId}:${key}`)
+  }
+
+  /** A reload or closing the window waits for `send`. */
+  whileSending<T>(send: () => Promise<T>) {
+    const sending = send()
+    this.track(sending)
+    return sending
   }
 
   private track(work: Promise<unknown>) {
@@ -123,6 +137,7 @@ export class ThreadController {
 
   dropDraft(sessionId: string, key: string) {
     const pendingKey = `${sessionId}:${key}`
+    this.droppedDrafts.add(pendingKey)
     this.typedDrafts.delete(pendingKey)
     this.cancelPendingDraft(pendingKey)
     reviewThreads.update((state) => {
@@ -252,9 +267,7 @@ export class ThreadController {
   private async mutate(operation: () => Promise<ReviewThread>) {
     reviewThreads.update((state) => ({ ...state, saving: true, error: null }))
     try {
-      const sending = operation()
-      this.track(sending)
-      const thread = await sending
+      const thread = await this.whileSending(operation)
       reviewThreads.update((state) => ({
         ...state,
         saving: false,
