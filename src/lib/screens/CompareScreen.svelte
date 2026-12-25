@@ -42,9 +42,8 @@
   } from '../workspace/document-store'
   import { workspaceDocumentController } from '../workspace/document-controller'
   import SearchPanel from '../search/SearchPanel.svelte'
-  import { comparisonSearch } from '../search/search-store'
-  import { workspaceSearchController } from '../search/search-controller'
-  import type { SearchMatch } from '../search-types'
+  import { comparisonSearch, type SearchResult } from '../search/search-store'
+  import { matchInEntries, workspaceSearchController } from '../search/search-controller'
   import ReviewWorkspacePanel from '../review/ReviewWorkspacePanel.svelte'
   import { workspaceConflictController } from '../conflicts/conflict-controller'
   import { listReviewThreadCounts, undoWorkspaceOperation } from '../api'
@@ -359,10 +358,14 @@
     }
   }
 
-  async function navigateToSearchMatch(match: SearchMatch) {
-    const entry = directoryEntries.find((candidate) => candidate.diffEntryId === match.entryId)
+  async function navigateToSearchMatch(result: SearchResult) {
+    const match = matchInEntries(result, directoryEntries)
+    const editing = $documentWorkspace.mode === 'edit'
+    // The diff can show another version of the file, the editor opens exactly the one that was found.
+    const entry = directoryEntries.find((candidate) => candidate.diffEntryId === match.entryId) ??
+      (editing ? undefined : directoryEntries.find((candidate) => candidate.relativePath === match.path))
     if (entry && selectedRelativePath !== entry.relativePath) await selectEntry(entry)
-    if ($documentWorkspace.mode === 'edit') {
+    if (editing) {
       await workspaceDocumentController.open(match.target)
       workspaceDocumentController.focusMatch(
         match.target,
@@ -372,7 +375,7 @@
       )
     } else {
       window.dispatchEvent(new CustomEvent('diffly:scroll-to-diff-line', {
-        detail: { entryId: match.entryId, side: match.target.kind === 'local' && match.target.side === 'left' ? 'deletions' : 'additions', lineNumber: match.lineNumber },
+        detail: { entryId: entry?.diffEntryId ?? match.entryId, side: match.side === 'left' ? 'deletions' : 'additions', lineNumber: match.lineNumber },
       }))
     }
   }

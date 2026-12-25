@@ -1,14 +1,14 @@
 <script lang="ts">
   import { onDestroy, onMount, tick } from 'svelte'
   import { applyComparisonReplace, previewComparisonReplace } from '../api'
-  import type { ComparisonSearchQuery, SearchMatch } from '../search-types'
+  import type { ComparisonSearchQuery } from '../search-types'
   import type { ReplaceAllPreview } from '../search-types'
-  import { comparisonSearch } from './search-store'
+  import { comparisonSearch, type SearchResult } from './search-store'
   import { workspaceSearchController } from './search-controller'
   import { workspaceDocumentController } from '../workspace/document-controller'
 
   export let sessionId: string
-  export let onNavigate: (match: SearchMatch) => Promise<void> | void = () => {}
+  export let onNavigate: (match: SearchResult) => Promise<void> | void = () => {}
   export let onReplaced: () => Promise<void> | void = () => {}
 
   let query: ComparisonSearchQuery = $comparisonSearch.query
@@ -135,7 +135,7 @@
     }
   }
 
-  function activate(match: SearchMatch, index: number) {
+  function activate(match: SearchResult, index: number) {
     workspaceSearchController.select(index)
     void onNavigate(match)
   }

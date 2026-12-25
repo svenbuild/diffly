@@ -1,9 +1,10 @@
 import { get } from 'svelte/store'
 import { cancelComparisonSearch, pollComparisonSearch, startComparisonSearch } from '../api'
 import type { ComparisonSearchQuery, SearchMatch } from '../search-types'
+import type { DirectoryEntryResult } from '../types'
 import { documentWorkspace, workspaceDocumentId } from '../workspace/document-store'
 import { createSearchMatcher, pathMatchesFilter } from './search-matcher'
-import { comparisonSearch } from './search-store'
+import { comparisonSearch, type SearchResult } from './search-store'
 
 export class SearchController {
   private generation = 0
@@ -74,6 +75,7 @@ export class SearchController {
   }
 
   private async poll(jobId: string, generation: number) {
+    const shown = new Map(get(comparisonSearch).results.map((result) => [lineKey(result), result]))
     while (generation === this.generation) {
       const batch = await pollComparisonSearch(jobId)
       if (generation !== this.generation) return
@@ -82,12 +84,21 @@ export class SearchController {
           .filter((document) => document.dirty)
           .map((document) => document.id),
       )
+      const added: SearchResult[] = []
+      for (const match of batch.matches) {
+        if (dirtyIds.has(workspaceDocumentId(match.target))) continue
+        const key = lineKey(match)
+        const twin = shown.get(key)
+        if (twin) {
+          (twin.twins ??= []).push(match)
+        } else {
+          shown.set(key, match)
+          added.push(match)
+        }
+      }
       comparisonSearch.update((state) => ({
         ...state,
-        results: [
-          ...state.results,
-          ...batch.matches.filter((match) => !dirtyIds.has(workspaceDocumentId(match.target))),
-        ],
+        results: [...state.results, ...added],
         scannedDocuments: batch.scannedDocuments,
         totalDocuments: batch.totalDocuments,
         totalMatches: batch.totalMatches,
@@ -100,8 +111,19 @@ export class SearchController {
   }
 }
 
-function draftMatches(query: ComparisonSearchQuery): SearchMatch[] {
-  const results: SearchMatch[] = []
+/** Of a result and its twins, the one whose entry is in `entries`, the current tab. */
+export function matchInEntries(result: SearchResult, entries: Array<Pick<DirectoryEntryResult, 'diffEntryId'>>) {
+  const ids = new Set(entries.map((entry) => entry.diffEntryId))
+  return [result, ...result.twins ?? []].find((match) => ids.has(match.entryId)) ?? result
+}
+
+/** A git working tree lists a file once per scope, so the same line can be found in each of them. */
+function lineKey(match: SearchMatch) {
+  return [match.path, match.side, match.lineNumber, match.startColumn, match.preview].join('\0')
+}
+
+function draftMatches(query: ComparisonSearchQuery): SearchResult[] {
+  const results: SearchResult[] = []
   const matcher = createSearchMatcher(query)
   for (const item of get(documentWorkspace).documents.values()) {
     if (!item.dirty || !pathMatchesFilter(item.document.displayPath, query.pathFilter)) continue

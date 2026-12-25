@@ -1,11 +1,16 @@
 import { writable } from 'svelte/store'
 import type { ComparisonSearchQuery, SearchMatch } from '../search-types'
 
+export interface SearchResult extends SearchMatch {
+  /** The same line of the same file, found again in another scope of a git working tree. */
+  twins?: SearchMatch[]
+}
+
 export interface SearchState {
   open: boolean
   query: ComparisonSearchQuery
   jobId: string | null
-  results: SearchMatch[]
+  results: SearchResult[]
   selectedIndex: number
   running: boolean
   scannedDocuments: number

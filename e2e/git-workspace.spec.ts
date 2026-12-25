@@ -76,6 +76,46 @@ test('resolves a merge conflict with Current and stages the result', async () =>
   expect(await readFile(path, 'utf8')).toBe(`current${expectedEol}`)
 })
 
+test('lists each search result once, opens it in every tab and replaces it everywhere', async () => {
+  for (const name of ['a.txt', 'b.txt']) await writeFile(join(root, name), 'base\n')
+  await git(['add', '.'])
+  await git(['commit', '-m', 'base'])
+  await writeFile(join(root, 'b.txt'), 'token staged\n')
+  await git(['add', '.'])
+  await writeFile(join(root, 'a.txt'), 'token unstaged\n')
+  await writeFile(join(root, 'c.txt'), 'token untracked\n')
+
+  await launchGitWorkspace()
+  await page.getByRole('button', { name: 'Search', exact: true }).click()
+  const panel = page.getByRole('complementary', { name: 'Search entire comparison' })
+  await panel.getByPlaceholder('Search comparison').fill('token')
+  await expect(panel.getByText('3 results', { exact: true })).toBeVisible()
+
+  const scopes = page.getByRole('group', { name: 'Git scope' })
+  for (const [scope, files] of [['All', ['c.txt', 'a.txt', 'b.txt']], ['Staged', ['b.txt']], ['Unstaged', ['a.txt']]] as const) {
+    await scopes.getByRole('button', { name: new RegExp(`^${scope}`) }).click()
+    for (const file of files) {
+      await panel.getByRole('button', { name: new RegExp(`^${file}:1`) }).click()
+      await expect.poll(selectedPath).toBe(file)
+    }
+  }
+
+  await panel.getByRole('button', { name: 'Replace…' }).click()
+  await panel.getByPlaceholder('Replace with').fill('word')
+  await panel.getByRole('button', { name: 'Preview', exact: true }).click()
+  await panel.getByRole('button', { name: /^Replace in \d+ files$/ }).click()
+  for (const [file, text] of [['a.txt', 'word unstaged'], ['b.txt', 'word staged'], ['c.txt', 'word untracked']]) {
+    await expect.poll(() => readFile(join(root, file!), 'utf8')).toContain(text)
+  }
+  expect((await git(['show', ':b.txt'])).stdout).toContain('word staged')
+})
+
+function selectedPath() {
+  return page.evaluate(() => (window as unknown as {
+    __difflyE2E: { getState(): { selectedRelativePath: string | null } }
+  }).__difflyE2E.getState().selectedRelativePath)
+}
+
 async function launchGitWorkspace() {
   const environment = { ...process.env }
   delete environment.ELECTRON_RUN_AS_NODE

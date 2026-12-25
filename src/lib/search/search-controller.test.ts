@@ -1,14 +1,17 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { get } from 'svelte/store'
-import type { ComparisonSearchQuery } from '../search-types'
+import type { ComparisonSearchQuery, SearchBatch, SearchMatch } from '../search-types'
 import { documentWorkspace, type WorkspaceDocumentState } from '../workspace/document-store'
-import { SearchController } from './search-controller'
+import { matchInEntries, SearchController } from './search-controller'
 import { comparisonSearch } from './search-store'
+
+const batches: SearchMatch[][] = []
 
 vi.mock('../api', () => ({
   startComparisonSearch: async () => ({ jobId: 'job' }),
-  pollComparisonSearch: async () => ({
-    matches: [], scannedDocuments: 0, totalDocuments: 0, totalMatches: 0, done: true, cancelled: false, error: null,
+  pollComparisonSearch: async (): Promise<SearchBatch> => ({
+    matches: batches.shift() ?? [],
+    scannedDocuments: 0, totalDocuments: 0, totalMatches: 0, done: batches.length === 0, cancelled: false, error: null,
   }),
   cancelComparisonSearch: async () => undefined,
 }))
@@ -51,5 +54,49 @@ describe('search in unsaved files', () => {
     await new SearchController().start('session', { ...query, text: '(', regex: true })
     expect(get(comparisonSearch).running).toBe(false)
     expect(get(comparisonSearch).error).toBeTruthy()
+  })
+})
+
+describe('results of a git working tree', () => {
+  const match = (scope: string, preview: string, change: Partial<SearchMatch> = {}): SearchMatch => {
+    const entryId = `git:${scope}::a.ts`
+    return {
+      id: `${entryId}:right:3:4`, entryId, path: 'a.ts', side: 'right', lineNumber: 3, startColumn: 4, endColumn: 8, preview,
+      target: { kind: scope === 'staged' ? 'gitIndex' : 'gitWorktree', sessionId: 'session', entryId },
+      ...change,
+    }
+  }
+  const entries = (...scopes: string[]) => scopes.map((scope) => ({ diffEntryId: `git:${scope}::a.ts` }))
+
+  async function search(...found: SearchMatch[][]) {
+    vi.stubGlobal('window', { setTimeout })
+    documentWorkspace.update((state) => ({ ...state, documents: new Map() }))
+    batches.push(...found)
+    await new SearchController().start('session', query)
+    vi.unstubAllGlobals()
+    return get(comparisonSearch).results
+  }
+
+  it('shows the same line of the same file once and opens it in the current tab', async () => {
+    const all = match('all', 'the auth line')
+    const staged = match('staged', 'the auth line')
+    // The twin can come with a later batch.
+    const results = await search([all], [staged])
+    expect(results).toHaveLength(1)
+    expect(matchInEntries(results[0]!, entries('all'))).toMatchObject({ entryId: all.entryId, target: all.target })
+    expect(matchInEntries(results[0]!, entries('staged'))).toMatchObject({ entryId: staged.entryId, target: staged.target })
+    expect(matchInEntries(results[0]!, entries('unstaged'))).toBe(results[0])
+  })
+
+  it('shows versions with different text, sides, lines or columns', async () => {
+    const results = await search([
+      match('all', 'the auth line'),
+      match('staged', 'the auth word'),
+      match('all', 'the auth line', { side: 'left' }),
+      match('all', 'the auth line', { lineNumber: 4 }),
+      match('all', 'the auth line', { startColumn: 5 }),
+      match('all', 'the auth line', { path: 'b.ts' }),
+    ])
+    expect(results).toHaveLength(6)
   })
 })
