@@ -1502,10 +1502,11 @@
     }
 
     const startupTarget = await resolveStartupTarget(overridePath, pathInfo)
+    // A side can have been accepted meanwhile, here and below.
+    if (showStartedResolution()) return
 
     if (startupTarget) {
       await applyStartupTarget(startupTarget)
-      // A side can have been accepted while the folder was opening.
       if (showStartedResolution()) return
       screen = 'setup'
       errorMessage = ''

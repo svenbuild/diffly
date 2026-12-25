@@ -26,6 +26,7 @@
   // Another file or comparison starts with empty fields, until its own drafts are loaded.
   $: if (fieldsFor !== hydrationKey) {
     fieldsFor = hydrationKey
+    hydratedFor = ''
     newBody = ''
     replyBodies = {}
   }

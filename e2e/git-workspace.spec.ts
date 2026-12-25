@@ -476,19 +476,20 @@ test('keeps a review comment that was typed right before a reload', async () => 
     await page.getByRole('button', { name: 'Review', exact: true }).click()
     await page.getByRole('button', { name: 'Comments', exact: true }).click()
   }
-  const comment = page.getByPlaceholder('Add a multiline review comment…')
+  // A function, because a restart gives another page.
+  const comment = () => page.getByPlaceholder('Add a multiline review comment…')
   await openComments()
-  await comment.fill('typed right before F5')
+  await comment().fill('typed right before F5')
   await reloadComparison()
-  await expect(comment).toHaveValue('typed right before F5')
+  await expect(comment()).toHaveValue('typed right before F5')
 
   const release = await holdBack('diffly:createDiffSession')
   await page.keyboard.press('F5')
   await release.called()
-  await comment.fill('typed during the reload')
+  await comment().fill('typed during the reload')
   await release()
   await expect(page.locator('.compare-loading-overlay')).toHaveCount(0)
-  await expect(comment).toHaveValue('typed during the reload')
+  await expect(comment()).toHaveValue('typed during the reload')
 
   // After a restart it is still there, and not in the field of another file.
   await page.waitForTimeout(500)
@@ -496,30 +497,38 @@ test('keeps a review comment that was typed right before a reload', async () => 
   await app.close().catch(() => undefined)
   await launchGitWorkspace()
   await openComments()
-  await expect(comment).toHaveValue('typed during the reload')
+  await expect(comment()).toHaveValue('typed during the reload')
   await selectFile('b.txt')
-  await expect(comment).toHaveValue('')
+  await expect(comment()).toHaveValue('')
   await selectFile('a.txt')
-  await expect(comment).toHaveValue('typed during the reload')
+  await expect(comment()).toHaveValue('typed during the reload')
+
+  // Also when the other file was left again before its comments were loaded.
+  const releaseThreads = await holdBack('diffly:review:listThreads')
+  await selectFile('b.txt')
+  await releaseThreads.called()
+  await selectFile('a.txt')
+  await releaseThreads()
+  await expect(comment()).toHaveValue('typed during the reload')
 
   // Neither closing the list nor another file takes text of the last moment away.
-  await comment.fill('typed before the list was closed')
+  await comment().fill('typed before the list was closed')
   await page.getByRole('button', { name: 'Comments', exact: true }).click()
-  await expect(comment).toHaveCount(0)
+  await expect(comment()).toHaveCount(0)
   await page.getByRole('button', { name: 'Comments', exact: true }).click()
-  await expect(comment).toHaveValue('typed before the list was closed')
-  await comment.fill('typed during the reload')
+  await expect(comment()).toHaveValue('typed before the list was closed')
+  await comment().fill('typed during the reload')
   await selectFile('b.txt')
   await selectFile('a.txt')
-  await expect(comment).toHaveValue('typed during the reload')
+  await expect(comment()).toHaveValue('typed during the reload')
 
   // Once it is sent, it does not come back.
   await page.waitForTimeout(500)
   await page.getByRole('button', { name: 'Start thread', exact: true }).click()
-  await expect(comment).toHaveValue('')
+  await expect(comment()).toHaveValue('')
   await reloadComparison()
   await expect(page.getByRole('region', { name: 'Review threads' }).getByText('typed during the reload')).toBeVisible()
-  await expect(comment).toHaveValue('')
+  await expect(comment()).toHaveValue('')
 })
 
 test('opens the selected conflict as soon as the started one is resolved or reset', async () => {

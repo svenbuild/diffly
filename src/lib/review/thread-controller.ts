@@ -31,6 +31,8 @@ export class ThreadController {
     const generation = ++this.generation
     reviewThreads.update((state) => ({
       ...state,
+      // The same keys mean something else in another comparison.
+      ...(state.sessionId === sessionId ? {} : { threads: [], drafts: new Map() }),
       sessionId,
       entryId: entryId ?? null,
       loading: true,
