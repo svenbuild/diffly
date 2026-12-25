@@ -204,14 +204,14 @@
   .comment-menu > div { position: absolute; z-index: 5; top: 100%; right: 0; display: grid; min-width: 150px; padding: 5px; background: var(--overlay-surface); border: 1px solid var(--border); }
   article { display: grid; gap: 7px; padding: 9px; border-bottom: 1px solid var(--border-color); }
   article.selected { box-shadow: inset 2px 0 var(--accent); }
-  article.outdated { background: color-mix(in srgb, var(--diff-removed) 6%, transparent); }
+  article.outdated { background: color-mix(in srgb, var(--danger) 6%, transparent); }
   .anchor { display: flex; justify-content: space-between; width: 100%; padding: 0; border: 0; background: transparent; text-align: left; }
   .anchor span { text-transform: uppercase; color: var(--accent); font-size: 10px; }
   .anchor span.resolved { color: var(--muted-text); }
   .comment { display: grid; gap: 4px; padding-left: 8px; border-left: 2px solid var(--border-color); }
   .comment-meta { justify-content: space-between; }
   .comment p, .outdated-note, .muted, .error { margin: 0; white-space: pre-wrap; }
-  .error, .danger { color: var(--diff-removed); }
+  .error, .danger { color: var(--danger); }
   .link { min-height: 0; padding: 0; border: 0; background: none; color: var(--muted-text); }
-  pre { overflow: auto; margin: 0; padding: 6px; background: var(--code-surface); font-size: 11px; }
+  pre { overflow: auto; margin: 0; padding: 6px; background: var(--surface-alt); font-size: 11px; }
 </style>

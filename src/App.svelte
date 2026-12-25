@@ -3505,6 +3505,6 @@
   .workspace-dialog { width: min(520px, 100%); padding: 18px; border: 1px solid var(--border-color); border-radius: 8px; background: var(--panel-surface); box-shadow: 0 18px 60px rgb(0 0 0 / 45%); }
   .workspace-dialog h2 { margin: 0 0 8px; font-size: 17px; }
   .workspace-dialog p { margin: 0 0 14px; color: var(--muted-text); }
-  .workspace-dialog .workspace-dialog-error { color: var(--diff-removed); }
+  .workspace-dialog .workspace-dialog-error { color: var(--danger); }
   .workspace-dialog-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 7px; }
 </style>

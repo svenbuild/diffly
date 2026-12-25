@@ -1986,7 +1986,7 @@ button.filter-chip.tooLarge:focus-visible {
 }
 
 .workspace-mode-switcher .toolbar-button.active {
-  background: var(--hover-surface);
+  background: var(--surface-alt);
   color: var(--accent);
 }
 
@@ -1997,17 +1997,17 @@ button.filter-chip.tooLarge:focus-visible {
   border-radius: 6px;
   background: var(--surface);
   color: var(--text);
-  font: 13px/1.5 var(--font-sans, sans-serif);
+  font: 13px/1.5 var(--ui-font);
 }
 .diffly-thread-actions { display: flex; justify-content: space-between; align-items: center; }
 .diffly-review-thread .diffly-comment-body { padding: 10px 0; }
 .diffly-review-thread form { display: flex; gap: 8px; align-items: flex-end; }
 .diffly-review-thread textarea { flex: 1; min-width: 0; resize: vertical; font: inherit; color: inherit; background: transparent; border: 1px solid var(--border-subtle); padding: 8px; border-radius: 4px; }
 .diffly-review-thread button { font: inherit; cursor: pointer; padding: 4px 8px; border: 1px solid var(--border-subtle); border-radius: 4px; color: var(--text); background: var(--surface); }
-.diffly-review-thread button:hover, .diffly-hunk-actions button:hover { background: var(--hover-surface); }
+.diffly-review-thread button:hover, .diffly-hunk-actions button:hover { background: var(--surface-alt); }
 .diffly-review-thread button:focus-visible, .diffly-hunk-actions button:focus-visible, .diffly-comment-composer textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .diffly-review-thread [role="alert"]:empty { display: none; }
-.diffly-hunk-actions { display: flex; align-items: center; gap: 8px; padding: 6px 10px; color: var(--text); font: 12px/1.5 var(--font-sans, sans-serif); }
+.diffly-hunk-actions { display: flex; align-items: center; gap: 8px; padding: 6px 10px; color: var(--text); font: 12px/1.5 var(--ui-font); }
 .diffly-hunk-actions button { padding: 3px 8px; border: 1px solid var(--border-subtle); border-radius: 4px; background: var(--surface); color: inherit; cursor: pointer; }
 .compare-layout:not(.inline-review-active) .diffly-hunk-actions { display: none; }
 .diffly-comment-text { white-space: pre-wrap; }

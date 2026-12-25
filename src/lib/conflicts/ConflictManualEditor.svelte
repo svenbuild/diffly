@@ -127,5 +127,5 @@
   footer { justify-content: flex-end; border-top: 1px solid var(--border-color); border-bottom: 0; color: var(--muted-text); font-size: 11px; }
   .editor-host { position: relative; min-height: 0; overflow: auto; }
   .editor-host > p { position: absolute; inset: 0; display: grid; place-items: center; color: var(--muted-text); }
-  .editor-host > p.error { color: var(--diff-removed); }
+  .editor-host > p.error { color: var(--danger); }
 </style>

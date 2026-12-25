@@ -174,7 +174,7 @@
   header, footer { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 10px; border-bottom: 1px solid var(--border-color); }
   header span, p { color: var(--muted-text); font-size: 11px; }
   p { padding: 8px 10px; }
-  p.error { color: var(--diff-removed); }
+  p.error { color: var(--danger); }
   .hunk-review-list { min-height: 0; overflow: auto; }
   .hunk-review-list section { display: grid; gap: 7px; padding: 9px; border-bottom: 1px solid var(--border-color); }
   .hunk-review-list code { color: var(--muted-text); font-size: 11px; }
