@@ -471,16 +471,16 @@ function parseUnifiedDiffFiles(text: string): GithubPullRequestFile[] {
     } else if (line.startsWith('deleted file mode ')) {
       current.status = 'deleted'
     } else if (line.startsWith('rename from ')) {
-      current.previousFilename = line.slice('rename from '.length)
+      current.previousFilename = unquoteGitPath(line.slice('rename from '.length))
       current.status = 'renamed'
     } else if (line.startsWith('rename to ')) {
-      current.filename = line.slice('rename to '.length)
+      current.filename = unquoteGitPath(line.slice('rename to '.length))
       current.status = 'renamed'
     } else if (line.startsWith('copy from ')) {
-      current.previousFilename = line.slice('copy from '.length)
+      current.previousFilename = unquoteGitPath(line.slice('copy from '.length))
       current.status = 'copied'
     } else if (line.startsWith('copy to ')) {
-      current.filename = line.slice('copy to '.length)
+      current.filename = unquoteGitPath(line.slice('copy to '.length))
       current.status = 'copied'
     } else if (line.startsWith('Binary files ')) {
       current.status = current.status === 'modified' ? 'unsupported' : current.status
@@ -542,6 +542,14 @@ function countPatchLines(lines: string[], prefix: '+' | '-') {
 
 function parseDiffGitPaths(line: string): { left: string; right: string } | null {
   const value = line.slice('diff --git '.length)
+  // Git does not quote spaces. Without a rename both names are the same, so the
+  // line can be split in the middle. A rename has its own lines with the names.
+  const middle = (value.length - 1) / 2
+  if (value[middle] === ' ' && value.slice(2, middle) === value.slice(middle + 3)) {
+    const path = stripDiffPrefix(unquoteGitPath(value.slice(0, middle)))
+    return { left: path, right: path }
+  }
+
   const first = readDiffPathToken(value, 0)
   if (!first) {
     return null
@@ -577,23 +585,21 @@ function readDiffPathToken(
     }
   }
 
-  let token = ''
-  index += 1
-  while (index < value.length) {
-    const char = value[index]
-    if (char === '"') {
-      return { value: token, nextIndex: index + 1 }
-    }
-    if (char === '\\' && index + 1 < value.length) {
-      token += value[index + 1]
-      index += 2
-      continue
-    }
-    token += char
-    index += 1
-  }
+  const quoted = /^"(?:[^"\\]|\\.)*"/.exec(value.slice(index))?.[0]
+  return quoted ? { value: unquoteGitPath(quoted), nextIndex: index + quoted.length } : null
+}
 
-  return null
+const GIT_ESCAPES: Record<string, string> = {
+  a: '\x07', b: '\b', f: '\f', n: '\n', r: '\r', t: '\t', v: '\v',
+}
+
+/** Git quotes unusual names like a C string, with the bytes of other letters in octal. */
+function unquoteGitPath(path: string) {
+  if (!path.startsWith('"') || !path.endsWith('"')) return path
+  return path.slice(1, -1).replace(/(?:\\[0-7]{3})+|\\(.)/g, (match, escaped: string | undefined) =>
+    escaped === undefined
+      ? Buffer.from(match.slice(1).split('\\').map((byte) => parseInt(byte, 8))).toString('utf8')
+      : GIT_ESCAPES[escaped] ?? escaped)
 }
 
 function stripDiffPrefix(path: string) {
