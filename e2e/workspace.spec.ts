@@ -388,6 +388,45 @@ for (const [name, late] of [
   })
 }
 
+test('copies and cuts all of a large file when the browser reports its own selection late', async () => {
+  const lines = Array.from({ length: 3000 }, (_, index) => `const value${index} = ${index}`)
+  await writeFile(join(left, 'app.ts'), `${lines.join('\n')}\n`)
+  const text = `${lines.join('\n').replace('= 1500', '= 0')}\n`
+  await writeFile(join(right, 'app.ts'), text)
+  await reloadPage()
+  await page.getByRole('button', { name: 'Edit', exact: true }).click()
+  await expect(page.locator('.workspace-editor-host [data-caret]')).toBeVisible()
+  const passFrames = () => page.evaluate(async () => {
+    for (let frame = 0; frame < 5; frame += 1) await new Promise(requestAnimationFrame)
+  })
+  await passFrames()
+  // The browser only knows the drawn rows. When the next key is quick, its event comes after that key.
+  await page.evaluate(() => window.addEventListener('keydown', ({ key }) => {
+    if (key === 'c' || key === 'x') document.dispatchEvent(new Event('selectionchange'))
+  }))
+  const clipboard = () => app.evaluate(({ clipboard }) => clipboard.readText())
+  await app.evaluate(({ clipboard }) => clipboard.writeText(''))
+  await page.keyboard.press('ControlOrMeta+a')
+  await passFrames()
+  await page.keyboard.press('ControlOrMeta+c')
+  await expect.poll(clipboard).toBe(text)
+  await app.evaluate(({ clipboard }) => clipboard.writeText(''))
+  await page.keyboard.press('ControlOrMeta+x')
+  await expect.poll(clipboard).toBe(text)
+  await page.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect.poll(() => readFile(join(right, 'app.ts'), 'utf8')).toBe('')
+
+  // A click still ends such a selection.
+  await page.getByRole('button', { name: 'Undo', exact: true }).click()
+  await page.keyboard.press('ControlOrMeta+a')
+  await passFrames()
+  await page.locator('.workspace-editor-host').evaluate((host) => { host.scrollTop = 0 })
+  await page.locator('.workspace-editor-host [contenteditable="true"] [data-line="3"]').click({ position: { x: 1, y: 8 } })
+  await page.keyboard.type('Q')
+  await page.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect.poll(() => readFile(join(right, 'app.ts'), 'utf8')).toBe(text.replace('const value2 ', 'Qconst value2 '))
+})
+
 test('selects lines of a large file that are far apart', async () => {
   await page.evaluate(() => window.diffly.workspaceLifecycle.respondToClose(true)).catch(() => undefined)
   await app.close().catch(() => undefined)

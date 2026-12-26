@@ -208,12 +208,13 @@ function createEditorSelection(
   let jumpFramesLeft = 0
   let jumpFrame = 0
   let beforeInput: ReturnType<typeof readView> | null = null
+  let selectedByKey = false
 
   function select(start: Position, end: Position) {
-    const order = end.line - start.line || end.character - start.character
-    editor.setSelections([order < 0
+    const direction = order(start, end)
+    editor.setSelections([direction < 0
       ? { start: end, end: start, direction: 'backward' }
-      : { start, end, direction: order > 0 ? 'forward' : 'none' }])
+      : { start, end, direction: direction > 0 ? 'forward' : 'none' }])
     unknownToBrowser = true
   }
 
@@ -259,6 +260,13 @@ function createEditorSelection(
     return fileDiff.getLinePosition(line + 1) !== undefined
   }
 
+  /** After a key like select all, the browser has at most the rows that are drawn. */
+  function browserHasOnlyPart() {
+    const selection = selectedByKey ? editor.getState().selections?.at(-1) : undefined
+    return Boolean(selection) && order(selection!.start, selection!.end) !== 0 &&
+      [selection!.start, selection!.end].some(({ line }) => !container.shadowRoot!.querySelector(editableRow(line)))
+  }
+
   const readView = () => ({ selections: editor.getState().selections, scrollTop: host.scrollTop })
 
   function rememberView() {
@@ -270,8 +278,14 @@ function createEditorSelection(
    * editor draws its caret there, the browser still has the old one or, when its
    * row goes away, some other one. The editor must not take that over.
    */
-  function followJump() {
+  function followJump(event: Event) {
     const { selections, scrollTop } = readView()
+    if (selections !== beforeInput?.selections) {
+      selectedByKey = true
+    } else if (event instanceof KeyboardEvent && !event.defaultPrevented && /^(Arrow|Page|Home|End)/.test(event.key)) {
+      // The browser moves the caret itself, for example by words on macOS.
+      selectedByKey = false
+    }
     // Select all also ends in a row that is not drawn, but leaves the view where it is.
     if (selections !== beforeInput?.selections && scrollTop !== beforeInput?.scrollTop && caretIsMissing()) {
       jumpFramesLeft = JUMP_FRAMES
@@ -294,6 +308,7 @@ function createEditorSelection(
 
   function handlePointerDown(event: PointerEvent) {
     endJump()
+    selectedByKey = false
     anchor = null
     extending = false
     startRowLost = false
@@ -361,7 +376,7 @@ function createEditorSelection(
   }
 
   function handleSelectionChange(event: Event) {
-    if (jumpFramesLeft > 0 && caretIsMissing()) {
+    if ((jumpFramesLeft > 0 && caretIsMissing()) || browserHasOnlyPart()) {
       unknownToBrowser = true
       event.stopPropagation()
     } else if (pressed && !browserSelects()) {
@@ -426,6 +441,8 @@ function createEditorSelection(
     },
   }
 }
+
+const order = (start: Position, end: Position) => end.line - start.line || end.character - start.character
 
 const editableRow = (line: number) => `[contenteditable="true"] [data-line="${line + 1}"]:not([data-line-type="change-deletion"])`
 
