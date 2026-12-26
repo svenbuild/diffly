@@ -182,7 +182,7 @@
     removeView()
     const file: FileContents = {
       name: state.document.name, contents: state.contents,
-      cacheKey: state.document.cacheKey, lang: documentLanguage(),
+      cacheKey: `${state.document.cacheKey}:${state.renderRevision}`, lang: documentLanguage(),
     }
     const options = {
       theme: resolvePierreDiffTheme(appearanceSettings), themeType: resolvedThemeMode,

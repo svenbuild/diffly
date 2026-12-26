@@ -825,6 +825,51 @@ test('keeps a started resolution while a file without a conflict, another mode o
   await expect(viewer.getByText('0 of 1 conflicts resolved')).toBeVisible()
 })
 
+for (const typed of [true, false]) {
+  test(`${typed ? 'stops Replace before it drops text typed into' : 'shows the replaced text in'} an open copy of a committed file`, async () => {
+    await writeFile(join(root, 'a.txt'), 'first\nword\n')
+    await writeFile(join(root, 'b.txt'), 'word\n')
+    await git(['add', '.'])
+    await git(['commit', '-m', 'files'])
+    await writeFile(join(root, 'c.txt'), 'untracked\n')
+    await launchGitWorkspace()
+    await openLastCommit()
+    await selectFile('a.txt')
+    await page.getByRole('button', { name: 'Edit', exact: true }).click()
+    await page.getByRole('button', { name: 'File', exact: true }).click()
+    const editor = page.getByRole('region', { name: 'Editing a.txt' })
+    const input = editor.locator('[contenteditable="true"]')
+    await expect(input).toContainText('first')
+    if (typed) {
+      await input.click()
+      await page.keyboard.press('ControlOrMeta+Home')
+      await page.keyboard.type('typed ')
+      await expect(input).toContainText('typed first')
+    }
+
+    await page.getByRole('button', { name: 'Search', exact: true }).click()
+    const panel = page.getByRole('complementary', { name: 'Search entire comparison' })
+    await panel.getByPlaceholder('Search comparison').fill('word')
+    await panel.getByRole('button', { name: 'Replace…' }).click()
+    await panel.getByPlaceholder('Replace with').fill('changed')
+    if (!typed) await panel.getByPlaceholder('Path filter').fill('a.txt')
+    await panel.getByRole('button', { name: 'Preview', exact: true }).click()
+    await panel.getByRole('button', { name: /^Replace in \d+ files$/ }).click()
+    if (typed) {
+      await expect(panel.getByText('Nothing was replaced: your copy of a.txt has edits')).toBeVisible()
+      await selectFile('b.txt')
+      await expect(page.getByRole('region', { name: 'Editing b.txt' }).locator('[contenteditable="true"]')).toContainText('word')
+      await selectFile('a.txt')
+    }
+    await expect(input).toContainText(typed ? 'word' : 'changed')
+
+    const copy = join(userData, 'copy.txt')
+    await app.evaluate(({ dialog }, filePath) => { dialog.showSaveDialog = async () => ({ canceled: false, filePath }) }, copy)
+    await editor.getByRole('button', { name: 'Save as…', exact: true }).click()
+    await expect.poll(() => readFile(copy, 'utf8').catch(() => '')).toBe(typed ? 'typed first\nword\n' : 'first\nchanged\n')
+  })
+}
+
 test('keeps a comment beside its line when another program changes the file', async () => {
   const lines = await openReviewAtLine40()
   const input = page.getByRole('textbox', { name: 'Comment', exact: true })

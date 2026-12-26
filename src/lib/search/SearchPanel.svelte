@@ -6,6 +6,7 @@
   import { comparisonSearch, type SearchResult } from './search-store'
   import { workspaceSearchController } from './search-controller'
   import { workspaceDocumentController } from '../workspace/document-controller'
+  import { getWorkspaceSnapshot, workspaceDocumentId } from '../workspace/document-store'
 
   export let sessionId: string
   export let onNavigate: (match: SearchResult) => Promise<void> | void = () => {}
@@ -92,6 +93,11 @@
       const files = replacePreview.files.filter((file) => selectedTargets.has(targetKey(file.target)))
       const writable = files.filter((file) => file.target.kind !== 'scratch')
       const scratch = files.filter((file) => file.target.kind === 'scratch')
+      stopAtEditedCopy(scratch)
+      for (const file of scratch) await workspaceDocumentController.open(file.target)
+      // The user can type until here.
+      stopAtEditedCopy(scratch)
+      for (const file of scratch) workspaceDocumentController.updateContents(workspaceDocumentId(file.target), file.after)
       if (writable.length > 0) {
         const result = await applyComparisonReplace({
           sessionId: replacedSession,
@@ -104,10 +110,6 @@
           return
         }
       }
-      for (const file of scratch) {
-        const document = await workspaceDocumentController.open(file.target)
-        workspaceDocumentController.updateContents(document.id, file.after)
-      }
       replacePreview = null
       if (writable.length > 0) await onReplaced(replacedSession)
       run()
@@ -116,6 +118,13 @@
     } finally {
       replacing = false
     }
+  }
+
+  /** The preview reads the original file, so replacing would drop what was typed into the copy. */
+  function stopAtEditedCopy(files: ReplaceAllPreview['files']) {
+    const { documents } = getWorkspaceSnapshot()
+    const edited = files.find((file) => (documents.get(workspaceDocumentId(file.target))?.contents ?? file.before) !== file.before)
+    if (edited) throw new Error(`Nothing was replaced: your copy of ${edited.path} has edits that this preview does not contain, so untick it or edit the copy yourself.`)
   }
 
   function toggleTarget(key: string) {

@@ -121,6 +121,8 @@ export class DocumentController {
         error: null,
         selections: editorState?.selections ?? current.selections,
         scrollTop: editorState?.scrollTop ?? current.scrollTop,
+        // The editor must draw text that it did not type itself.
+        renderRevision: current.renderRevision + (editorState ? 0 : 1),
       }
       const documents = new Map(state.documents)
       documents.set(id, updated)
