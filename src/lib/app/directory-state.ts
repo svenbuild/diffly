@@ -1,4 +1,3 @@
-import { getParentPath, ROOT_GROUP } from '../path-utils'
 import type { DirectoryEntryResult } from '../types'
 
 const LOW_PRIORITY_DEFAULT_BASENAMES = new Set([
@@ -78,10 +77,6 @@ function defaultDirectoryEntryScore(entry: DirectoryEntryResult, index: number) 
     score += 500
   } else if (knownSize >= MEDIUM_DEFAULT_ENTRY_SIZE_BYTES) {
     score += 100
-  }
-
-  if (getParentPath(entry.relativePath) !== ROOT_GROUP) {
-    score += 10
   }
 
   return score

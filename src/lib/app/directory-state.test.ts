@@ -46,13 +46,13 @@ describe('defaultDirectoryEntry', () => {
     expect(defaultDirectoryEntry(entries)?.relativePath).toBe('src/App.tsx')
   })
 
-  it('keeps normal root files ahead of nested files', () => {
+  it('takes the first file of the list, also when a root file follows', () => {
     const entries = [
       entry({ relativePath: 'src/App.tsx' }),
       entry({ relativePath: 'package.json' }),
     ]
 
-    expect(defaultDirectoryEntry(entries)?.relativePath).toBe('package.json')
+    expect(defaultDirectoryEntry(entries)?.relativePath).toBe('src/App.tsx')
   })
 
   it('prefers source files over asset files when binary state is not known yet', () => {
