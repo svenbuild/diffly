@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte'
-  import type { ReviewBundle } from '../review-types'
+  import type { ReviewBundle, ReviewComment } from '../review-types'
   import { reviewThreadController } from './thread-controller'
   import { reviewThreads, visibleReviewThreads, type ReviewThreadFilter } from './thread-store'
 
@@ -13,7 +13,8 @@
   let lineNumber = 1
   let newBody = ''
   let replyBodies: Record<string, string> = {}
-  let editing: { threadId: string; commentId: string; body: string } | null = null
+  /** The started edits by comment. The key tells which version of the comment was edited. */
+  let edits: Record<string, { key: string; body: string } | undefined> = {}
   let importInput: HTMLInputElement | null = null
   let hydratedFor = ''
   let fieldsFor = ''
@@ -29,6 +30,7 @@
     hydratedFor = ''
     newBody = ''
     replyBodies = {}
+    edits = {}
   }
   $: if (
     !$reviewThreads.loading && hydratedFor !== hydrationKey &&
@@ -40,8 +42,14 @@
       const body = $reviewThreads.drafts.get(`reply:${thread.id}`)?.body
       if (body) recoveredReplies[thread.id] = body
     }
+    const recoveredEdits: typeof edits = {}
+    for (const { key, body } of $reviewThreads.drafts.values()) {
+      const commentId = /^edit:([^:]+):/.exec(key)?.[1]
+      if (commentId && body) recoveredEdits[commentId] = { key, body }
+    }
     // Text typed during the load counts more.
     replyBodies = { ...recoveredReplies, ...replyBodies }
+    edits = { ...recoveredEdits, ...edits }
     hydratedFor = hydrationKey
   }
 
@@ -76,10 +84,30 @@
     if (replyBodies[threadId]?.trim() === body) replyBodies = { ...replyBodies, [threadId]: '' }
   }
 
-  async function saveEdit() {
-    if (!editing?.body.trim()) return
-    await reviewThreadController.edit(editing.threadId, editing.commentId, editing.body.trim())
-    editing = null
+  const editKey = (comment: ReviewComment) => `edit:${comment.id}:${comment.editedAt ?? ''}`
+
+  function startEdit(comment: ReviewComment) {
+    const key = editKey(comment)
+    // Drafts that are still loading must not be overwritten by the next letter.
+    edits = { ...edits, [comment.id]: { key, body: $reviewThreads.drafts.get(key)?.body || comment.body } }
+  }
+
+  function typeEdit(commentId: string, key: string, body: string) {
+    edits = { ...edits, [commentId]: { key, body } }
+    reviewThreadController.saveDraft(key, body)
+  }
+
+  async function saveEdit(threadId: string, commentId: string) {
+    const { key, body } = edits[commentId]!
+    if (!body.trim()) return
+    await reviewThreadController.edit(threadId, commentId, body.trim(), key)
+    // More text can be in the field by now.
+    if (edits[commentId]?.body.trim() === body.trim()) edits = { ...edits, [commentId]: undefined }
+  }
+
+  function cancelEdit(commentId: string, key: string) {
+    edits = { ...edits, [commentId]: undefined }
+    reviewThreadController.dropDraft(sessionId, key)
   }
 
   async function download(format: 'json' | 'markdown') {
@@ -169,15 +197,20 @@
           </button>
         {/if}
         {#each thread.comments as comment (comment.id)}
+          {@const edit = edits[comment.id]}
           <div class="comment">
             <div class="comment-meta"><strong>{comment.author.name}</strong><time>{new Date(comment.createdAt).toLocaleString()}</time></div>
-            {#if editing?.commentId === comment.id}
-              <textarea rows="3" bind:value={editing.body}></textarea>
-              <div class="comment-actions"><button type="button" on:click={saveEdit}>Save</button><button class="secondary" type="button" on:click={() => editing = null}>Cancel</button></div>
+            {#if edit}
+              {#if edit.key !== editKey(comment)}
+                <p>{comment.body}</p>
+                <p class="outdated-note">This comment changed after you started your edit. Save replaces the text above.</p>
+              {/if}
+              <textarea rows="3" value={edit.body} on:input={(event) => typeEdit(comment.id, edit.key, event.currentTarget.value)}></textarea>
+              <div class="comment-actions"><button type="button" on:click={() => saveEdit(thread.id, comment.id)}>Save</button><button class="secondary" type="button" on:click={() => cancelEdit(comment.id, edit.key)}>Cancel</button></div>
             {:else}
               <p>{comment.body}</p>
               <div class="comment-actions">
-                <button class="link" type="button" on:click={() => editing = { threadId: thread.id, commentId: comment.id, body: comment.body }}>Edit</button>
+                <button class="link" type="button" disabled={hydratedFor !== hydrationKey} on:click={() => startEdit(comment)}>Edit</button>
                 <button class="link danger" type="button" on:click={() => reviewThreadController.remove(thread.id, comment.id)}>Delete</button>
               </div>
             {/if}
