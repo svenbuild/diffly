@@ -1192,6 +1192,66 @@ test('forgets the draft of a saved file and still notices changes by other progr
   await expect(editor.getByText('"from another program"', { exact: true })).toBeVisible()
 })
 
+for (const [size, length, line] of [['small', 60, 30], ['large', 600, 300]] as const) {
+  test(`goes on typing at the same text after another program has changed a ${size} file`, async () => {
+    const path = join(right, 'app.ts')
+    const lines = Array.from({ length }, (_, index) => `const value${index + 1} = ${index + 1}`)
+    await writeFile(join(left, 'app.ts'), lines.join('\n'))
+    await writeFile(path, lines.join('\n').replace('const value1 =', 'let value1 ='))
+    await reloadPage()
+    await page.getByRole('button', { name: 'Edit', exact: true }).click()
+    const editor = page.getByRole('region', { name: /Editing/ })
+    const host = editor.locator('.workspace-editor-host')
+    const row = editor.locator('[contenteditable="true"] [data-line]').filter({ hasText: `const value${line} ` })
+    const caret = editor.locator('[data-caret]')
+    const top = async () => Math.round((await row.boundingBox())!.y)
+    const caretInRow = async () => Math.abs((await caret.boundingBox())!.y - (await row.boundingBox())!.y) < 3
+    const save = async () => {
+      await editor.getByRole('button', { name: 'Save', exact: true }).click()
+      await expect(editor.getByText('Saved', { exact: true })).toBeVisible()
+    }
+    const saved = async () => (await readFile(path, 'utf8')).split('\n').findIndex((text) => text.startsWith(`const value${line} `))
+    await expect(caret).toBeVisible()
+    await expect(async () => {
+      await host.evaluate((element, share) => { element.scrollTop = element.scrollHeight * share - element.clientHeight / 2 }, line / length)
+      await expect(row).toBeInViewport({ timeout: 500 })
+    }).toPass()
+    await row.click({ position: { x: (await row.boundingBox())!.width - 10, y: 5 } })
+    await expect.poll(caretInRow).toBe(true)
+    await page.keyboard.type(' one')
+    await expect(row).toHaveText(`const value${line} = ${line} one`)
+    await save()
+    const before = await top()
+
+    await writeFile(path, `// new\n// new too\n${await readFile(path, 'utf8')}`.replace(`value${line + 3} `, 'changed '))
+    await expect(row).toHaveAttribute('data-line', String(line + 2))
+    await expect.poll(caretInRow).toBe(true)
+    expect(Math.abs(await top() - before)).toBeLessThan(3)
+    await page.keyboard.type(' two')
+    await expect(row).toHaveText(`const value${line} = ${line} one two`)
+
+    for (const view of ['File', 'Diff']) {
+      await editor.getByRole('button', { name: view, exact: true }).click()
+      await expect.poll(caretInRow).toBe(true)
+      await page.keyboard.type(` ${view}`)
+      await expect(row).toHaveText(new RegExp(`${view}$`))
+    }
+    await save()
+
+    // The next letter also goes to a caret that has scrolled out of view, and the view stays until then.
+    await host.evaluate((element) => { element.scrollTop = 0 })
+    await writeFile(path, (await readFile(path, 'utf8')).replace('// new\n', '// newer\n'))
+    await expect(editor.getByText('// newer', { exact: true })).toBeVisible()
+    await expect.poll(() => page.evaluate(() => document.activeElement?.tagName)).toBe('DIFFS-CONTAINER')
+    expect(await host.evaluate((element) => element.scrollTop)).toBeLessThan(3)
+    await page.keyboard.type(' last')
+    await expect(row).toHaveText(`const value${line} = ${line} one two File Diff last`)
+    await expect(caret).toBeInViewport()
+    await save()
+    expect(await saved()).toBe(line + 1)
+  })
+}
+
 test('recovers a debounced editor draft after an unclean shutdown', async () => {
   await page.getByRole('button', { name: 'Edit', exact: true }).click()
   const editable = page.locator('[contenteditable="true"]').first()

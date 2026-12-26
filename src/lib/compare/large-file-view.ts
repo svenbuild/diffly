@@ -541,7 +541,7 @@ function createEditorSelection(
   }
 }
 
-const editableRow = (line: number) => `[contenteditable="true"] [data-line="${line + 1}"]:not([data-line-type="change-deletion"])`
+export const editableRow = (line: number) => `[contenteditable="true"] [data-line="${line + 1}"]:not([data-line-type="change-deletion"])`
 
 /** The position in the document of the editor under the mouse, or at the nearest edge of the view. */
 function editablePosition(host: HTMLElement, container: HTMLElement, pointer: { x: number; y: number }): Position | null {

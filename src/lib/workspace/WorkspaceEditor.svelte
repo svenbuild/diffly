@@ -1,15 +1,16 @@
 <script lang="ts">
   import { onDestroy, onMount } from 'svelte'
-  import { File, FileDiff, getFiletypeFromFileName, preloadHighlighter, type FileContents } from '@pierre/diffs'
+  import { File, FileDiff, VirtualizedFileDiff, getFiletypeFromFileName, preloadHighlighter, type FileContents } from '@pierre/diffs'
   import type { Editor } from '@pierre/diffs/edit'
   import { openDiffEntry } from '../api'
-  import { createLargeEditorDiff, isLargeEdit } from '../compare/large-file-view'
+  import { createLargeEditorDiff, editableRow, isLargeEdit } from '../compare/large-file-view'
   import type { AppearanceSettings } from '../theme'
   import { buildPierreDiffUnsafeCss, resolvePierreDiffTheme } from '../theme/pierre'
   import { workspaceDocumentController } from './document-controller'
   import { editorBaseline } from './editor-baseline'
   import { createEditorColors } from './editor-colors'
   import type { WorkspaceDocumentState } from './document-store'
+  import { movedPosition } from './moved-position'
 
   export let state: WorkspaceDocumentState
   export let appearanceSettings: AppearanceSettings
@@ -46,6 +47,8 @@
   let renderedKey = ''
   let historyRevision = 0
   let handledFocusRevision = -1
+  /** Where the user was in the shown document, until it is drawn again. */
+  let place: ReturnType<typeof readPlace> | null = null
 
   $: canUndo = ready && Boolean(editor?.canUndo) && historyRevision >= 0
   $: canRedo = ready && Boolean(editor?.canRedo) && historyRevision >= 0
@@ -178,6 +181,8 @@
   function renderDocument(key: string) {
     if (!host || !editor || !baseline) return
     if (readyFrame !== null) cancelAnimationFrame(readyFrame)
+    if (renderedDocumentId !== state.id || handledFocusRevision !== state.focusRevision) place = null
+    else if (ready) place = readPlace(editor)
     ready = false
     removeView()
     const file: FileContents = {
@@ -225,7 +230,13 @@
         else error = 'The editor could not initialize. Try opening the file again.'
         return
       }
-      editor.setState({ selections: state.selections, view: { scrollLeft: 0, scrollTop: state.scrollTop } })
+      // A search hit that was opened meanwhile counts more.
+      if (state.focusRevision !== focusRevision) place = null
+      if (place) {
+        place = movePlace(place)
+        const top = rowTop(place.line) ?? (fileView instanceof VirtualizedFileDiff ? fileView.getLinePosition(place.line + 1)?.top : undefined) ?? 0
+        editor.setState({ selections: place.selections, view: { scrollLeft: place.scrollLeft, scrollTop: top - place.offset } })
+      } else editor.setState({ selections: state.selections, view: { scrollLeft: 0, scrollTop: state.scrollTop } })
       handledFocusRevision = state.focusRevision
       ready = true
       historyRevision += 1
@@ -239,22 +250,50 @@
       // A search hit that was opened meanwhile has already set the focus.
       if (framesLeft < 10 && state.focusRevision !== focusRevision) return
       // The loading screen blocks the focus until the frame after `ready`.
-      if (framesLeft > 0 && (!hasVisibleLine() || host.closest('[inert]'))) {
+      if (framesLeft > 0 && (!visibleRow('[data-line]') || host.closest('[inert]'))) {
         readyFrame = requestAnimationFrame(() => focusFirstVisibleLine(framesLeft - 1))
         return
       }
-      editor.focus({ lineNumber: 'first-visible' })
+      if (place) {
+        // Until its rows are drawn, a large file only knows about where they will be.
+        host.scrollTop = (rowTop(place.line) ?? host.scrollTop + place.offset) - place.offset
+        editor.focus({ preventScroll: true })
+        place = null
+      } else editor.focus({ lineNumber: 'first-visible' })
     }
     readyFrame = requestAnimationFrame(restore)
   }
 
-  function hasVisibleLine() {
+  function visibleRow(rows: string) {
     const { top, bottom } = host.getBoundingClientRect()
-    const lines = host.querySelector('diffs-container')?.shadowRoot?.querySelectorAll('[data-line]') ?? []
-    return Array.from(lines).some((line) => {
-      const box = line.getBoundingClientRect()
+    return Array.from(host.querySelector('diffs-container')?.shadowRoot?.querySelectorAll<HTMLElement>(rows) ?? []).find((row) => {
+      const box = row.getBoundingClientRect()
       return box.bottom > top && box.top < bottom
     })
+  }
+
+  /** From the start of the scrolled content. */
+  function rowTop(line: number) {
+    const row = host.querySelector('diffs-container')?.shadowRoot?.querySelector(editableRow(line))
+    return row ? row.getBoundingClientRect().top - host.getBoundingClientRect().top + host.scrollTop : undefined
+  }
+
+  function movePlace({ text, selections, line, ...view }: ReturnType<typeof readPlace>) {
+    const move = movedPosition(text, state.contents)
+    return {
+      ...view, text: state.contents, line: move({ line, character: 0 }).line,
+      // Of a selection only the caret stays, or the next letter could replace text that is new in it.
+      selections: selections?.map(({ start, end, direction }) => {
+        const caret = move(direction === -1 ? start : end)
+        return { start: caret, end: caret, direction: 0 as const }
+      }),
+    }
+  }
+
+  function readPlace(editor: Editor<undefined>) {
+    const { selections, view } = editor.getState()
+    const line = Number(visibleRow('[contenteditable="true"] [data-line]:not([data-line-type="change-deletion"])')?.dataset.line ?? 1) - 1
+    return { text: editor.getText(), selections, scrollLeft: view?.scrollLeft ?? 0, line, offset: (rowTop(line) ?? 0) - host.scrollTop }
   }
 
   async function save() {
