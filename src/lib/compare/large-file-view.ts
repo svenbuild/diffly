@@ -103,10 +103,15 @@ class RowKeepingVirtualizer extends Virtualizer {
   // Not done with a larger overscroll: once that covers the whole file, the
   // library renders nothing above the viewport anymore.
   override getWindowSpecs() {
+    const view = this.getRoot() as HTMLElement
+    const { overscrollSize } = this.config
     const { top, bottom } = super.getWindowSpecs()
+    // The library cuts the overscroll off at the end of the file, and above in a file of a few
+    // views. But it draws blocks of 50 rows around the center, and without the overscroll up
+    // to half a block in the view can be missing: the last lines, or one that was just added.
     return {
-      top: Math.min(top, this.kept?.top ?? top),
-      bottom: Math.max(bottom, this.kept?.bottom ?? bottom),
+      top: Math.min(top, Math.max(0, view.scrollTop - overscrollSize), this.kept?.top ?? top),
+      bottom: Math.max(bottom, view.scrollTop + view.clientHeight + overscrollSize, this.kept?.bottom ?? bottom),
     }
   }
 }
@@ -659,7 +664,7 @@ function keepSelectionRendered<LAnnotation>(
   // One view more on each side: rows move a little when estimated heights get measured.
   const selectionRows = () => ({
     top: Math.max(0, Math.min(selectionScrollTop, selectionEndScrollTop) - host.clientHeight),
-    bottom: Math.min(host.scrollHeight, Math.max(selectionScrollTop, selectionEndScrollTop) + 2 * host.clientHeight),
+    bottom: Math.max(selectionScrollTop, selectionEndScrollTop) + 2 * host.clientHeight,
   })
 
   function neededRows() {
