@@ -365,6 +365,39 @@ test('shows and edits the last line of a large file whatever its length', async 
   }
 })
 
+test('draws only the rows near the view while a file of 900 lines is edited', async () => {
+  const lines = Array.from({ length: 900 }, (_, index) => `const value${index} = ${index}`)
+  await writeFile(join(left, 'app.ts'), lines.join('\n'))
+  const text = lines.join('\n').replace('= 500', '= 0')
+  await writeFile(join(right, 'app.ts'), text)
+  await reloadPage()
+  await setHeight(page, 900)
+  await page.getByRole('button', { name: 'Edit', exact: true }).click()
+  const host = page.locator('.workspace-editor-host')
+  const caret = host.locator('[data-caret]')
+  const row = (line: number) => host.locator(`[contenteditable="true"] [data-line="${line}"]`)
+  await expect(caret).toBeVisible()
+  await expect(row(1)).toHaveText(lines[0]!)
+  await expect(row(900)).toHaveCount(0)
+
+  // Down to fewer lines than the limit, and back.
+  await host.evaluate((element) => { element.scrollTop = element.scrollHeight })
+  await expect(row(900)).toBeInViewport()
+  await expect(row(1)).toHaveCount(0)
+  await row(900).click()
+  await page.keyboard.press(editorEndShortcut)
+  await expect(caret).toBeInViewport()
+  await page.keyboard.type('// end')
+  await expect(row(900)).toHaveText(`${lines[899]}// end`)
+  await page.keyboard.press(process.platform === 'darwin' ? 'Meta+Shift+ArrowUp' : 'Control+Shift+Home')
+  await expect(row(1)).toBeInViewport()
+  await page.keyboard.insertText('short')
+  await expect(host.locator('[contenteditable="true"] [data-line]:not([data-line-type="change-deletion"])')).toHaveText(['short'])
+  await page.getByRole('button', { name: 'Undo', exact: true }).click()
+  await page.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect.poll(() => readFile(join(right, 'app.ts'), 'utf8')).toBe(`${text}// end`)
+})
+
 for (const [name, late] of [
   ['keeps the caret of a jump in a large file when the browser reports its old one late', true],
   ['follows the caret of the browser after a jump in a large file', false],

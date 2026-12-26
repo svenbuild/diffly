@@ -1,10 +1,12 @@
 import { parseDiffFromFile } from '@pierre/diffs'
 import { describe, expect, it } from 'vitest'
 import {
+  LARGE_EDIT_LINE_COUNT,
   LARGE_FILE_LINE_COUNT,
   buildLargeFileCss,
   characterAtColumn,
   findPageTarget,
+  isLargeEdit,
   isLargeFile,
   longestShownLines,
 } from './large-file-view'
@@ -17,6 +19,13 @@ describe('isLargeFile', () => {
     expect(isLargeFile(lines(LARGE_FILE_LINE_COUNT + 1), '')).toBe(true)
     expect(isLargeFile('', lines(LARGE_FILE_LINE_COUNT + 1))).toBe(true)
     expect(isLargeFile('x'.repeat(100_000), '')).toBe(false)
+  })
+
+  it('has a lower limit in the editor', () => {
+    expect(isLargeEdit(lines(LARGE_EDIT_LINE_COUNT), '')).toBe(false)
+    expect(isLargeEdit(lines(LARGE_EDIT_LINE_COUNT + 1), '')).toBe(true)
+    expect(isLargeEdit('', lines(LARGE_EDIT_LINE_COUNT + 1))).toBe(true)
+    expect(isLargeFile(lines(LARGE_EDIT_LINE_COUNT + 1), '')).toBe(false)
   })
 })
 

@@ -15,6 +15,9 @@ import type { WorkerPoolManager } from '@pierre/diffs/worker'
 // Files with more lines than this only keep the rows around the viewport in
 // the DOM. Smaller files render completely, which is fast enough.
 export const LARGE_FILE_LINE_COUNT = 1000
+// Lower for the editor, which lays out all drawn rows again for every letter. A window of usual
+// height draws 150 to 200 rows, so that a shorter file would gain nothing.
+export const LARGE_EDIT_LINE_COUNT = 200
 
 // The editor can only draw a caret in rendered rows, and Page Down moves it by
 // up to one window height.
@@ -28,6 +31,10 @@ const TAB_SIZE = 2
 
 export function isLargeFile(...texts: string[]) {
   return texts.some((text) => hasMoreLinesThan(text, LARGE_FILE_LINE_COUNT))
+}
+
+export function isLargeEdit(...texts: string[]) {
+  return texts.some((text) => hasMoreLinesThan(text, LARGE_EDIT_LINE_COUNT))
 }
 
 function hasMoreLinesThan(text: string, limit: number) {

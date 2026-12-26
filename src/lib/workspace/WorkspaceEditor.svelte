@@ -3,7 +3,7 @@
   import { File, FileDiff, getFiletypeFromFileName, preloadHighlighter, type FileContents } from '@pierre/diffs'
   import type { Editor } from '@pierre/diffs/edit'
   import { openDiffEntry } from '../api'
-  import { createLargeEditorDiff, isLargeFile } from '../compare/large-file-view'
+  import { createLargeEditorDiff, isLargeEdit } from '../compare/large-file-view'
   import type { AppearanceSettings } from '../theme'
   import { buildPierreDiffUnsafeCss, resolvePierreDiffTheme } from '../theme/pierre'
   import { workspaceDocumentController } from './document-controller'
@@ -194,7 +194,7 @@
       ...options, diffStyle: viewMode === 'unified' ? 'unified' as const : 'split' as const, expandUnchanged: true,
     }
     let fileView: File | FileDiff
-    if (surface === 'diff' && isLargeFile(file.contents, baseline.contents)) {
+    if (surface === 'diff' && isLargeEdit(file.contents, baseline.contents)) {
       const largeDiff = createLargeEditorDiff(
         host, baseline, file, diffOptions, appearanceSettings.codeFontSize + 5, editor, colors.attach,
       )
