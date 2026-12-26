@@ -12,7 +12,7 @@ import type {
 } from '../../../src/lib/review-types'
 import { sha256 } from '../documents/document-revision'
 import type { DiffSessionService } from '../diff/diff-session-service'
-import { createReviewAnchor, relocateReviewAnchor } from './review-anchor'
+import { createReviewAnchor, findSeenLine, relocateReviewAnchor } from './review-anchor'
 import { ReviewStore } from './review-store'
 import type { ReviewPreferencesStore } from './review-preferences-store'
 
@@ -68,6 +68,9 @@ export class ReviewService {
     validateAuthor(request.author)
     const diff = await this.sessions.openEntryForSearch(request.sessionId, request.entryId)
     const side = reviewSide(diff, request.side)
+    const { seen } = request
+    // Its revision names the text or the patch that was on screen. The same lines can be in the file twice.
+    const unchanged = !seen || [side.revision, sha256(diff.text?.patchText ?? '')].some((key) => seen.revision.includes(key))
     const now = new Date().toISOString()
     const thread: ReviewThread = {
       id: randomUUID(),
@@ -76,7 +79,7 @@ export class ReviewService {
       anchor: createReviewAnchor({
         contents: side.contents,
         side: request.side,
-        lineNumber: request.lineNumber,
+        lineNumber: unchanged ? request.lineNumber : findSeenLine(seen.lines, side.contents),
         revision: side.revision,
       }),
       state: 'open',

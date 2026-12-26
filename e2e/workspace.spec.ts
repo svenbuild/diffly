@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { crashApp, electronArgs, expectNoWriteWhileReloading, openCommentForm, reloadAndWait, setHeight } from './app'
 import { clickChange, expectFileStart, expectTopLine, holdHighlighting, leaveEditBeforeRefresh, leaveEditWithoutRefresh, rightNumber, saveLineAbove, scrollInto, topLine } from './top-line'
+import { commentedVersions, expectCommentsAtSeenLines } from './comment-line'
 import { distanceFromMiddle, expectInMiddle, search, searchResults } from './search'
 
 let app: ElectronApplication
@@ -1419,6 +1420,18 @@ for (const view of ['folder', 'file'] as const) {
     await page.keyboard.type(' on')
     await expect(reply).toHaveValue('Typed on')
     await expectButtonsBelowComment()
+  })
+}
+
+for (const view of ['folder', 'file'] as const) {
+  test(`sends a comment to the line that was on screen when a file of a ${view} comparison has changed since`, async () => {
+    const { before, after } = commentedVersions()
+    await writeFile(join(left, 'app.ts'), before)
+    await writeFile(join(right, 'app.ts'), after)
+    if (view === 'folder') await reloadPage()
+    else await openFileComparison()
+    await page.getByRole('button', { name: 'Review', exact: true }).click()
+    await expectCommentsAtSeenLines(page, join(right, 'app.ts'), after)
   })
 }
 

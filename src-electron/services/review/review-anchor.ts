@@ -1,7 +1,6 @@
 import { createHash } from 'node:crypto'
 import type { ReviewAnchor } from '../../../src/lib/review-types'
-
-const CONTEXT_LINES = 3
+import { CONTEXT_LINES, cutLine, linesMatch } from '../../../src/lib/review/line-match'
 
 export function createReviewAnchor(input: {
   contents: string
@@ -30,9 +29,10 @@ export function relocateReviewAnchor(
   if (anchor.revision === revision) return { anchor, state: 'unchanged' }
   const lines = splitLines(contents)
   const candidates: number[] = []
+  const context = [...anchor.contextBefore, null, ...anchor.contextAfter]
   for (let index = 0; index < lines.length; index += 1) {
     // Comparing the context is much cheaper than hashing every line.
-    if (!contextMatches(lines, index, anchor)) continue
+    if (!linesMatch(context, index - anchor.contextBefore.length, (at) => lines[at])) continue
     if (lineHash(lines[index] ?? '') === anchor.lineHash) candidates.push(index)
   }
   if (candidates.length !== 1) return { anchor, state: 'outdated' }
@@ -51,10 +51,12 @@ export function lineHash(line: string) {
   return createHash('sha256').update(line).digest('hex')
 }
 
-function contextMatches(lines: string[], index: number, anchor: ReviewAnchor) {
-  const { contextBefore, contextAfter } = anchor
-  return contextBefore.every((line, offset) => lines[index - contextBefore.length + offset] === line) &&
-    contextAfter.every((line, offset) => lines[index + 1 + offset] === line)
+/** Finds the line that was on screen in the file as it is now. */
+export function findSeenLine(seen: (string | null)[], contents: string) {
+  const lines = splitLines(contents).map(cutLine)
+  const found = [...lines.keys()].filter((index) => linesMatch(seen, index - CONTEXT_LINES, (at) => lines[at]))
+  if (found.length !== 1) throw new Error('The file has changed since it was loaded: press F5, check the line of this comment and send it again.')
+  return found[0]! + 1
 }
 
 function splitLines(contents: string) {

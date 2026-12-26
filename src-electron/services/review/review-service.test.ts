@@ -2,7 +2,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import type { DiffSource, ReviewAuthor } from '../../../src/lib/types'
+import type { DiffSource, ReviewAuthor, ReviewDraftAnchor } from '../../../src/lib/types'
 import { DiffSessionService } from '../diff/diff-session-service'
 import { LocalProvider } from '../providers/local-provider'
 import { ReviewService } from './review-service'
@@ -93,6 +93,38 @@ describe('ReviewService', () => {
     expect(exported.bundle.schemaVersion).toBe(1)
     expect(exported.markdown).toContain('Reviewer')
     expect(exported.bundle.decisions).toHaveLength(1)
+  })
+
+  it('stores a new comment at the line that was on screen, or not at all', async () => {
+    const left = join(root, 'left.txt')
+    const right = join(root, 'right.txt')
+    await writeFile(left, 'old\n')
+    await writeFile(right, 'new\n')
+    const sessions = new DiffSessionService({ localProvider: new LocalProvider() })
+    const { sessionId } = await sessions.create(
+      { kind: 'local', compareMode: 'file', leftPath: left, rightPath: right },
+      { ignoreCase: false, ignoreWhitespace: false },
+    )
+    const service = new ReviewService(sessions, new ReviewStore(join(root, 'reviews')))
+    const comment = async (contents: string, seen?: ReviewDraftAnchor) => {
+      await writeFile(right, contents)
+      const thread = await service.createThread({ sessionId, entryId: 'file', side: 'additions', lineNumber: 2, seen, body: 'Here', author })
+      return thread.anchor.lineNumber
+    }
+    const seen = { revision: 'the old text', lines: [null, null, 'one', 'two', 'three', null, null] }
+    expect(await comment('top\r\none\r\ntwo\r\nthree\r\n', seen)).toBe(3)
+    expect(await comment('top\none\ntwo\nthree\n')).toBe(2)
+    const stored = (await service.listThreads(sessionId)).length
+    await expect(comment('one\nthree\nfour\n', seen)).rejects.toThrow('press F5')
+    await expect(comment('one\ntwo\nthree\none\ntwo\nthree\n', seen)).rejects.toThrow('press F5')
+    expect(await service.listThreads(sessionId)).toHaveLength(stored)
+
+    // The same lines twice are fine while the file is still the one on screen.
+    const { text } = await sessions.openEntryForSearch(sessionId, 'file')
+    const thread = await service.createThread({
+      sessionId, entryId: 'file', side: 'additions', lineNumber: 5, seen: { ...seen, revision: `view:${text!.rightCacheKey}` }, body: 'Here', author,
+    })
+    expect(thread.anchor.lineNumber).toBe(5)
   })
 
   it('reattaches an outdated thread only to an explicit current line', async () => {

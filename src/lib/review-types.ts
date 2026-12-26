@@ -136,6 +136,8 @@ export interface CreateReviewThreadRequest {
   entryId: string
   side: ReviewAnchor['side']
   lineNumber: number
+  /** The line as it was on screen. Without it, the number counts in the file as it is now. */
+  seen?: ReviewDraftAnchor
   body: string
   author: ReviewAuthor
 }

@@ -7,6 +7,7 @@ import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { crashApp, electronArgs, expectNoWriteWhileReloading, openCommentForm, reloadAndWait, setHeight } from './app'
 import { clickChange, expectFileStart, expectTopLine, holdHighlighting, holdRefresh, leaveEditBeforeRefresh, leaveEditWithoutRefresh, scrollInto, topLine } from './top-line'
+import { commentedVersions, expectCommentsAtSeenLines, lineAbove } from './comment-line'
 import { distanceFromMiddle, expectInMiddle, search, searchResults } from './search'
 
 const execFileAsync = promisify(execFile)
@@ -881,20 +882,31 @@ test('keeps a comment beside its line when another program changes the file', as
   await reloadComparison()
   await expect(input).toHaveValue('typed at line 40')
   await expect(notice).toBeEmpty()
-  await expect.poll(lineAbove).toContain('changed 40')
+  await expect.poll(() => lineAbove(page)).toContain('changed 40')
 
   // The line itself changes too, so nobody knows whether the comment still fits.
   await writeFile(join(root, 'file.txt'), [...top, ...lines].join('\n').replace('changed 40', 'changed again'))
   await reloadComparison()
   await expect(notice).toContainText('It was for line 40: “changed 40”')
   await expect(input).toHaveValue('typed at line 40')
-  await expect.poll(lineAbove).toContain('changed again')
+  await expect.poll(() => lineAbove(page)).toContain('changed again')
 
   await page.getByRole('button', { name: 'Save comment', exact: true }).click()
   await expect(page.getByRole('region', { name: 'Review thread', exact: true }).getByText('typed at line 40')).toBeVisible()
   await reloadComparison()
   await expect(page.getByRole('region', { name: 'Review thread', exact: true })).toHaveCount(1)
   await expect(input).toHaveCount(0)
+})
+
+test('sends a comment to the line that was on screen when a Git file has changed since', async () => {
+  const { before, after } = commentedVersions()
+  await writeFile(join(root, 'file.txt'), before)
+  await git(['add', '.'])
+  await git(['commit', '-m', 'base'])
+  await writeFile(join(root, 'file.txt'), after)
+  await launchGitWorkspace()
+  await page.getByRole('button', { name: 'Review', exact: true }).click()
+  await expectCommentsAtSeenLines(page, join(root, 'file.txt'), after)
 })
 
 test('keeps a started reply in the list of comments when its line changes', async () => {
@@ -1829,18 +1841,6 @@ async function openReviewAtLine40() {
   await launchGitWorkspace()
   await page.getByRole('button', { name: 'Review', exact: true }).click()
   return lines
-}
-
-/** The text of the line that the comment box is below. */
-function lineAbove() {
-  return page.evaluate(() => {
-    const box = document.querySelector('.diffly-comment-composer')!
-    const { left, top } = box.getBoundingClientRect()
-    const rows = [...box.closest('diffs-container')!.shadowRoot!.querySelectorAll('[data-line]')]
-      .map((row) => ({ row, area: row.getBoundingClientRect() }))
-      .filter(({ area }) => area.left <= left + 1 && area.right > left && area.bottom <= top + 1)
-    return rows.sort((a, b) => b.area.bottom - a.area.bottom)[0]?.row.textContent
-  })
 }
 
 async function writeChangedFiles(names: string[]) {

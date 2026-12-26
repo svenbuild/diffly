@@ -1,9 +1,10 @@
 import { randomBytes, randomUUID } from 'node:crypto'
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import type { ReviewAuthor, ReviewCommentDraft, ReviewDecision, ReviewDraftAnchor } from '../../../src/lib/review-types'
+import type { ReviewAuthor, ReviewCommentDraft, ReviewDecision } from '../../../src/lib/review-types'
 import { replaceFile } from '../atomic-file'
 import { isNotFound } from '../type-guards'
+import { readDraftAnchor } from './draft-anchor'
 
 const MAX_DRAFT_BYTES = 512 * 1024
 
@@ -131,14 +132,7 @@ function validateDraft(value: unknown): ReviewCommentDraft {
     !('body' in value) || typeof value.body !== 'string' || Buffer.byteLength(value.body) > 256 * 1024 ||
     !('updatedAt' in value) || typeof value.updatedAt !== 'string'
   ) throw new Error('Invalid review comment draft.')
-  return { key: value.key, body: value.body, updatedAt: value.updatedAt, anchor: 'anchor' in value ? readAnchor(value.anchor) : undefined }
-}
-
-/** Without a usable anchor the text is still there, at the number of its line. */
-function readAnchor(value: unknown): ReviewDraftAnchor | undefined {
-  const { revision, lines } = (value ?? {}) as Partial<Record<keyof ReviewDraftAnchor, unknown>>
-  return typeof revision === 'string' && Array.isArray(lines) && lines.every((line) => line === null || typeof line === 'string')
-    ? { revision, lines } : undefined
+  return { key: value.key, body: value.body, updatedAt: value.updatedAt, anchor: 'anchor' in value ? readDraftAnchor(value.anchor) : undefined }
 }
 
 function draftFile(compareIdentity: string) {

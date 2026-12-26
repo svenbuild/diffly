@@ -35,6 +35,7 @@ import type {
   ExternalDocumentChange,
 } from '../../src/lib/types'
 import compareWorkerPath from './providers/directory-compare-worker?modulePath'
+import { readDraftAnchor } from './review/draft-anchor'
 import { isRecord } from './type-guards'
 
 interface CompareServices {
@@ -1061,6 +1062,7 @@ export function readCreateReviewThreadRequest(payload: unknown): CreateReviewThr
     entryId: requiredId(payload.entryId),
     side: payload.side,
     lineNumber: readPositiveInteger(payload.lineNumber, 'Invalid review line number.'),
+    seen: readDraftAnchor(payload.seen),
     body: readReviewBody(payload.body),
     author: readReviewAuthor(payload.author),
   }

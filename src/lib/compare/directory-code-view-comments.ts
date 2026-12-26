@@ -20,6 +20,10 @@ export interface DifflyCommentAnnotation {
   /** Its key in the storage. It stays the same when the box moves with its line. */
   draftKey?: string
   anchor?: ReviewDraftAnchor
+  /** The line above the box as it is on screen, which can differ from the anchor. */
+  seen?: ReviewDraftAnchor
+  /** Where the comment was stored, if the file had changed since it was drawn. */
+  storedLine?: number
   /** The version of the diff that the box was placed in. */
   placedIn?: string
   /** Says that the line of the comment cannot be found for certain. */
@@ -208,6 +212,8 @@ function buildComposer(
 ): HTMLElement {
   const form = document.createElement('form')
   form.className = 'diffly-comment-composer'
+  // Or the message of a failed try would block the next one.
+  form.noValidate = true
 
   const input = document.createElement('textarea')
   input.rows = 3
@@ -263,7 +269,7 @@ function buildComposer(
       unregisterDraftEditor()
       onSaved()
     } catch (error) {
-      input.setCustomValidity(error instanceof Error ? error.message : 'Unable to save comment.')
+      input.setCustomValidity(error instanceof Error ? error.message.replace(/^Error invoking remote method '.*?': Error: /, '') : 'Unable to save comment.')
       input.reportValidity()
     } finally {
       submit.disabled = false

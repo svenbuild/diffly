@@ -553,6 +553,7 @@
           entryId,
           side: anchored.side,
           lineNumber: anchored.lineNumber,
+          seen: anchored.metadata.seen,
           body: target.metadata.text,
           author,
         })
@@ -562,6 +563,7 @@
         target.metadata.savedAt = thread.updatedAt
         target.metadata.comments = thread.comments
         target.metadata.draft = false
+        if (thread.anchor.lineNumber !== anchored.lineNumber) target.metadata.storedLine = thread.anchor.lineNumber
         target.metadata.threadId = thread.id
         target.metadata.commentId = comment.id
         target.metadata.author = comment.author
