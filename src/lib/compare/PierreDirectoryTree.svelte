@@ -282,6 +282,15 @@
     }
   }
 
+  // The tree reports only a changed selection. This has to run before the tree handles the click:
+  // afterwards a new file is marked as well, and the view would scroll twice.
+  function goToMarkedFile(event: MouseEvent) {
+    if (event.ctrlKey || event.metaKey || event.shiftKey) return
+    const marked = event.composedPath().some((node) => node instanceof HTMLElement && node.dataset.itemPath === selectedRelativePath)
+    const entry = marked && entryByPath.get(selectedRelativePath)
+    if (entry) void selectEntry(entry)
+  }
+
   function measureHostViewport() {
     if (!host) {
       return 0
@@ -305,11 +314,13 @@
 
     if (observedHost) {
       hostResizeObserver.unobserve(observedHost)
+      observedHost.removeEventListener('click', goToMarkedFile, true)
     }
 
     observedHost = host
     if (observedHost) {
       hostResizeObserver.observe(observedHost)
+      observedHost.addEventListener('click', goToMarkedFile, true)
       measureHostViewport()
     }
   }

@@ -1527,6 +1527,41 @@ test('keeps the selected file in place when diffs replace their placeholders', a
   expect(Math.abs((await file('file-04.txt'))!.top - collapsedTop - 100)).toBeLessThan(40)
 })
 
+test('goes back to the start of the marked file when it is clicked in the tree', async () => {
+  for (const side of [left, right]) {
+    await mkdir(join(side, 'folder'))
+    await writeFile(join(side, 'folder', 'inside.txt'), side)
+  }
+  await launchLongFiles()
+  const row = (path: string) => page.locator(`.directory-tree-host button[data-item-path="${path}"]`)
+  const marked = row('file-1.txt')
+  const scrollOn = async () => {
+    const line = await scrollInto(page, 12000)
+    expect(line.file).not.toBe('file-1.txt')
+    return line
+  }
+  await marked.click()
+  await expectFileStart(page, 'file-1.txt')
+
+  const line = await scrollOn()
+  await marked.click({ button: 'right' })
+  await expect(page.getByRole('menu')).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(page.getByRole('menu')).toHaveCount(0)
+  await marked.press('ArrowDown')
+  await marked.click({ modifiers: ['Shift'] })
+  await page.getByRole('treeitem', { name: 'folder' }).click()
+  await expectTopLine(page, line)
+  await marked.click()
+  await expectFileStart(page, 'file-1.txt')
+
+  for (const again of [() => marked.click(), () => marked.press('Enter'), () => marked.press('Space')]) {
+    await scrollOn()
+    await again()
+    await expectFileStart(page, 'file-1.txt')
+  }
+})
+
 test('shows the same line of the same file again after the editor is closed', async () => {
   await launchLongFiles()
   const edit = page.getByRole('button', { name: 'Edit', exact: true })
