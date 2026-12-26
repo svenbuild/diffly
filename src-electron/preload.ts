@@ -20,6 +20,7 @@ import type {
   SaveDocumentsRequest,
   DocumentDraft,
   DraftSummary,
+  RecoveredDraft,
   SaveDraftRequest,
   SearchBatch,
   SearchJobStarted,
@@ -167,8 +168,8 @@ contextBridge.exposeInMainWorld('diffly', {
       ipcRenderer.on('diffly:documents:externalChange', listener)
       return () => ipcRenderer.removeListener('diffly:documents:externalChange', listener)
     },
-    listDrafts: () =>
-      invoke<DraftSummary[]>('diffly:documents:listDrafts'),
+    listDrafts: (sessionId: string) =>
+      invoke<RecoveredDraft[]>('diffly:documents:listDrafts', { sessionId }),
     loadDraft: (id: string) =>
       invoke<DocumentDraft | null>('diffly:documents:loadDraft', { id }),
     saveDraft: (draft: SaveDraftRequest) =>

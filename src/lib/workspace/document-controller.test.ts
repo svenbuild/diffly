@@ -432,6 +432,7 @@ describe('changes by other programs', () => {
     await vi.advanceTimersByTimeAsync(1500)
     first.dispose()
     // The app ended before the text was saved.
+    documentWorkspace.update((state) => ({ ...state, documents: new Map() }))
     const second = new DocumentController(api)
     expect(await second.restoreDraft('draft', 'test')).toMatchObject({ contents: 'typed', externalChanged: true })
     second.dispose()
@@ -538,5 +539,81 @@ describe('changes by other programs', () => {
     await handling
     expect(state()).toMatchObject({ contents: 'saved', dirty: false, externalChanged: false })
     controller.dispose()
+  })
+})
+
+describe('recovered drafts', () => {
+  const recovered = (id: string, place: 'here' | 'elsewhere' | 'unknown') =>
+    ({ id, target: target('first'), updatedAt: '', size: 1, place, path: place === 'elsewhere' ? '/other/first' : 'first' })
+  function controllerWithRecovered(lists: Record<string, ReturnType<typeof recovered>[] | Promise<ReturnType<typeof recovered>[]>>, canceled = false) {
+    vi.stubGlobal('window', { setTimeout, clearTimeout })
+    const texts = new Map(['a', 'b'].map((id) => [id, `text of ${id}`]))
+    const copies: string[] = []
+    const api = {
+      open: async (target: DocumentTarget) => documentFor(target),
+      listDrafts: async (sessionId: string) => lists[sessionId]!,
+      loadDraft: async (id: string) => ({
+        id, target: target('first'), contents: texts.get(id), format: documentFor(target('first')).format,
+        originalRevision: documentFor(target('first')).revision, selections: [], scrollTop: 0,
+      }),
+      saveDraft: async () => ({ id: 'new' }),
+      deleteDraft: async (id: string) => { texts.delete(id) },
+      saveAs: async ({ contents, suggestedName }: { contents: string; suggestedName: string }) => {
+        copies.push(`${suggestedName}: ${contents}`)
+        return { canceled }
+      },
+    } as unknown as ConstructorParameters<typeof DocumentController>[0]
+    return { controller: new DocumentController(api), texts, copies }
+  }
+
+  it('refuses to restore a draft of another comparison', async () => {
+    const { controller, texts } = controllerWithRecovered({ test: [recovered('a', 'elsewhere')] })
+    await controller.loadRecoveryIndex('test')
+    expect(await controller.restoreDraft('a', 'test')).toBeNull()
+    expect(get(documentWorkspace).documents.size).toBe(0)
+    expect(get(documentWorkspace).recoveredDrafts).toHaveLength(1)
+    expect([...texts.keys()]).toEqual(['a', 'b'])
+  })
+
+  it.each([[true, ['a', 'b']], [false, ['b']]])('keeps the draft of a copy unless it was saved (canceled: %s)', async (canceled, left) => {
+    const { controller, texts, copies } = controllerWithRecovered({ test: [recovered('a', 'elsewhere')] }, canceled)
+    await controller.loadRecoveryIndex('test')
+    expect(await controller.saveRecoveredDraftCopies(['a'])).toBe(!canceled)
+    expect(copies).toEqual(['first: text of a'])
+    expect([...texts.keys()]).toEqual(left)
+    expect(get(documentWorkspace).recoveredDrafts).toHaveLength(canceled ? 1 : 0)
+  })
+
+  it('keeps a second draft of a file whose text is open already', async () => {
+    const { controller, texts } = controllerWithRecovered({ test: [recovered('a', 'here'), recovered('b', 'unknown')] })
+    await controller.loadRecoveryIndex('test')
+    const restored = await controller.restoreDraft('a', 'test')
+    expect(await controller.restoreDraft('b', 'test')).toBeNull()
+    expect(get(documentWorkspace).documents.get(restored!.id)?.contents).toBe('text of a')
+    expect(get(documentWorkspace).recoveredDrafts.map((draft) => draft.id)).toEqual(['b'])
+    expect([...texts.keys()]).toEqual(['b'])
+    controller.dispose()
+  })
+
+  it('keeps a draft whose comparison was left while its file was read', async () => {
+    const { controller, texts } = controllerWithRecovered({ test: [recovered('a', 'here')] })
+    await controller.loadRecoveryIndex('test')
+    let open = true
+    const restored = controller.restoreDraft('a', 'test', () => open)
+    open = false
+    expect(await restored).toBeNull()
+    expect(get(documentWorkspace).documents.size).toBe(0)
+    expect([...texts.keys()]).toEqual(['a', 'b'])
+  })
+
+  it('ignores the list of a comparison that was left meanwhile', async () => {
+    let endList!: () => void
+    const late = new Promise<ReturnType<typeof recovered>[]>((resolve) => { endList = () => resolve([recovered('b', 'here')]) })
+    const { controller } = controllerWithRecovered({ left: late, test: [recovered('a', 'here')] })
+    const first = controller.loadRecoveryIndex('left')
+    await controller.loadRecoveryIndex('test')
+    endList()
+    expect(await first).toEqual([])
+    expect(get(documentWorkspace).recoveredDrafts.map((draft) => draft.id)).toEqual(['a'])
   })
 })

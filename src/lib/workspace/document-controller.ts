@@ -57,6 +57,7 @@ const defaultApi: DocumentApi = {
 
 export class DocumentController {
   private openGeneration = 0
+  private recoverySessionId = ''
   private readonly saves = new Set<Promise<void>>()
   private readonly externalReads = new Map<string, number>()
   private readonly api: DocumentApi
@@ -244,13 +245,18 @@ export class DocumentController {
     }
   }
 
-  async loadRecoveryIndex() {
-    const recoveredDrafts = await this.api.listDrafts()
+  async loadRecoveryIndex(sessionId: string) {
+    this.recoverySessionId = sessionId
+    documentWorkspace.update((state) => ({ ...state, recoveredDrafts: [] }))
+    const recoveredDrafts = await this.api.listDrafts(sessionId)
+    if (this.recoverySessionId !== sessionId) return []
     documentWorkspace.update((state) => ({ ...state, recoveredDrafts }))
     return recoveredDrafts
   }
 
-  async restoreDraft(id: string, sessionId: string) {
+  /** Returns null when the text was not opened here. Its draft is kept then. */
+  async restoreDraft(id: string, sessionId: string, isOpen = () => true) {
+    if (get(documentWorkspace).recoveredDrafts.find((draft) => draft.id === id)?.place === 'elsewhere') return null
     const draft = await this.api.loadDraft(id)
     if (!draft) return null
     const target = remapDraftTarget(draft.target, sessionId)
@@ -271,6 +277,10 @@ export class DocumentController {
         cacheKey: `recovered:${draft.id}:${draft.originalRevision.sha256}`,
       }
     }
+    // A new draft of a comparison that was left meanwhile would not know where it belongs.
+    if (!isOpen()) return null
+    // Another draft of the same file is open already.
+    if (get(documentWorkspace).documents.get(workspaceDocumentId(target))?.dirty) return null
     const item: WorkspaceDocumentState = {
       id: workspaceDocumentId(target),
       document,
@@ -317,16 +327,16 @@ export class DocumentController {
     for (const id of ids) {
       const draft = await this.api.loadDraft(id)
       if (!draft) continue
+      const path = get(documentWorkspace).recoveredDrafts.find((item) => item.id === id)?.path ?? draftEntryName(draft.target)
       const result = await this.api.saveAs({
         target: draft.target,
         contents: draft.contents,
         format: draft.format,
-        suggestedName: draftEntryName(draft.target),
+        suggestedName: path.split(/[\\/]/).pop() || draftEntryName(draft.target),
       })
       if (result.canceled) return false
-      await this.api.deleteDraft(id)
+      await this.discardRecoveredDrafts([id])
     }
-    documentWorkspace.update((state) => ({ ...state, recoveredDrafts: [] }))
     return true
   }
 

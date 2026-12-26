@@ -169,8 +169,8 @@ export const onWorkspaceCloseRequested = (callback: () => void) =>
 export const respondToWorkspaceClose = (allow: boolean) =>
   window.diffly.workspaceLifecycle.respondToClose(allow)
 
-export const listDocumentDrafts = () =>
-  window.diffly.documents.listDrafts()
+export const listDocumentDrafts = (sessionId: string) =>
+  window.diffly.documents.listDrafts(sessionId)
 
 export const loadDocumentDraft = (id: string) =>
   window.diffly.documents.loadDraft(id)

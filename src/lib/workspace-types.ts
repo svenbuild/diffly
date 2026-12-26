@@ -121,6 +121,9 @@ export interface DiffEntryCapabilities {
   search: boolean
 }
 
+/** What a draft belongs to: the kind of comparison, then its resolved paths or its GitHub source. */
+export type DraftOrigin = string[]
+
 export interface DocumentDraft {
   schemaVersion: 1
   id: string
@@ -135,6 +138,8 @@ export interface DocumentDraft {
   }>
   scrollTop: number
   updatedAt: string
+  /** Missing in drafts of Diffly 0.2.8 and older. */
+  origin?: DraftOrigin
 }
 
 export interface DraftSummary {
@@ -142,8 +147,16 @@ export interface DraftSummary {
   target: DocumentTarget
   updatedAt: string
   size: number
+  origin?: DraftOrigin
 }
 
-export type SaveDraftRequest = Omit<DocumentDraft, 'schemaVersion' | 'id' | 'updatedAt'> & {
+export interface RecoveredDraft extends DraftSummary {
+  /** Inside its comparison, or the full path of a local file of another one. */
+  path: string
+  /** Unknown: it has no readable origin. */
+  place: 'here' | 'elsewhere' | 'unknown'
+}
+
+export type SaveDraftRequest = Omit<DocumentDraft, 'schemaVersion' | 'id' | 'updatedAt' | 'origin'> & {
   id?: string
 }

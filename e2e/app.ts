@@ -1,9 +1,29 @@
+import { execFile } from 'node:child_process'
+import { rm } from 'node:fs/promises'
+import { join } from 'node:path'
+import { promisify } from 'node:util'
 import { expect, type ElectronApplication, type Locator, type Page } from '@playwright/test'
 
 // The macOS machines of the CI only have a virtual graphics card, which slows every start and redraw down.
 const noGpu = process.env.DIFFLY_E2E_NO_GPU === '1'
 
 export const electronArgs = noGpu ? ['.', '--disable-gpu'] : ['.']
+
+/** Ends the app like a crash, and waits until it can be started again with the same user data. */
+export async function crashApp(app: ElectronApplication, userData: string) {
+  const child = app.process()
+  if (child.exitCode !== null) return
+  const exited = new Promise((resolve) => child.once('exit', resolve))
+  if (process.platform === 'win32') {
+    await promisify(execFile)('taskkill', ['/pid', String(child.pid), '/t', '/f'], { windowsHide: true })
+  } else {
+    child.kill('SIGKILL')
+  }
+  await exited
+  if (process.platform !== 'win32') return
+  // A dying process still holds this file, and a new app quits as long as it does.
+  await expect.poll(() => rm(join(userData, 'lockfile'), { force: true }).then(() => 'free', String), { timeout: 15_000 }).toBe('free')
+}
 
 /** Reloads the comparison, by default with F5, and waits until it is there again. */
 export async function reloadAndWait(page: Page, reload: () => Promise<unknown> = () => page.keyboard.press('F5')) {

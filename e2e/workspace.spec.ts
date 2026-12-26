@@ -1,11 +1,9 @@
 import { expect, test, type ElectronApplication, type Locator, type Page } from '@playwright/test'
 import { _electron as electron } from 'playwright'
-import { execFile } from 'node:child_process'
 import { mkdir, mkdtemp, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { promisify } from 'node:util'
-import { electronArgs, expectNoWriteWhileReloading, reloadAndWait, setHeight } from './app'
+import { crashApp, electronArgs, expectNoWriteWhileReloading, reloadAndWait, setHeight } from './app'
 import { clickChange, expectFileStart, expectTopLine, holdHighlighting, leaveEditBeforeRefresh, leaveEditWithoutRefresh, rightNumber, saveLineAbove, scrollInto, topLine } from './top-line'
 import { distanceFromMiddle, expectInMiddle, search, searchResults } from './search'
 
@@ -18,7 +16,6 @@ let rendererErrors: string[] = []
 let mainErrors = ''
 const editorEndShortcut = process.platform === 'darwin' ? 'Meta+ArrowDown' : 'Control+End'
 const editorReplaceShortcut = process.platform === 'darwin' ? 'Meta+Alt+f' : 'Control+Alt+f'
-const execFileAsync = promisify(execFile)
 
 async function launchWorkspace() {
   const appEnvironment = { ...process.env }
@@ -49,18 +46,6 @@ async function reloadPage() {
     const state = harness?.getState()
     return state?.screen === 'compare' && !state.loading && state.directoryEntries > 0
   })
-}
-
-async function terminateWorkspaceAbruptly() {
-  const child = app.process()
-  if (child.exitCode !== null) return
-  const exited = new Promise<void>((resolve) => child.once('exit', () => resolve()))
-  if (process.platform === 'win32') {
-    await execFileAsync('taskkill', ['/pid', String(child.pid), '/t', '/f'], { windowsHide: true })
-  } else {
-    child.kill('SIGKILL')
-  }
-  await exited
 }
 
 test.beforeEach(async () => {
@@ -1072,7 +1057,7 @@ test('recovers a debounced editor draft after an unclean shutdown', async () => 
     }
   }).toContain('// crash draft')
 
-  await terminateWorkspaceAbruptly()
+  await crashApp(app, join(root, 'user-data'))
   await launchWorkspace()
 
   const recovery = page.getByRole('dialog', { name: /unsaved document.*recovered/i })
