@@ -1312,6 +1312,20 @@
     layoutAroundFile(view, anchor)
   }
 
+  // Scroll positions are rounded to device pixels, so a file at the top can be off by a fraction.
+  function filesInView(view: CodeView<DifflyCommentAnnotation>) {
+    const scrollTop = view.getScrollTop()
+    return view.getRenderedItems()
+      .map(({ id, instance }) => ({
+        type: 'item' as const,
+        id,
+        viewportOffset: view.getTopForItem(id)! - scrollTop,
+        height: instance.getVirtualizedHeight(),
+      }))
+      .filter(({ viewportOffset, height }) =>
+        viewportOffset + height > 1 && viewportOffset < (host?.clientHeight ?? 0))
+  }
+
   // Pierre anchors the scroll position on a line or on a file that survives the
   // update. If its choice is a changed placeholder, Pierre takes a later file instead
   // and scrolls the changed one out of the view.
@@ -1325,16 +1339,7 @@
     // The very top stays the top, and a pending scroll target decides on its own.
     if (scrollTop <= 0 || view['pendingScrollTarget']) return null
 
-    // Scroll positions are rounded to device pixels, so a file at the top can be off by a fraction.
-    const inView = view.getRenderedItems()
-      .map(({ id, instance }) => ({
-        type: 'item',
-        id,
-        viewportOffset: view.getTopForItem(id)! - scrollTop,
-        height: instance.getVirtualizedHeight(),
-      }))
-      .filter(({ viewportOffset, height }) =>
-        viewportOffset + height > 1 && viewportOffset < (host?.clientHeight ?? 0))
+    const inView = filesInView(view)
     const held = inView.find(({ id }) => id === heldPath)
     if (held) return held
     if (!changedPlaceholders.has(view['getScrollAnchor'](scrollTop)?.id)) return null
@@ -1672,7 +1677,8 @@
 
   function rememberPositionBeforeRefresh(view: CodeView<DifflyCommentAnnotation>) {
     syncUserScroll(view)
-    let anchor: ScrollAnchor | undefined = positionToRestore?.anchor ?? view['getScrollAnchor'](view.getScrollTop())
+    let anchor: ScrollAnchor | undefined = positionToRestore?.anchor ??
+      filesInView(view).find(({ id }) => id === heldPath) ?? view['getScrollAnchor'](view.getScrollTop())
     if (!anchor) return
     const previous = [...entryByPath.values()].map(({ entry }) => entry)
     const path = entryAfterRefresh(previous, entries.map(({ entry }) => entry), anchor.id)?.relativePath

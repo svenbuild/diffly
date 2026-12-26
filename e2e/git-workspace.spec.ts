@@ -1396,6 +1396,25 @@ test('stays at the same line when a commit is reloaded', async () => {
   expect(await selectedPath()).toBe('second.ts')
 })
 
+for (const selected of ['file-05.txt', 'file-10.txt']) test(`keeps ${selected} when the compare is reloaded while all files are collapsed`, async () => {
+  const names = Array.from({ length: 20 }, (_, index) => `file-${String(index).padStart(2, '0')}.txt`)
+  await writeChangedFiles(names)
+  for (const name of names) await writeFile(join(root, name), Array.from({ length: 300 }, (_, line) => `${name} line ${line}\n`).join(''))
+  await launchGitWorkspace()
+  await setHeight(700)
+  await selectFile(selected)
+  await expect.poll(async () => (await topLine(page))?.file).toBe(selected)
+  await page.getByRole('button', { name: 'Collapse all file diffs', exact: true }).click()
+  const header = page.locator(`.directory-code-view-host [data-diffly-entry-path="${selected}"]`)
+  await expect(header).toHaveAttribute('aria-label', 'Expand file diff')
+  await reloadComparison()
+  await expect(header).toBeInViewport()
+  await page.getByRole('button', { name: 'Expand all file diffs', exact: true }).click()
+  await expect(header).toHaveAttribute('aria-label', 'Collapse file diff')
+  await expect(header).toBeInViewport()
+  expect(await selectedPath()).toBe(selected)
+})
+
 test('keeps the selected file in view when all files are collapsed', async () => {
   const names = Array.from({ length: 20 }, (_, index) => `file-${String(index).padStart(2, '0')}.txt`)
   await writeChangedFiles(names)
