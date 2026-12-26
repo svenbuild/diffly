@@ -229,6 +229,23 @@ describe('ConflictService integration', () => {
     expect(await readFile(path, 'utf8')).toBe('merged by hand\n')
   })
 
+  it('resolves with the merged text on the second try after Git was locked', async () => {
+    const { path, session, entry } = await openConflict()
+    const service = new ConflictService(sessions!, new OperationJournal(join(root, '.journal')))
+    const { revision } = await service.open(session.sessionId, entry!.id)
+    const resolve = () => service.resolve({
+      sessionId: session.sessionId, entryId: entry!.id, expectedRevision: revision,
+      resolution: { kind: 'contents', contents: 'typed\n' },
+    })
+    const lock = join(root, '.git', 'index.lock')
+    await writeFile(lock, '')
+    await expect(resolve()).rejects.toThrow('index.lock')
+    await rm(lock)
+    await resolve()
+    expect(await readFile(path, 'utf8')).toBe('typed\n')
+    expect((await runGit(root, ['ls-files', '--unmerged'])).stdout).toBe('')
+  })
+
   it.each(['text', 'binary', 'staged'])('keeps a newer version that came during the journal write (%s)', async (kind) => {
     const { path, session, entry } = await openConflict()
     const binary = Buffer.from([0, 1, 2])

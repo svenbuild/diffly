@@ -189,6 +189,16 @@ describe('PartialApplyService integration', () => {
     expect((await runGit(root, ['show', ':file.txt'])).stdout).toBe(lines('ONE', 'newer'))
   })
 
+  it('does not discard to an old version when another program staged during the journal write', async () => {
+    const path = join(root, 'file.txt')
+    await commitLines('file.txt')
+    await writeFile(path, lines('ONE', 'two'))
+    const { apply } = await openWorkingTree('file.txt', 'unstaged')
+    changeAfterJournalWrite(() => runGit(root, ['add', '--', 'file.txt']))
+    await expect(apply('discard')).rejects.toThrow('STALE_DOCUMENT')
+    expect(await readFile(path, 'utf8')).toBe(lines('ONE', 'two'))
+  })
+
   it('does not stage an untracked file that changed during the journal write', async () => {
     const path = join(root, 'new.txt')
     await writeFile(path, 'one\n')
@@ -310,6 +320,23 @@ describe('PartialApplyService integration', () => {
     await expect(click(last)).rejects.toThrow('PATCH_DOES_NOT_APPLY')
     await expect(click(first)).rejects.toThrow('PATCH_DOES_NOT_APPLY')
     expect(await index()).toBe(done)
+  })
+
+  it.each([
+    ['staged', false], ['committed', false], ['committed', true],
+  ])('undoes a discard after the file was %s, but not over newer text (%s)', async (action, newer) => {
+    const path = join(root, 'file.txt')
+    await commitLines('file.txt')
+    await writeFile(path, lines('ONE', 'TWO'))
+    const { apply, undo } = await openWorkingTree('file.txt', 'unstaged')
+    await apply('discard')
+    // The same text written again, like stash and pop, is not newer.
+    await writeFile(path, newer ? 'newer\n' : lines('one', 'TWO'))
+    await runGit(root, ['add', '--', 'file.txt'])
+    if (action === 'committed') await runGit(root, ['commit', '-m', 'other'])
+    if (newer) await expect(undo()).rejects.toThrow('changed after the operation')
+    else await undo()
+    expect(await readFile(path, 'utf8')).toBe(newer ? 'newer\n' : lines('ONE', 'TWO'))
   })
 
   it('does not wait for a comparison that hangs', async () => {

@@ -11,7 +11,7 @@ import type {
 import type { DiffSessionService } from '../diff/diff-session-service'
 import { replaceFile } from '../atomic-file'
 import { encodeDocument, readMemoryDocument } from '../documents/document-reader'
-import { sha256 } from '../documents/document-revision'
+import { isSameFile, sha256 } from '../documents/document-revision'
 import { readGitObjectByOid } from '../git/git-object-store'
 import { runGit } from '../git/git-service'
 import { isNotFound } from '../type-guards'
@@ -241,7 +241,10 @@ function hasConflictMarkers(contents: string) {
 function conflictRevisionsEqual(left: ConflictRevision, right: ConflictRevision) {
   return left.baseOid === right.baseOid && left.currentOid === right.currentOid &&
     left.incomingOid === right.incomingOid &&
-    JSON.stringify(left.workingRevision) === JSON.stringify(right.workingRevision)
+    // A resolution that failed has written the same text again.
+    (left.workingRevision && right.workingRevision
+      ? isSameFile(left.workingRevision, right.workingRevision)
+      : left.workingRevision === right.workingRevision)
 }
 
 async function readWorkingSnapshot(path: string): Promise<ConflictUndoData['working']> {

@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import type { DocumentRevision } from '../../../src/lib/workspace-types'
+import type { DocumentRevision, DocumentTarget } from '../../../src/lib/workspace-types'
 
 export function sha256(bytes: Uint8Array | string) {
   return createHash('sha256').update(bytes).digest('hex')
@@ -22,9 +22,13 @@ export function createDocumentRevision(input: {
   }
 }
 
-/** Whether the file itself is the same. Git can have staged or committed it since then. */
+/**
+ * Whether the file has the same bytes. Since then Git can have staged or committed it, and another program
+ * can have written the same text again, for example with stash and pop. Without a time stamp it does not exist.
+ */
 export function isSameFile(left: DocumentRevision, right: DocumentRevision) {
-  return left.sha256 === right.sha256 && left.size === right.size && left.modifiedNs === right.modifiedNs
+  return left.sha256 === right.sha256 && left.size === right.size &&
+    (left.modifiedNs === null) === (right.modifiedNs === null)
 }
 
 export function revisionsEqual(left: DocumentRevision, right: DocumentRevision) {
@@ -33,6 +37,11 @@ export function revisionsEqual(left: DocumentRevision, right: DocumentRevision) 
     left.gitOid === right.gitOid &&
     left.indexOid === right.indexOid
   )
+}
+
+/** Whether nobody changed the document. The staged version of a file is also changed by a commit. */
+export function isUntouched(target: DocumentTarget, left: DocumentRevision, right: DocumentRevision) {
+  return target.kind === 'gitIndex' ? revisionsEqual(left, right) : isSameFile(left, right)
 }
 
 export function documentCacheKey(identity: string, revision: DocumentRevision) {

@@ -8,7 +8,7 @@ import type {
 } from '../../../src/lib/workspace-types'
 import { documentTargetSessionId, type DiffSessionService } from '../diff/diff-session-service'
 import { UnsupportedDocumentEncodingError } from './document-reader'
-import { isSameFile, revisionsEqual, sha256 } from './document-revision'
+import { isUntouched, sha256 } from './document-revision'
 import { encodeForSaving, StaleDocumentError } from './document-writer'
 import type { DocumentWatchService } from './document-watch-service'
 
@@ -69,8 +69,7 @@ export class DocumentService {
       try {
         for (const item of request.documents) {
           const original = await this.diffSessions.openDocument(item.target)
-          const isUnchanged = item.target.kind === 'gitIndex' ? revisionsEqual : isSameFile
-          if (!item.overwrite && !isUnchanged(original.revision, item.expectedRevision)) {
+          if (!item.overwrite && !isUntouched(item.target, original.revision, item.expectedRevision)) {
             throw new StaleDocumentError(original.revision)
           }
           originals.push(original)

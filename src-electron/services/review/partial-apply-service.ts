@@ -11,7 +11,7 @@ import type {
 } from '../../../src/lib/types'
 import type { DiffSessionService } from '../diff/diff-session-service'
 import { encodeDocument } from '../documents/document-reader'
-import { createDocumentRevision, revisionsEqual, sha256 } from '../documents/document-revision'
+import { createDocumentRevision, isUntouched, revisionsEqual, sha256 } from '../documents/document-revision'
 import { runGit } from '../git/git-service'
 import { parseGitStatusPorcelainV2Output } from '../git/git-status'
 import { applySelectedHunks, applySelectedHunksBoth, buildSelectedPatch, parseSingleFilePatch, changedRanges } from './hunk-patch'
@@ -90,7 +90,7 @@ export class PartialApplyService {
     if (data.type === 'documents') {
       for (const document of data.documents) {
         const current = await this.sessions.openDocument(document.target)
-        if (!revisionsEqual(current.revision, document.afterRevision)) {
+        if (!isUntouched(document.target, current.revision, document.afterRevision)) {
           throw new Error('A document changed after Replace All and cannot be undone safely.')
         }
       }
@@ -104,7 +104,7 @@ export class PartialApplyService {
       }
     } else if (data.type === 'file') {
       const current = await this.sessions.openDocument(data.target)
-      if (!revisionsEqual(current.revision, data.afterRevision)) {
+      if (!isUntouched(data.target, current.revision, data.afterRevision)) {
         throw new Error('The document changed after the operation and cannot be undone safely.')
       }
       await this.sessions.saveDocument({
@@ -193,7 +193,8 @@ export class PartialApplyService {
   ) {
     const undo = fileUndo(original)
     return this.withUndo(request, undo, async (journalId) => {
-      if (source) await this.assertUnchanged(source)
+      // Discard goes back to the staged version, so that must be the one it was asked for. Saving does not check it.
+      await this.assertUnchanged(source ?? original)
       const saved = await this.sessions.saveDocument({
         target: original.target, contents, expectedRevision: original.revision,
       })
