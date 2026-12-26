@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { electronArgs, reloadAndWait } from './app'
-import { expectFileStart, expectTopLine, leaveEditBeforeRefresh, leaveEditWithoutRefresh, rightNumber, saveLineAbove, scrollInto, topLine } from './top-line'
+import { expectFileStart, expectTopLine, holdHighlighting, leaveEditBeforeRefresh, leaveEditWithoutRefresh, rightNumber, saveLineAbove, scrollInto, topLine } from './top-line'
 
 let app: ElectronApplication
 let page: Page
@@ -1348,6 +1348,39 @@ test('keeps the change buttons of two compared files after one change was copied
   await changes.getByRole('button', { name: 'Confirm', exact: true }).click()
   await expect.poll(() => readFile(join(right, 'app.ts'), 'utf8')).toBe(await readFile(join(left, 'app.ts'), 'utf8'))
 })
+for (const length of [300, 3000]) test(`shows copied changes of ${length} compared lines before their colors arrive`, async () => {
+  const content = (side: string) => Array.from({ length }, (_, index) =>
+    `const value${index} = '${index % 10 === 5 && index > 200 && index < 250 ? side : 'same'}'\n`).join('')
+  await writeFile(join(left, 'app.ts'), content('before'))
+  await writeFile(join(right, 'app.ts'), content('after'))
+  const highlighting = await holdHighlighting(page)
+  await openFileComparison()
+  await page.getByRole('button', { name: 'Review', exact: true }).click()
+  const host = page.locator('.pierre-diff-host')
+  const changes = page.locator('.diffly-hunk-actions')
+  const oldText = host.locator('[data-line]').filter({ hasText: 'after' })
+  await expect(host.locator('[data-line] [style]').first()).toBeVisible()
+  await expect(changes).toHaveCount(5)
+  await changes.first().scrollIntoViewIfNeeded()
+  const scrollTop = await host.evaluate((element) => element.scrollTop)
+
+  await highlighting.hold()
+  for (const left of [4, 3, 2]) {
+    await changes.first().getByRole('button', { name: 'Copy left → right', exact: true }).click()
+    await changes.first().getByRole('button', { name: 'Confirm', exact: true }).click()
+    await expect(oldText).toHaveCount(left)
+    await expect(changes).toHaveCount(left)
+    await expect.poll(highlighting.waiting).toBeGreaterThan(0)
+  }
+  // These colors belong to the text after the first copy.
+  await highlighting.releaseFirst()
+  await expect(oldText).toHaveCount(2)
+  await highlighting.releaseAll()
+  await expect(host.locator('[data-line] [style]').first()).toBeVisible()
+  await expect(oldText).toHaveCount(2)
+  expect(await host.evaluate((element) => element.scrollTop)).toBe(scrollTop)
+})
+
 test('places actions on moved and deleted text rather than unchanged context', async () => {
   const section = (name: string) => ['# ' + name, '', ...Array.from({ length: 5 }, (_, i) => name + ' paragraph ' + i), ''].join('\n')
   await writeFile(join(left, 'app.ts'), section('Alpha') + section('Beta') + section('Gamma') + section('Delta'))

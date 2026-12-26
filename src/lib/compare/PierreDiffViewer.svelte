@@ -679,6 +679,13 @@
 
     renderedAnnotationsKey = nextAnnotationsKey
 
+    // The library shows the old text until the new one has all its colors.
+    if (textChanged) {
+      const renderer = fileDiff['hunksRenderer']
+      // Or the colors of an older text would bring that text back.
+      getWorkerPool().cleanUpTasks(renderer)
+      renderer.clearRenderCache()
+    }
     fileDiff.render({
       oldFile,
       newFile,
