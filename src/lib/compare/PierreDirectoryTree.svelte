@@ -420,7 +420,12 @@
     }
 
     if (entriesChanged) {
-      fileTree.resetPaths(paths, { initialExpandedPaths: treeSettings.initialExpandedPaths })
+      try {
+        fileTree.resetPaths(paths, { initialExpandedPaths: treeSettings.initialExpandedPaths })
+      } catch {
+        // It takes no file and folder of the same name. The old files must not stay.
+        fileTree.resetPaths([])
+      }
       // Force a full re-render so row decorations pick up the latest entry data
       // even when the path set is unchanged (e.g. a status flips on staging).
       // renderRowDecoration reads live component state, so this re-evaluates

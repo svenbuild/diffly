@@ -1760,7 +1760,7 @@
     rightExplorer = nextRightPane
 
     if (screen === 'compare') {
-      await runCompare()
+      await runCompare(false)
     }
   }
 
@@ -2340,9 +2340,7 @@
   // Shared compare entry point for diff-session sources (git, GitHub): the
   // backend session provides all entries up front and the continuous directory
   // viewer loads file details through openDiffEntry.
-  async function runSessionCompare(
-    source: GitDiffSource | GithubDiffSource,
-  ): Promise<boolean> {
+  async function runSessionCompare(source: DiffSource): Promise<boolean> {
     if (loading) {
       return false
     }
@@ -2373,6 +2371,8 @@
     try {
       markCompareTiming('session-request-start')
       const session = await createDiffSession(source, options)
+      const isFile = source.kind === 'local' && source.compareMode === 'file'
+      const fileDiff = isFile ? await openDiffEntry(session.sessionId, 'file', options) : null
       // A comment can have been typed meanwhile, and its session ends below.
       await reviewThreadController.flushDrafts()
       if (run !== sessionCompareRun) {
@@ -2407,9 +2407,9 @@
       compareDirtyReason = null
       activeDiffSource = source
       activeDiffSessionId = session.sessionId
-      mode = 'directory'
-      leftPath = source.kind === 'git' ? source.repositoryRoot : ''
-      rightPath = source.kind === 'git' ? source.repositoryRoot : ''
+      mode = isFile ? 'file' : 'directory'
+      leftPath = source.kind === 'git' ? source.repositoryRoot : source.kind === 'local' ? source.leftPath : ''
+      rightPath = source.kind === 'git' ? source.repositoryRoot : source.kind === 'local' ? source.rightPath : ''
       screen = 'compare'
       gitScopeEntries = isWorkingTree ? entries : []
       gitScopeDirectoryEntries = isWorkingTree ? mappedSessionEntries : []
@@ -2423,12 +2423,17 @@
         scope: targetScope ?? 'none',
       })
       selectedRelativePath = ''
-      activeDiff = null
+      activeDiff = fileDiff
       stopDirectoryComparePolling(true)
       resetCompareMetrics()
       pulseCompareSurface()
       disposeDiffSessionQuietly(previousSessionId)
 
+      if (isFile) {
+        // An unchanged text is not drawn again. With the editor open, CompareScreen ends the loading.
+        if ($documentWorkspace.mode !== 'edit') finishCompareTimingOnNextFrame('file-reloaded')
+        return true
+      }
       const keptEntry = entryAfterRefresh(previousEntries, directoryEntries, keptPath)
       const nextEntry = keptEntry ?? defaultDirectoryEntry(directoryEntries)
       const nextIsDiffable = isDiffableDirectoryEntry(nextEntry)
@@ -2460,7 +2465,7 @@
     }
   }
 
-  function compareTimingLabel(source: GitDiffSource | GithubDiffSource) {
+  function compareTimingLabel(source: DiffSource) {
     if (source.kind === 'git') {
       const selection = source.selection.kind === 'workingTree'
         ? `workingTree:${source.selection.initialScope}`
@@ -2502,7 +2507,8 @@
     pulseCompareSurface()
   }
 
-  async function runCompare() {
+  /** Without `inPlace`, local targets are compared from the start: at the top and with open files. */
+  async function runCompare(inPlace = true) {
     if (showStartedResolution()) return
     const run = sessionCompareRun
     if (activeDiffSessionId && !(await requestUnsavedDecision())) return
@@ -2510,7 +2516,9 @@
     if (run !== sessionCompareRun) return
     // On the compare screen, Refresh follows the active source; the setup-mode
     // slider only matters while the setup screen chooses what to compare next.
-    if (screen === 'compare' && activeDiffSource?.kind === 'git') {
+    if (screen === 'compare' && (activeDiffSource?.kind === 'git' || (
+      inPlace && activeDiffSource?.kind === 'local' && compareOptionsMatch(getPendingCompareOptions(), activeCompareOptions)
+    ))) {
       await runSessionCompare(activeDiffSource)
       return
     }

@@ -5,7 +5,7 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
-import { electronArgs, reloadAndWait, setHeight } from './app'
+import { electronArgs, expectNoWriteWhileReloading, reloadAndWait, setHeight } from './app'
 import { clickChange, expectFileStart, expectTopLine, holdHighlighting, holdRefresh, leaveEditBeforeRefresh, leaveEditWithoutRefresh, scrollInto, topLine } from './top-line'
 import { distanceFromMiddle, expectInMiddle, search, searchResults } from './search'
 
@@ -445,6 +445,30 @@ test('ends loading after a reload with the editor open and keeps unsaved text', 
   expect(await selectedPath()).toBe('c.txt')
   await expect(text).toContainText('unsaved ')
   expect(await readFile(join(root, 'c.txt'), 'utf8')).toContain('unsaved ')
+})
+
+test('writes nothing with Enter on Discard or Replace All while a Git compare reloads', async () => {
+  await writeFile(join(root, 'a.txt'), 'base\n')
+  await git(['add', '.'])
+  await git(['commit', '-m', 'base'])
+  await writeFile(join(root, 'a.txt'), 'changed\n')
+  await launchGitWorkspace()
+  const before = await readFile(join(root, 'a.txt'), 'utf8')
+  await page.getByRole('group', { name: 'Git scope' }).getByRole('button', { name: /^Unstaged/ }).click()
+  await page.getByRole('button', { name: 'Review', exact: true }).click()
+  const change = page.locator('.diffly-hunk-actions').first()
+  await change.getByRole('button', { name: 'Discard change', exact: true }).click()
+  const first = await holdBack('diffly:createDiffSession')
+  await expectNoWriteWhileReloading(app, change.getByRole('button', { name: 'Confirm', exact: true }), { called: first.called, release: first })
+
+  await search(page, 'changed', 1)
+  const panel = page.getByRole('complementary', { name: 'Search entire comparison' })
+  await panel.getByRole('button', { name: 'Replace…' }).click()
+  await panel.getByPlaceholder('Replace with').fill('text')
+  await panel.getByRole('button', { name: 'Preview', exact: true }).click()
+  const second = await holdBack('diffly:createDiffSession')
+  await expectNoWriteWhileReloading(app, panel.getByRole('button', { name: /^Replace in \d+ files$/ }), { called: second.called, release: second })
+  expect(await readFile(join(root, 'a.txt'), 'utf8')).toBe(before)
 })
 
 test('accepts no text in the editor while the comparison reloads', async () => {
