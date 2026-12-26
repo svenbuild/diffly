@@ -104,6 +104,34 @@ describe('DocumentService integration', () => {
     }))
     expect((await runGit(root, ['show', ':file.txt'])).stdout).toBe('external index\n')
   })
+
+  it.each([
+    ['saves', 'staged', false], ['saves', 'committed', false], ['refuses', 'staged', true],
+  ])('%s a working file that was %s after loading (changed too: %s)', async (_, action, changed) => {
+    const root = await gitRepository()
+    const path = join(root, 'file.txt')
+    await writeFile(path, 'working tree\n')
+    const sessions = new DiffSessionService({ localProvider: new LocalProvider(), gitProvider: new GitProvider() })
+    const session = await sessions.create(
+      { kind: 'git', repoPath: root, repositoryRoot: root, selection: { kind: 'workingTree', initialScope: 'all' } },
+      { ignoreCase: false, ignoreWhitespace: false },
+    )
+    sessionsToDispose.push({ service: sessions, sessionId: session.sessionId })
+    const entry = session.entries.find((item) => item.path === 'file.txt')!
+    const documents = new DocumentService(sessions)
+    const target = { kind: 'gitWorktree' as const, sessionId: session.sessionId, entryId: entry.id }
+    const { revision } = await documents.open(target)
+    if (changed) await writeFile(path, 'from another program\n')
+    await runGit(root, ['add', '--', 'file.txt'])
+    if (action === 'committed') await runGit(root, ['commit', '-m', 'change'])
+
+    const saved = await documents.save({ target, contents: 'typed\n', expectedRevision: revision })
+    expect(saved.ok).toBe(!changed)
+    expect((await documents.saveAll({
+      documents: [{ target, contents: 'typed again\n', expectedRevision: saved.ok ? saved.value.document.revision : revision }],
+    })).ok).toBe(!changed)
+    expect(await readFile(path, 'utf8')).toBe(changed ? 'from another program\n' : 'typed again\n')
+  })
 })
 
 vi.mock('../atomic-file', async (importOriginal) => {

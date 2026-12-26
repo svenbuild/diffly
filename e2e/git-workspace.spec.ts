@@ -1735,6 +1735,18 @@ async function holdBack(channel: string) {
   )
 }
 
+test('saves typed text after another program has staged the file', async () => {
+  await writeChangedFiles(['package.json'])
+  await launchGitWorkspace()
+  await page.getByRole('button', { name: 'Edit', exact: true }).click()
+  await page.locator('.workspace-editor [contenteditable="true"]').first().click()
+  await page.keyboard.type('typed here')
+  await git(['add', '.'])
+  await page.keyboard.press('ControlOrMeta+s')
+  await expect.poll(() => readFile(join(root, 'package.json'), 'utf8')).toContain('typed here')
+  expect((await git(['show', ':package.json'])).stdout).toBe('changed package.json\n')
+})
+
 const recoveryDialog = () => page.getByRole('dialog', { name: /unsaved document.*recovered/i })
 const recoveryButton = (name: string) => recoveryDialog().getByRole('button', { name, exact: true })
 

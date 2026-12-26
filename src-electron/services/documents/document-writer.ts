@@ -7,7 +7,7 @@ import type {
 } from '../../../src/lib/workspace-types'
 import { replaceFile } from '../atomic-file'
 import { detectLineEnding, encodeDocument, hasMixedLineEndings, hasTrailingNewline, readLocalDocument } from './document-reader'
-import { revisionsEqual, sha256 } from './document-revision'
+import { isSameFile, sha256 } from './document-revision'
 
 export class StaleDocumentError extends Error {
   readonly currentRevision: DocumentRevision
@@ -61,7 +61,7 @@ export async function writeLocalDocument(input: {
     gitOid: input.gitOid,
     indexOid: input.indexOid,
   })
-  if (!input.overwrite && !revisionsEqual(current.revision, input.expectedRevision)) {
+  if (!input.overwrite && !isSameFile(current.revision, input.expectedRevision)) {
     throw new StaleDocumentError(current.revision)
   }
 

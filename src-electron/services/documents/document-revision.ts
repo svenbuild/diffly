@@ -22,11 +22,14 @@ export function createDocumentRevision(input: {
   }
 }
 
+/** Whether the file itself is the same. Git can have staged or committed it since then. */
+export function isSameFile(left: DocumentRevision, right: DocumentRevision) {
+  return left.sha256 === right.sha256 && left.size === right.size && left.modifiedNs === right.modifiedNs
+}
+
 export function revisionsEqual(left: DocumentRevision, right: DocumentRevision) {
   return (
-    left.sha256 === right.sha256 &&
-    left.size === right.size &&
-    left.modifiedNs === right.modifiedNs &&
+    isSameFile(left, right) &&
     left.gitOid === right.gitOid &&
     left.indexOid === right.indexOid
   )
