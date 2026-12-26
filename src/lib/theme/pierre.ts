@@ -102,6 +102,11 @@ export function buildPierreDiffUnsafeCss(settings: AppearanceSettings) {
       color: var(--text);
     }
 
+    /* A fading text cursor draws the window about 30 times a second while nobody types. */
+    [data-caret] {
+      animation-timing-function: step-end !important;
+    }
+
     *,
     *::before,
     *::after {
