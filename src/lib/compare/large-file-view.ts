@@ -103,10 +103,17 @@ class RowKeepingVirtualizer extends Virtualizer {
   // Not done with a larger overscroll: once that covers the whole file, the
   // library renders nothing above the viewport anymore.
   override getWindowSpecs() {
+    const { overscrollSize } = this.config
     const { top, bottom } = super.getWindowSpecs()
+    // The library leaves out the overscroll above when a file is only a few views long.
+    const start = Math.min(top, Math.max(0, this.getScrollTop() - overscrollSize))
+    const end = Math.max(bottom, this.kept?.bottom ?? bottom)
+    // The library draws blocks of 50 rows around the center. Up to half a block at the
+    // bottom can be missing, which at the end of the file would be its last lines.
+    const atEnd = end >= (this.getRoot() as HTMLElement).scrollHeight
     return {
-      top: Math.min(top, this.kept?.top ?? top),
-      bottom: Math.max(bottom, this.kept?.bottom ?? bottom),
+      top: Math.min(start, this.kept?.top ?? start),
+      bottom: atEnd ? end + overscrollSize : end,
     }
   }
 }

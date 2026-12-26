@@ -343,6 +343,28 @@ test('compares many files and edits the end of a large file', { tag: '@gpu' }, a
     .toBe(`${rightText.trimEnd()}// the end`)
 })
 
+test('shows and edits the last line of a large file whatever its length', async () => {
+  // The library draws rows in blocks of 50: length and height decide whether the last block is there.
+  await setHeight(page, 1050)
+  for (const length of [1010, 1060]) {
+    const lines = Array.from({ length }, (_, index) => `const value${index} = ${index}`)
+    await writeFile(join(left, 'app.ts'), lines.join('\n'))
+    await writeFile(join(right, 'app.ts'), lines.join('\n').replace('= 500', '= 0'))
+    await reloadPage()
+    await page.getByRole('button', { name: 'Edit', exact: true }).click()
+    const caret = page.locator('.workspace-editor-host [data-caret]')
+    await expect(caret).toBeVisible()
+    await page.keyboard.press(editorEndShortcut)
+    await expect(caret).toBeInViewport()
+    const last = page.locator(`.workspace-editor-host [contenteditable="true"] [data-line="${length}"]`)
+    await expect(last).toBeInViewport()
+    await page.keyboard.type('// end')
+    await expect(last).toHaveText(`${lines.at(-1)}// end`)
+    await page.getByRole('button', { name: 'Save', exact: true }).click()
+    await expect.poll(() => readFile(join(right, 'app.ts'), 'utf8')).toContain('// end')
+  }
+})
+
 for (const [name, late] of [
   ['keeps the caret of a jump in a large file when the browser reports its old one late', true],
   ['follows the caret of the browser after a jump in a large file', false],
