@@ -2278,6 +2278,8 @@ test('shows the diff of a selected file although the page has not moved it into 
 
 test('goes on with the next file when the only change of one was copied', async () => {
   await launchLongFiles(500)
+  // Low enough that the short files can reach the top of the view.
+  await setHeight(page, 600)
   await page.getByRole('button', { name: 'Review', exact: true }).click()
   const row = (name: string) => page.locator(`.directory-tree-host button[data-item-path="${name}"]`)
   await row('file-2.txt').click()
