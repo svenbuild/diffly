@@ -178,6 +178,55 @@ describe('drafts on disk', () => {
     expect(contents(drafts)).toEqual([])
     controller.dispose()
   })
+  it('are written while two documents are typed in without a pause', async () => {
+    const { controller, drafts } = controllerWithDrafts()
+    const ids = [(await controller.open(target('first'))).id, (await controller.open(target('second'))).id]
+    for (let time = 0; time < 12_000; time += 100) {
+      controller.updateContents(ids[0]!, `first ${time}`)
+      if (time >= 1000) controller.updateContents(ids[1]!, `second ${time}`)
+      await vi.advanceTimersByTimeAsync(100)
+      if (time === 2800) expect(contents(drafts)).toEqual([])
+      if (time === 2900) expect(contents(drafts)).toEqual(['first 2900'])
+      if (time === 3900) expect(contents(drafts)).toEqual(['first 2900', 'second 3900'])
+    }
+    expect(contents(drafts)).toEqual(['first 11900', 'second 9900'])
+    controller.dispose()
+  })
+  for (const end of ['save', 'undo', 'discard', 'reload'] as const) {
+    for (const time of [2900, 3000, 3010]) {
+      it(`leave nothing behind after a ${end} ${time} ms into typing without a pause`, async () => {
+        const { controller, drafts } = controllerWithDrafts({
+          saveDraft: async (draft: { contents: string }) => {
+            await new Promise((resolve) => setTimeout(resolve, 50))
+            drafts.set('draft', draft.contents)
+            return { id: 'draft' }
+          },
+        })
+        const { id } = await controller.open(target('first'))
+        for (let typed = 0; typed < 2900; typed += 100) {
+          controller.updateContents(id, `typed ${typed}`)
+          await vi.advanceTimersByTimeAsync(100)
+        }
+        controller.updateContents(id, 'last')
+        await vi.advanceTimersByTimeAsync(time - 2900)
+        if (end === 'save') await controller.save(id)
+        else if (end === 'undo') controller.updateContents(id, 'original')
+        else if (end === 'discard') controller.close(id, true)
+        else await controller.reloadExternal(id)
+        await vi.advanceTimersByTimeAsync(5000)
+        expect(contents(drafts)).toEqual([])
+
+        // The next typing has its own 3 seconds.
+        await controller.open(target('first'))
+        for (let typed = 0; typed < 2900; typed += 100) {
+          controller.updateContents(id, `again ${typed}`)
+          await vi.advanceTimersByTimeAsync(100)
+        }
+        expect(contents(drafts)).toEqual([])
+        controller.dispose()
+      })
+    }
+  }
   it('are deleted when the edit is undone or discarded', async () => {
     const { controller, drafts } = controllerWithDrafts()
     const first = await controller.open(target('first'))

@@ -7,17 +7,20 @@ interface DraftApi {
 }
 
 export class DraftController {
-  private readonly timers = new Map<string, number>()
+  /** Per document: the next write, and when its first letter without a draft was typed. */
+  private readonly timers = new Map<string, { timer: number; since: number }>()
   /** Per document: the id of its draft on disk, once the last write has ended. */
   private readonly stored = new Map<string, Promise<string | null>>()
   /** Never reject, and leave the set when they end. */
   readonly deletions = new Set<Promise<void>>()
   private readonly api: DraftApi
   private readonly delayMs: number
+  private readonly maxDelayMs: number
 
-  constructor(api: DraftApi, delayMs = 750) {
+  constructor(api: DraftApi, delayMs = 750, maxDelayMs = 3000) {
     this.api = api
     this.delayMs = delayMs
+    this.maxDelayMs = maxDelayMs
   }
 
   schedule(state: WorkspaceDocumentState) {
@@ -25,12 +28,14 @@ export class DraftController {
       this.discard(state.id)
       return
     }
+    const now = performance.now()
+    const since = this.timers.get(state.id)?.since ?? now
     this.cancel(state.id)
     const timer = window.setTimeout(() => {
       this.timers.delete(state.id)
       void this.persist(state)
-    }, this.delayMs)
-    this.timers.set(state.id, timer)
+    }, Math.min(this.delayMs, since + this.maxDelayMs - now))
+    this.timers.set(state.id, { timer, since })
   }
 
   persist(state: WorkspaceDocumentState) {
@@ -51,8 +56,7 @@ export class DraftController {
   }
 
   cancel(id: string) {
-    const timer = this.timers.get(id)
-    if (timer !== undefined) window.clearTimeout(timer)
+    window.clearTimeout(this.timers.get(id)?.timer)
     this.timers.delete(id)
   }
 
