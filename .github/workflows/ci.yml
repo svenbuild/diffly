@@ -18,8 +18,30 @@ defaults:
     shell: bash
 
 jobs:
+  # A pull request that lands by fast-forward brings a commit to main that has passed all jobs already.
+  tested:
+    name: Look for a passed run
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+    outputs:
+      passed: ${{ steps.find.outputs.passed }}
+    steps:
+      - id: find
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          runs=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$GITHUB_SHA&event=pull_request&status=success" \
+            --jq "[.workflow_runs[] | select(.head_repository.full_name == \"$GITHUB_REPOSITORY\")] | length" || echo 0)
+          echo "Passed runs of this commit: $runs"
+          [ "$runs" -gt 0 ] && echo "passed=true" >> "$GITHUB_OUTPUT" || true
+
   test-linux:
     name: Test (ubuntu-latest)
+    needs: tested
+    if: ${{ !cancelled() && needs.tested.outputs.passed != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -42,6 +64,8 @@ jobs:
   # Only one job on Apple silicon: these runners are scarce, and each job waits in the queue by itself.
   test-macos:
     name: Test (macos-latest)
+    needs: tested
+    if: ${{ !cancelled() && needs.tested.outputs.passed != 'true' }}
     runs-on: macos-latest
     timeout-minutes: 20
     steps:
@@ -65,6 +89,8 @@ jobs:
   # Packages the Apple silicon app on an Intel runner, which has its own queue.
   package-mac:
     name: Package macOS app
+    needs: tested
+    if: ${{ !cancelled() && needs.tested.outputs.passed != 'true' }}
     runs-on: macos-15-intel
     timeout-minutes: 20
     steps:
@@ -90,6 +116,8 @@ jobs:
 
   unit-windows:
     name: Unit tests (windows-latest)
+    needs: tested
+    if: ${{ !cancelled() && needs.tested.outputs.passed != 'true' }}
     runs-on: windows-latest
     timeout-minutes: 20
     steps:
@@ -105,6 +133,8 @@ jobs:
   # Split over machines: with two tests at a time on one Windows machine, some fail now and then.
   e2e-windows:
     name: Electron E2E (windows-latest, ${{ matrix.shard }}/3)
+    needs: tested
+    if: ${{ !cancelled() && needs.tested.outputs.passed != 'true' }}
     strategy:
       fail-fast: false
       matrix:
@@ -129,6 +159,8 @@ jobs:
   # The unit job already runs the type check on Windows.
   build:
     name: Build Electron app
+    needs: tested
+    if: ${{ !cancelled() && needs.tested.outputs.passed != 'true' }}
     runs-on: windows-latest
     timeout-minutes: 20
     steps:
