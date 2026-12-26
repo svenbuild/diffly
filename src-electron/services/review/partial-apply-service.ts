@@ -55,6 +55,7 @@ export class PartialApplyService {
     this.journal = journal
   }
 
+  /** The window refreshes the comparison afterwards, also after `undoLast`. */
   async apply(request: ApplyPartialChangeRequest) {
     const diff = await this.sessions.openEntryForSearch(request.sessionId, request.entryId)
     const patch = reviewPatch(diff.text)
@@ -67,7 +68,6 @@ export class PartialApplyService {
     } else {
       throw new Error('Partial mutations are unavailable for this source.')
     }
-    await this.refresh(request.sessionId)
   }
 
   async listHunks(sessionId: string, entryId: string) {
@@ -81,11 +81,6 @@ export class PartialApplyService {
       changeCount: changedRanges(hunk).length,
       changes: changedRanges(hunk),
     }))
-  }
-
-  /** The files are changed already. If this fails, the reload that follows in the window shows the reason. */
-  private refresh(sessionId: string) {
-    return this.sessions.refresh(sessionId).catch(() => undefined)
   }
 
   async undoLast(sessionId: string) {
@@ -134,7 +129,6 @@ export class PartialApplyService {
       })
     }
     await this.journal.remove(entry.id)
-    await this.refresh(sessionId)
   }
 
   /**

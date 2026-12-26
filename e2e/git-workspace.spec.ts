@@ -129,6 +129,45 @@ for (const [scope, operation] of [['Unstaged', 'Discard'], ['Unstaged', 'Stage']
   })
 }
 
+test('reads the Git list once per Stage and Undo, also when Undo follows at once', async () => {
+  await writeFile(join(root, 'file.txt'), 'base\n')
+  await git(['add', '.'])
+  await git(['commit', '-m', 'base'])
+  await writeFile(join(root, 'file.txt'), 'changed\n')
+  const staged = async () => (await git(['diff', '--cached', '--name-only'])).stdout.trim()
+
+  await launchGitWorkspace()
+  await page.getByRole('button', { name: 'Review', exact: true }).click()
+  const stage = page.getByRole('button', { name: 'Stage change', exact: true })
+  await expect(stage).toBeVisible()
+  await app.evaluate(() => {
+    const processes = process.mainModule!.require('node:child_process') as typeof import('node:child_process')
+    const { spawn } = processes
+    Object.assign(globalThis, { listReads: 0 })
+    processes.spawn = ((command: string, args: string[], options: object) => {
+      if (args.includes('status')) (globalThis as unknown as { listReads: number }).listReads += 1
+      return spawn(command, args, options)
+    }) as typeof spawn
+  })
+  const listReads = () => app.evaluate(() => (globalThis as unknown as { listReads: number }).listReads)
+
+  const refresh = await holdRefresh(app)
+  await stage.click()
+  await expect.poll(refresh.waiting).toBe(1)
+  expect(await listReads()).toBe(1)
+  expect(await staged()).toBe('file.txt')
+
+  // The window has not shown the staged change yet.
+  await page.getByRole('button', { name: 'Undo last change', exact: true }).click()
+  await expect.poll(refresh.waiting).toBe(2)
+  expect(await listReads()).toBe(2)
+  expect(await staged()).toBe('')
+  await refresh.release('refresh')
+  await expect(page.getByRole('button', { name: 'Undo last change', exact: true })).toHaveCount(0)
+  await expect(stage).toBeEnabled()
+  await expect(page.getByRole('button', { name: 'Unstage change', exact: true })).toHaveCount(0)
+})
+
 for (const opened of ['after', 'during'] as const) test(`refreshes the buttons when Review opens ${opened} the refresh of an undone change`, async () => {
   const names = ['first.txt', 'second.txt']
   for (const name of names) await writeFile(join(root, name), 'base\n')
