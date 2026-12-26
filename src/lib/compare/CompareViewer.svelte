@@ -90,7 +90,7 @@
       {expandAllRevision}
       onCollapseStateChange={onDirectoryCollapseStateChange}
     />
-  {:else if loading}
+  {:else if loading && !activeDiff}
     <div class="compare-viewer-state">
       <span class="refresh-spinner visible"></span>
       <p>{loading ? 'Comparing files...' : 'Opening file...'}</p>

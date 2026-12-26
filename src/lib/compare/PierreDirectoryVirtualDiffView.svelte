@@ -1573,7 +1573,8 @@
       !collapsedChanged &&
       !annotationsChanged &&
       !diffRenderPathsChanged &&
-      changedEntryRevision !== lastChangedEntryRevision &&
+      // The paths of a skipped revision are gone, so all files are looked at then.
+      changedEntryRevision === lastChangedEntryRevision + 1 &&
       changedEntryPaths.length > 0
 
     if (!codeView) {
@@ -1709,6 +1710,10 @@
 
     const rendered = view.getRenderedItems().find(({ id }) => id === anchor.id)
     if (!rendered?.instance.getVirtualizedHeight() || view['pendingScrollTarget']) {
+      // Placeholders are shorter or longer than the diffs before, so the file can be far away.
+      if (!rendered && !view['pendingScrollTarget'] && view.getItem(anchor.id)) {
+        view.scrollTo({ type: 'item', id: anchor.id, align: 'start', behavior: 'instant' })
+      }
       if (framesLeft > 0) positionRestoreFrame = window.requestAnimationFrame(() => restorePosition(framesLeft - 1))
       return
     }

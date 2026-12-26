@@ -1,4 +1,4 @@
-import { expect, type Page } from '@playwright/test'
+import { expect, type ElectronApplication, type Locator, type Page } from '@playwright/test'
 
 // The macOS machines of the CI only have a virtual graphics card, which slows every start and redraw down.
 const noGpu = process.env.DIFFLY_E2E_NO_GPU === '1'
@@ -27,4 +27,28 @@ export async function reloadAndWait(page: Page, reload: () => Promise<unknown> =
 export async function setHeight(page: Page, height: number) {
   const devtools = await page.context().newCDPSession(page)
   await devtools.send('Emulation.setDeviceMetricsOverride', { width: 1280, height, deviceScaleFactor: 0, mobile: false })
+}
+
+/** Presses Enter on a button while a reload is held back, and checks that nothing was written. */
+export async function expectNoWriteWhileReloading(app: ElectronApplication, button: Locator, reload: { called(): Promise<unknown>; release(): Promise<unknown> }) {
+  const page = button.page()
+  await app.evaluate(({ ipcMain }) => {
+    const handlers = (ipcMain as unknown as { _invokeHandlers: Map<string, (...args: unknown[]) => unknown> })._invokeHandlers
+    const writes: string[] = []
+    Object.assign(globalThis, { writes })
+    for (const [name, handler] of handlers) {
+      if (!/replaceAll|applyPartialChange|undo/i.test(name)) continue
+      handlers.set(name, (...args) => { writes.push(name); return handler(...args) })
+    }
+  })
+  await button.focus()
+  await expect(button).toBeFocused()
+  await page.keyboard.press('F5')
+  await reload.called()
+  await page.keyboard.press('Enter')
+  // Its response comes after the one of a write.
+  await page.evaluate(() => window.diffly.loadSessionState())
+  await reload.release()
+  await expect(page.locator('.compare-loading-overlay')).toHaveCount(0)
+  expect(await app.evaluate(() => (globalThis as unknown as { writes: string[] }).writes)).toEqual([])
 }

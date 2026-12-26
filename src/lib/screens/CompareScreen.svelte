@@ -134,6 +134,7 @@
   let collapseAllRevision = 0
   let expandAllRevision = 0
   let toolbarReloadPending = false
+  $: reloading = toolbarReloadPending || compareLoadingState.active
   let canUndoResolution = false
   let resolutionError = ''
   let reviewPanelOpen = false
@@ -318,6 +319,11 @@
     if (isActiveScreen && sessionId === activeDiffSessionId && document.activeElement === document.body && focused instanceof HTMLElement) {
       focused.focus({ preventScroll: true })
     }
+  }
+
+  /** The loading screen stops only the mouse. Enter on a button would still change files. */
+  function stopChangeWhileReloading(event: Event) {
+    if (reloading && (event.target as Element).closest('.replace-preview, .diffly-hunk-actions')) event.stopPropagation()
   }
 
   async function handleConflictResolved() {
@@ -639,7 +645,7 @@
         {/if}
         {#if reviewPanelOpen || $comparisonSearch.open}
           {#if undoReviewSession}
-            <button class="secondary toolbar-button" type="button" disabled={undoReviewBusy} on:click={undoReviewChange}>Undo last change</button>
+            <button class="secondary toolbar-button" type="button" disabled={undoReviewBusy || reloading} on:click={undoReviewChange}>Undo last change</button>
           {/if}
           {#if undoReviewError}<span role="alert">{undoReviewError}</span>{/if}
         {/if}
@@ -728,6 +734,7 @@
     <p class="error-banner" role={saveAllError ? 'alert' : undefined}>{[errorMessage, saveAllError, resolutionError].filter(Boolean).join(' ')}</p>
   {/if}
 
+  <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
   <section
     class:resizing-sidebar={compareSidebarResizeActive}
     class:single-pane={mode === 'file'}
@@ -737,6 +744,7 @@
     class="compare-layout"
     inert={compareLoadingState.active && $documentWorkspace.mode === 'edit'}
     on:wheel|nonpassive={handleCompareWheel}
+    on:click|capture={stopChangeWhileReloading}
     style:--compare-sidebar-width={mode === 'directory' ? `${compareSidebarWidth}px` : undefined}
     use:fileDropZone={{
       onHover: updateCompareDropTarget,

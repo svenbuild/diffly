@@ -1,13 +1,13 @@
 import { expect, test, type ElectronApplication, type Locator, type Page } from '@playwright/test'
 import { _electron as electron } from 'playwright'
 import { execFile } from 'node:child_process'
-import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
-import { electronArgs, reloadAndWait, setHeight } from './app'
+import { electronArgs, expectNoWriteWhileReloading, reloadAndWait, setHeight } from './app'
 import { clickChange, expectFileStart, expectTopLine, holdHighlighting, leaveEditBeforeRefresh, leaveEditWithoutRefresh, rightNumber, saveLineAbove, scrollInto, topLine } from './top-line'
-import { expectInMiddle, search, searchResults } from './search'
+import { distanceFromMiddle, expectInMiddle, search, searchResults } from './search'
 
 let app: ElectronApplication
 let page: Page
@@ -1966,6 +1966,311 @@ for (const length of [500, 3000]) test(`shows the search results of two compared
   await page.locator('.view-mode-button').click()
   await expect(page.locator('.pierre-diff-host code[data-unified]')).toBeVisible()
   await show(true)
+})
+
+for (const height of [600, 1400]) test(`reloads a folder compare at the same line in a view of ${height} pixels`, async () => {
+  await launchLongFiles()
+  await setHeight(page, height)
+  const row = (name: string) => page.locator(`.directory-tree-host button[data-item-path="${name}"]`)
+  const file = (name: string) => page.locator('diffs-container:not([data-diffly-placeholder])', { has: page.locator(`[data-diffly-entry-path="${name}"]`) })
+  const closed = page.getByRole('button', { name: 'Expand file diff', exact: true })
+  await row('file-1.txt').click()
+  await expectFileStart(page, 'file-1.txt')
+  await file('file-1.txt').getByRole('button', { name: 'Collapse file diff', exact: true }).click()
+  await expect(closed).toHaveCount(1)
+  await row('file-3.txt').click()
+  await expectFileStart(page, 'file-3.txt')
+  const line = await scrollInto(page, 4000)
+  expect(line.file).toBe('file-3.txt')
+  await reloadAndWait(page)
+  await expectTopLine(page, line)
+
+  // Other programs change every file on both sides, delete one above and add one above and one below.
+  for (const [side, before, after] of [[left, 'line', 'left outside'], [right, 'line', 'right outside']] as const) {
+    await rm(join(side, 'file-0.txt'))
+    for (const name of ['aaa.txt', 'zzz.txt']) await writeFile(join(side, name), `${after}\n`)
+    for (const index of [1, 2, 3, 4]) {
+      const path = join(side, `file-${index}.txt`)
+      await writeFile(path, (await readFile(path, 'utf8')).replaceAll(before, after))
+    }
+  }
+  await reloadAndWait(page)
+  await expectTopLine(page, { ...line, text: line.text!.replace('line', 'left outside').replace(' changed', '') })
+  await expect(row('aaa.txt')).toHaveCount(1)
+  await expect(row('zzz.txt')).toHaveCount(1)
+  await expect(row('file-0.txt')).toHaveCount(0)
+  for (const name of ['aaa.txt', 'file-1.txt', 'file-2.txt', 'file-3.txt', 'file-4.txt', 'zzz.txt']) {
+    await row(name).click()
+    if (name === 'file-1.txt') {
+      await expect(closed).toHaveCount(1)
+      await closed.click()
+    }
+    for (const text of ['left outside', 'right outside']) await expect(file(name).getByText(text).first()).toBeAttached()
+    await expect(file(name).getByText(' line ')).toHaveCount(0)
+  }
+
+  // The next file of the list takes the place of one that is gone.
+  await row('file-2.txt').click()
+  await expect.poll(async () => (await topLine(page))?.text).toBe('file-2.txt left outside 0')
+  expect((await scrollInto(page, 2000)).file).toBe('file-2.txt')
+  for (const side of [left, right]) await rm(join(side, 'file-2.txt'))
+  await reloadAndWait(page)
+  await expect.poll(async () => (await topLine(page))?.text).toBe('file-3.txt left outside 0')
+  await expect(row('file-3.txt')).toHaveAttribute('aria-selected', 'true')
+})
+
+test('goes on with the next file when the only change of one was copied', async () => {
+  await launchLongFiles(500)
+  await page.getByRole('button', { name: 'Review', exact: true }).click()
+  const row = (name: string) => page.locator(`.directory-tree-host button[data-item-path="${name}"]`)
+  await row('file-2.txt').click()
+  await expect.poll(async () => (await topLine(page))?.file).toBe('file-2.txt')
+  await clickChange(page, 'Copy left → right', 'file-2.txt')
+  await page.getByRole('button', { name: 'Confirm', exact: true }).evaluate((button) => (button as HTMLElement).click())
+  await expect(row('file-2.txt')).toHaveCount(0)
+  await expect.poll(async () => (await topLine(page))?.file).toBe('file-3.txt')
+  await expect(row('file-3.txt')).toHaveAttribute('aria-selected', 'true')
+})
+
+test('keeps the list while a compared folder is missing', async () => {
+  await launchLongFiles()
+  await page.locator('.directory-tree-host button[data-item-path="file-3.txt"]').click()
+  await expectFileStart(page, 'file-3.txt')
+  const line = await scrollInto(page, 4000)
+  await rename(right, `${right}-away`)
+  await reloadAndWait(page)
+  await expect(page.locator('.error-banner')).toContainText('ENOENT')
+  expect((await topLine(page))?.text).toBe(line.text)
+  await rename(`${right}-away`, right)
+  await reloadAndWait(page)
+  await expect(page.locator('.error-banner')).toHaveCount(0)
+  await expectTopLine(page, line)
+})
+
+for (const outcome of ['ends', 'fails'] as const) test(`stays on the start page when Back is pressed before a reload ${outcome}`, async () => {
+  await holdRequests('diffly:createDiffSession')
+  await page.keyboard.press('F5')
+  await expect.poll(waitingRequests).toBe(1)
+  await page.getByRole('button', { name: 'Back', exact: true }).press('Enter')
+  await expect(page.locator('.setup-compare-button')).toBeVisible()
+  if (outcome === 'fails') await rename(right, `${right}-away`)
+  await releaseRequests()
+  // Its response comes after the released one.
+  await page.evaluate(() => window.diffly.loadSessionState())
+  await waitForFrames()
+  await expect(page.locator('.setup-compare-button')).toBeVisible()
+  await expect(page.locator('.error-banner')).toHaveCount(0)
+})
+
+test('switches the sides with open files from the top, and asks about unsaved text before', async () => {
+  await launchLongFiles()
+  const swap = page.getByRole('button', { name: 'Switch left and right sides', exact: true })
+  await page.locator('.directory-tree-host button[data-item-path="file-3.txt"]').click()
+  await expectFileStart(page, 'file-3.txt')
+  await scrollInto(page, 2000)
+  await page.getByRole('button', { name: 'Edit', exact: true }).click()
+  await page.getByRole('region', { name: /Editing/ }).locator('[contenteditable="true"]').first().click()
+  await page.keyboard.type('unsaved ')
+  await swap.click()
+  await page.getByRole('dialog', { name: 'Unsaved changes' }).getByRole('button', { name: 'Discard All', exact: true }).click()
+  await expect(page.getByRole('region', { name: /Editing/ })).not.toContainText('unsaved ')
+  await page.getByRole('button', { name: 'Edit', exact: true }).click()
+  // The changed lines are on the left now.
+  await expect.poll(() => page.locator('.directory-code-view-host').evaluate((host) => [...host.querySelectorAll('diffs-container')]
+    .some((file) => file.shadowRoot?.querySelector('[data-deletions]')?.textContent?.includes('changed')))).toBe(true)
+  await expectFileStart(page, 'file-3.txt')
+})
+
+for (const length of [500, 3000]) test(`reloads two compared files with ${length} lines at the same place`, async () => {
+  const content = (side: string) => Array.from({ length }, (_, line) => `value ${line} ${line % 10 === 5 ? side : ''}.\n`).join('')
+  await writeFile(join(left, 'app.ts'), content('left'))
+  await writeFile(join(right, 'app.ts'), content('right'))
+  await compareFilesAfterFolders()
+  const host = page.locator('.pierre-diff-host')
+  await expect(host.locator('[data-line]').first()).toBeVisible()
+  const texts = () => host.evaluate((host) => {
+    const view = host.getBoundingClientRect()
+    return [...host.querySelector('diffs-container')!.shadowRoot!.querySelectorAll('[data-line]')].filter((line) => {
+      const box = line.getBoundingClientRect()
+      return box.top > view.top + 40 && box.bottom < view.bottom
+    }).map((line) => line.textContent!.trim())
+  })
+  for (const height of [600, 1400]) {
+    await setHeight(page, height)
+    await host.evaluate((host) => { host.scrollTop = 3000 })
+    await expect.poll(async () => (await texts()).join()).toContain('right')
+    const before = await texts()
+    const scrollTop = await host.evaluate((host) => host.scrollTop)
+    const name = `outside${height}`
+    await writeFile(join(left, 'app.ts'), content(`${name}left`))
+    await writeFile(join(right, 'app.ts'), content(`${name}right`))
+    await reloadAndWait(page)
+    const expected = before.map((text) => text.replace(/\S*(left|right)/, `${name}$1`))
+    await expect.poll(texts).toEqual(expected)
+    await waitForFrames()
+    expect(await texts()).toEqual(expected)
+    expect(Math.abs(await host.evaluate((host) => host.scrollTop) - scrollTop)).toBeLessThan(2)
+  }
+})
+
+test('searches again after a reload', async () => {
+  await search(page, 'message', 2)
+  await writeFile(join(right, 'app.ts'), 'export const message = "new"\n// message outside\n')
+  await reloadAndWait(page)
+  await expect(searchResults(page)).toHaveCount(3)
+})
+
+test('drops the preview of Replace All on reload', async () => {
+  const panel = page.getByRole('complementary', { name: 'Search entire comparison' })
+  await search(page, 'message', 2)
+  await panel.getByRole('button', { name: 'Replace…' }).click()
+  await panel.getByPlaceholder('Replace with').fill('text')
+  await panel.getByRole('button', { name: 'Preview', exact: true }).click()
+  const replace = panel.getByRole('button', { name: /^Replace in \d+ files$/ })
+  await expect(replace).toBeVisible()
+
+  await holdRequests('diffly:createDiffSession')
+  await page.keyboard.press('F5')
+  await expect.poll(waitingRequests).toBe(1)
+  // The loading screen lies above the button.
+  await expect.poll(() => replace.evaluate((button) => {
+    const { left, top, width, height } = button.getBoundingClientRect()
+    return Boolean(document.elementFromPoint(left + width / 2, top + height / 2)?.closest('.compare-loading-overlay'))
+  })).toBe(true)
+  await releaseRequests()
+  await expect(page.locator('.compare-loading-overlay')).toHaveCount(0)
+  await expect(replace).toHaveCount(0)
+  await expect(searchResults(page)).toHaveCount(2)
+})
+
+test('opens the new text in the editor after a reload, also when the notice about the change is late', async () => {
+  const edit = page.getByRole('button', { name: 'Edit', exact: true })
+  const editor = page.getByRole('region', { name: /Editing/ })
+  await edit.click()
+  await expect(editor).toContainText('"new"')
+  await edit.click()
+  await app.evaluate(({ BrowserWindow }) => {
+    const contents = BrowserWindow.getAllWindows()[0]!.webContents
+    const send = contents.send.bind(contents)
+    contents.send = (channel, ...args) => { if (channel !== 'diffly:documents:externalChange') send(channel, ...args) }
+  })
+  await writeFile(join(right, 'app.ts'), 'export const message = "outside"\n')
+  await reloadAndWait(page)
+  await edit.click()
+  await expect(editor).toContainText('"outside"')
+  await expect(editor).not.toContainText('"new"')
+})
+
+test('jumps from the comments panel to the moved line after a reload', async () => {
+  await launchLongFiles(100)
+  await page.getByRole('button', { name: 'Review', exact: true }).click()
+  await page.getByRole('button', { name: 'Comments', exact: true }).click()
+  await page.locator('.directory-tree-host button[data-item-path="file-1.txt"]').click()
+  const threads = page.getByRole('region', { name: 'Review threads' })
+  await threads.getByRole('spinbutton').fill('306')
+  await threads.getByPlaceholder('Add a multiline review comment…').fill('Look here')
+  await threads.getByRole('button', { name: 'Start thread' }).click()
+  await expect(threads.getByText('New line 306')).toBeVisible()
+  const path = join(right, 'file-1.txt')
+  await writeFile(path, `${'outside\n'.repeat(20)}${await readFile(path, 'utf8')}`)
+  await reloadAndWait(page)
+  await threads.getByRole('button', { name: /New line 326/ }).click()
+  // The comment below the line belongs to its height.
+  await expect.poll(() => distanceFromMiddle(page, 'file-1.txt line 305 changed', 326)).toBeLessThan(0.5)
+})
+
+test('shows no old files in the tree when a folder has taken the name of a file', async () => {
+  await rm(join(right, 'app.ts'))
+  await mkdir(join(right, 'app.ts'))
+  await writeFile(join(right, 'app.ts', 'inside.txt'), 'inside\n')
+  await writeFile(join(right, 'other.txt'), 'other\n')
+  const rows = page.locator('.directory-tree-host button[data-item-path]')
+  await expect(rows).toHaveCount(1)
+  await reloadAndWait(page)
+  await expect(rows).toHaveCount(0)
+
+  await rm(join(left, 'app.ts'))
+  await reloadAndWait(page)
+  await expect(page.locator('.directory-tree-host button[data-item-path="other.txt"]')).toHaveCount(1)
+})
+
+for (const comparison of ['folder', 'file'] as const) {
+  const reload = { called: () => expect.poll(waitingRequests).toBe(1), release: () => releaseRequests() }
+  const open = async () => {
+    if (comparison === 'file') await compareFilesAfterFolders()
+    await expect(page.locator('.directory-code-view-host, .pierre-diff-host').locator('[data-line]').first()).toBeVisible()
+  }
+
+  test(`writes nothing with Enter on Replace All while a ${comparison} compare reloads`, async () => {
+    await open()
+    const panel = page.getByRole('complementary', { name: 'Search entire comparison' })
+    await search(page, 'message', 2)
+    await panel.getByRole('button', { name: 'Replace…' }).click()
+    await panel.getByPlaceholder('Replace with').fill('text')
+    await panel.getByRole('button', { name: 'Preview', exact: true }).click()
+    await holdRequests('diffly:createDiffSession')
+    await expectNoWriteWhileReloading(app, panel.getByRole('button', { name: /^Replace in \d+ files$/ }), reload)
+    expect(await readFile(join(right, 'app.ts'), 'utf8')).toContain('message')
+  })
+
+  test(`writes nothing with Enter on Confirm while a ${comparison} compare reloads`, async () => {
+    await writeFile(join(left, 'app.ts'), `old one\n${'same\n'.repeat(20)}old two\n`)
+    await writeFile(join(right, 'app.ts'), `new one\n${'same\n'.repeat(20)}new two\n`)
+    await reloadAndWait(page)
+    await open()
+    await page.getByRole('button', { name: 'Review', exact: true }).click()
+    const changes = page.locator('.diffly-hunk-actions')
+    await changes.last().getByRole('button', { name: 'Copy left → right', exact: true }).click()
+    await changes.last().getByRole('button', { name: 'Confirm', exact: true }).click()
+    await expect(changes).toHaveCount(1)
+    const copied = await readFile(join(right, 'app.ts'), 'utf8')
+    expect(copied).toContain('old two')
+
+    await changes.getByRole('button', { name: 'Copy left → right', exact: true }).click()
+    await holdRequests('diffly:createDiffSession')
+    await expectNoWriteWhileReloading(app, changes.getByRole('button', { name: 'Confirm', exact: true }), reload)
+    expect(await readFile(join(right, 'app.ts'), 'utf8')).toBe(copied)
+  })
+}
+
+test('writes nothing with Enter on Undo while the comparison reloads', async () => {
+  await page.getByRole('button', { name: 'Review', exact: true }).click()
+  await page.locator('.diffly-hunk-actions').getByRole('button', { name: 'Copy left → right', exact: true }).click()
+  await page.locator('.diffly-hunk-actions').getByRole('button', { name: 'Confirm', exact: true }).click()
+  const undo = page.getByRole('button', { name: 'Undo last change', exact: true })
+  await expect(undo).toBeEnabled()
+  await holdRequests('diffly:createDiffSession')
+  await expectNoWriteWhileReloading(app, undo, { called: () => expect.poll(waitingRequests).toBe(1), release: () => releaseRequests() })
+  expect(await readFile(join(right, 'app.ts'), 'utf8')).toContain('"old"')
+})
+
+test('takes no text in the editor of two compared files until a reload has brought the new one', async () => {
+  await compareFilesAfterFolders()
+  await page.getByRole('button', { name: 'Edit', exact: true }).click()
+  const text = page.getByRole('region', { name: /Editing/ }).locator('[contenteditable="true"]').first()
+  await text.click()
+  await writeFile(join(right, 'app.ts'), 'export const message = "outside"\n')
+  await holdRequests('diffly:documents:open')
+  await page.keyboard.press('F5')
+  await expect.poll(waitingRequests).toBe(1)
+  await waitForFrames()
+  await expect(page.locator('.compare-loading-overlay')).toHaveCount(1)
+  await page.keyboard.insertText('typed too late')
+  await releaseRequests()
+  await expect(page.locator('.compare-loading-overlay')).toHaveCount(0)
+  await expect(text).toContainText('"outside"')
+  await expect(text).not.toContainText('typed too late')
+  await text.click()
+  await page.keyboard.type('typed after ')
+  await expect(text).toContainText('typed after')
+})
+
+test('goes back to the search field after a reload', async () => {
+  await search(page, 'message', 2)
+  const field = page.getByPlaceholder('Search comparison')
+  await field.focus()
+  await reloadAndWait(page)
+  await expect(field).toBeFocused()
 })
 
 /** Compares folders with files that are much longer than the view. */
