@@ -3,7 +3,7 @@ import type {
   DocumentDraft,
   DocumentRevision,
   DocumentTarget,
-  DraftSummary,
+  RecoveredDraft,
   EditableDocument,
   DocumentFormat,
 } from '../workspace-types'
@@ -32,7 +32,7 @@ export interface DocumentWorkspaceState {
   mode: WorkspaceMode
   activeDocumentId: string | null
   documents: Map<string, WorkspaceDocumentState>
-  recoveredDrafts: DraftSummary[]
+  recoveredDrafts: RecoveredDraft[]
   loading: boolean
 }
 

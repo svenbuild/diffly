@@ -1,11 +1,11 @@
 import { expect, test, type ElectronApplication, type Locator, type Page } from '@playwright/test'
 import { _electron as electron } from 'playwright'
 import { execFile } from 'node:child_process'
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { cp, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
-import { electronArgs, expectNoWriteWhileReloading, reloadAndWait, setHeight } from './app'
+import { crashApp, electronArgs, expectNoWriteWhileReloading, reloadAndWait, setHeight } from './app'
 import { clickChange, expectFileStart, expectTopLine, holdHighlighting, holdRefresh, leaveEditBeforeRefresh, leaveEditWithoutRefresh, scrollInto, topLine } from './top-line'
 import { distanceFromMiddle, expectInMiddle, search, searchResults } from './search'
 
@@ -1622,6 +1622,100 @@ async function holdBack(channel: string) {
   )
 }
 
+const recoveryDialog = () => page.getByRole('dialog', { name: /unsaved document.*recovered/i })
+const recoveryButton = (name: string) => recoveryDialog().getByRole('button', { name, exact: true })
+
+test('restores unsaved text after a crash only in its own repository', async () => {
+  const other = join(userData, 'other')
+  await writeChangedFiles(['package.json'])
+  await cp(root, other, { recursive: true })
+  await writeFile(join(other, 'package.json'), 'own work of the other repository\n')
+  await launchGitWorkspace()
+  await typeAndCrash('typed here')
+
+  await launchGitWorkspace(other)
+  // The temporary folder of Windows has a short name, the app shows the real one.
+  await expect(recoveryDialog()).toContainText(join(await realpath(root), 'package.json'))
+  await expect(recoveryButton('Restore all')).toBeDisabled()
+  await expect(recoveryButton('Review individually')).toBeDisabled()
+  await recoveryButton('Later').click()
+  await expect(recoveryDialog()).toHaveCount(0)
+  await typeAndCrash('typed there')
+
+  await launchGitWorkspace()
+  await expect(recoveryDialog()).toHaveAccessibleName(/^2 /)
+  await recoveryButton('Restore all').click()
+  // The other one is still to be decided.
+  await expect(recoveryDialog()).toHaveAccessibleName(/^1 /)
+  await recoveryButton('Later').click()
+  const editor = page.getByRole('region', { name: /Editing/ })
+  await expect(editor.locator('[contenteditable="true"]').first()).toContainText('typed here')
+  await editor.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect.poll(() => readFile(join(root, 'package.json'), 'utf8')).toContain('typed here')
+  expect(await readFile(join(other, 'package.json'), 'utf8')).toBe('own work of the other repository\n')
+  await expect.poll(async () => (await storedDrafts()).map((draft) => draft.contents.includes('typed there'))).toEqual([true])
+})
+
+test('keeps recovered text until it is saved as a copy or discarded', async () => {
+  const other = join(userData, 'other')
+  const copy = join(userData, 'copy.json')
+  await writeChangedFiles(['package.json'])
+  await cp(root, other, { recursive: true })
+  await launchGitWorkspace(other)
+  await typeAndCrash('typed there')
+  await launchGitWorkspace()
+  await recoveryButton('Later').click()
+  await typeAndCrash('typed here')
+
+  await launchGitWorkspace()
+  await recoveryButton('Discard 1 that can be restored here').click()
+  await expect(recoveryDialog()).toHaveAccessibleName(/^1 /)
+  await expect(recoveryButton('Discard 1 from other comparisons')).toBeVisible()
+  expect((await storedDrafts()).map((draft) => draft.contents.includes('typed there'))).toEqual([true])
+
+  await answerSaveDialog(null)
+  await recoveryButton('Save copies').click()
+  await expect.poll(() => app.evaluate(() => (globalThis as unknown as { asked: boolean }).asked)).toBe(true)
+  await expect(recoveryButton('Save copies')).toBeEnabled()
+  await expect(recoveryDialog()).toHaveAccessibleName(/^1 /)
+
+  await answerSaveDialog(copy)
+  await recoveryButton('Save copies').click()
+  await expect(recoveryDialog()).toHaveCount(0)
+  expect(await readFile(copy, 'utf8')).toContain('typed there')
+  expect(await storedDrafts()).toEqual([])
+})
+
+/** Null cancels. */
+async function answerSaveDialog(path: string | null) {
+  await app.evaluate(({ dialog }, path) => {
+    dialog.showSaveDialog = async () => {
+      Object.assign(globalThis, { asked: true })
+      return { canceled: path === null, filePath: path ?? '' }
+    }
+  }, path)
+}
+
+async function typeAndCrash(text: string) {
+  await page.getByRole('button', { name: 'Edit', exact: true }).click()
+  await page.locator('.workspace-editor [contenteditable="true"]').first().click()
+  await page.keyboard.type(text)
+  // On a slow machine an earlier draft may hold only a part of the text.
+  await expect.poll(async () => (await storedDrafts()).some((draft) => draft.contents.includes(text))).toBe(true)
+  await crashApp(app, userData)
+}
+
+async function storedDrafts() {
+  const drafts = join(userData, 'drafts')
+  try {
+    const manifest = JSON.parse(await readFile(join(drafts, 'manifest.json'), 'utf8')) as { drafts: { id: string }[] }
+    return await Promise.all(manifest.drafts.map(async ({ id }) =>
+      JSON.parse(await readFile(join(drafts, `${id}.draft`), 'utf8')) as { contents: string }))
+  } catch {
+    return []
+  }
+}
+
 async function writeChangedFiles(names: string[]) {
   for (const name of names) await writeFile(join(root, name), `base ${name}\n`)
   await git(['add', '.'])
@@ -1636,14 +1730,14 @@ async function selectFile(name: string) {
 
 const reloadComparison = (reload?: () => Promise<unknown>) => reloadAndWait(page, reload)
 
-async function launchGitWorkspace() {
+async function launchGitWorkspace(repository = root) {
   const environment = { ...process.env }
   delete environment.ELECTRON_RUN_AS_NODE
   app = await electron.launch({
     args: electronArgs,
     env: {
       ...environment,
-      DIFFLY_E2E_GIT: root,
+      DIFFLY_E2E_GIT: repository,
       DIFFLY_USER_DATA_DIR: userData,
     },
   })

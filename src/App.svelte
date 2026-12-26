@@ -660,34 +660,41 @@
     resolve?.(allow)
   }
 
+  $: restorableDrafts = $documentWorkspace.recoveredDrafts.filter((draft) => draft.place !== 'elsewhere')
+
   async function checkDraftRecovery(sessionId: string) {
+    recoveryDialogOpen = false
+    recoveryDialogError = ''
     try {
-      const drafts = await workspaceDocumentController.loadRecoveryIndex()
-      recoveryDialogOpen = drafts.length > 0
+      const drafts = await workspaceDocumentController.loadRecoveryIndex(sessionId)
+      if (sessionId === activeDiffSessionId) recoveryDialogOpen = drafts.length > 0
     } catch (error) {
-      errorMessage = error instanceof Error ? error.message : String(error)
+      if (sessionId === activeDiffSessionId) errorMessage = error instanceof Error ? error.message : String(error)
     }
   }
 
   async function handleDraftRecovery(action: 'restoreAll' | 'review' | 'discard' | 'saveCopies') {
-    if (!activeDiffSessionId || recoveryDialogBusy) return
+    // Another comparison can be opened while a draft is restored.
+    const sessionId = activeDiffSessionId
+    if (!sessionId || recoveryDialogBusy) return
     recoveryDialogBusy = true
     recoveryDialogError = ''
-    const ids = $documentWorkspace.recoveredDrafts.map((draft) => draft.id)
+    const drafts = action === 'saveCopies' || restorableDrafts.length === 0 ? $documentWorkspace.recoveredDrafts : restorableDrafts
+    const ids = drafts.map((draft) => draft.id)
     try {
-      if (action === 'restoreAll') {
-        for (const id of ids) await workspaceDocumentController.restoreDraft(id, activeDiffSessionId)
-        setWorkspaceMode('edit')
-      } else if (action === 'review') {
-        const first = ids[0]
-        if (first) await workspaceDocumentController.restoreDraft(first, activeDiffSessionId)
-        setWorkspaceMode('edit')
+      if (action === 'restoreAll' || action === 'review') {
+        for (const id of action === 'review' ? ids.slice(0, 1) : ids) {
+          const isOpen = () => sessionId === activeDiffSessionId
+          if (await workspaceDocumentController.restoreDraft(id, sessionId, isOpen)) setWorkspaceMode('edit')
+          else if (!isOpen()) break
+          else recoveryDialogError = 'Not everything was restored: other unsaved text of the same file is open already, or the text of the draft is missing.'
+        }
       } else if (action === 'discard') {
         await workspaceDocumentController.discardRecoveredDrafts(ids)
-      } else if (!(await workspaceDocumentController.saveRecoveredDraftCopies(ids))) {
-        return
+      } else if (await workspaceDocumentController.saveRecoveredDraftCopies(ids) && $documentWorkspace.recoveredDrafts.length > 0) {
+        recoveryDialogError = 'The text of the drafts above is missing.'
       }
-      recoveryDialogOpen = false
+      if ($documentWorkspace.recoveredDrafts.length === 0) recoveryDialogOpen = false
     } catch (error) {
       recoveryDialogError = error instanceof Error ? error.message : String(error)
     } finally {
@@ -3188,12 +3195,30 @@
     <div class="workspace-dialog" role="dialog" aria-modal="true" aria-labelledby="recovery-dialog-title" tabindex="-1">
       <h2 id="recovery-dialog-title">{$documentWorkspace.recoveredDrafts.length} unsaved document(s) recovered</h2>
       <p>These drafts survived an earlier shutdown. Restore them, inspect them individually, save copies, or discard them.</p>
+      <ul class="workspace-dialog-list">
+        {#each $documentWorkspace.recoveredDrafts as draft (draft.id)}
+          <li>
+            <strong>{draft.path}</strong>
+            {#if draft.place === 'elsewhere'}
+              Belongs to another comparison: {draft.origin?.slice(1).join(' and ')}. Open that one to restore it, or save a copy.
+            {:else if draft.place === 'unknown'}
+              From an older version of Diffly. It may belong to another comparison.
+            {/if}
+          </li>
+        {/each}
+      </ul>
       {#if recoveryDialogError}<p class="workspace-dialog-error">{recoveryDialogError}</p>{/if}
       <div class="workspace-dialog-actions">
-        <button type="button" disabled={recoveryDialogBusy} on:click={() => handleDraftRecovery('restoreAll')}>Restore all</button>
-        <button class="secondary" type="button" disabled={recoveryDialogBusy} on:click={() => handleDraftRecovery('review')}>Review individually</button>
+        <button type="button" disabled={recoveryDialogBusy || restorableDrafts.length === 0} on:click={() => handleDraftRecovery('restoreAll')}>Restore all</button>
+        <button class="secondary" type="button" disabled={recoveryDialogBusy || restorableDrafts.length === 0} on:click={() => handleDraftRecovery('review')}>Review individually</button>
         <button class="secondary" type="button" disabled={recoveryDialogBusy} on:click={() => handleDraftRecovery('saveCopies')}>Save copies</button>
-        <button class="secondary" type="button" disabled={recoveryDialogBusy} on:click={() => handleDraftRecovery('discard')}>Discard</button>
+        {#if restorableDrafts.length > 0}
+          <button class="secondary" type="button" disabled={recoveryDialogBusy} on:click={() => handleDraftRecovery('discard')}>Discard {restorableDrafts.length} that can be restored here</button>
+        {:else}
+          <!-- Takes the place of the button above, so the second click of a double click must not count. -->
+          <button class="secondary" type="button" disabled={recoveryDialogBusy} on:click={(event) => { if (event.detail < 2) void handleDraftRecovery('discard') }}>Discard {$documentWorkspace.recoveredDrafts.length} from other comparisons</button>
+        {/if}
+        <button class="secondary" type="button" disabled={recoveryDialogBusy} on:click={() => recoveryDialogOpen = false}>Later</button>
       </div>
     </div>
   </div>
@@ -3206,6 +3231,8 @@
   .workspace-dialog { width: min(520px, 100%); padding: 18px; border: 1px solid var(--border-color); border-radius: 8px; background: var(--panel-surface); box-shadow: 0 18px 60px rgb(0 0 0 / 45%); }
   .workspace-dialog h2 { margin: 0 0 8px; font-size: 17px; }
   .workspace-dialog p { margin: 0 0 14px; color: var(--muted-text); }
+  .workspace-dialog-list { max-height: 40vh; margin: 0 0 14px; padding-left: 18px; overflow: auto; color: var(--muted-text); }
+  .workspace-dialog-list strong { display: block; color: var(--text); overflow-wrap: anywhere; }
   .workspace-dialog .workspace-dialog-error { color: var(--danger); }
   .workspace-dialog-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 7px; }
 </style>

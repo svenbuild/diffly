@@ -29,6 +29,7 @@ import type {
   SaveDocumentsRequest,
   DocumentDraft,
   DraftSummary,
+  RecoveredDraft,
   SaveDraftRequest,
   SearchBatch,
   SearchJobStarted,
@@ -123,7 +124,7 @@ declare global {
         watch(target: DocumentTarget): Promise<boolean>
         unwatch(target: DocumentTarget): Promise<void>
         onExternalChange(callback: (change: ExternalDocumentChange) => void): () => void
-        listDrafts(): Promise<DraftSummary[]>
+        listDrafts(sessionId: string): Promise<RecoveredDraft[]>
         loadDraft(id: string): Promise<DocumentDraft | null>
         saveDraft(draft: SaveDraftRequest): Promise<DraftSummary>
         deleteDraft(id: string): Promise<void>

@@ -70,6 +70,7 @@ export class DocumentDraftStore {
         target: value.target,
         updatedAt: value.updatedAt,
         size,
+        origin: value.origin,
       }
       const manifest = await this.readManifest()
       manifest.drafts = manifest.drafts.filter((item) => item.id !== id)

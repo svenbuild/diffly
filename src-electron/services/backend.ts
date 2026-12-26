@@ -207,17 +207,20 @@ export function registerIpcHandlers() {
     const { documentService } = await loadCompareServices()
     documentService.unwatch(`${event.sender.id}:${documentWatchId(target)}`)
   })
-  ipcMain.handle('diffly:documents:listDrafts', async () => {
-    const { draftStore } = await loadCompareServices()
-    return draftStore.list()
+  ipcMain.handle('diffly:documents:listDrafts', async (_event, payload: unknown) => {
+    const { draftStore, diffSessionService } = await loadCompareServices()
+    const { draftsForSource } = await import('./documents/draft-origin')
+    return draftsForSource(await draftStore.list(), diffSessionService.getSource(readSessionId(payload)))
   })
   ipcMain.handle('diffly:documents:loadDraft', async (_event, payload: unknown) => {
     const { draftStore } = await loadCompareServices()
     return draftStore.load(readSha256Id(payload))
   })
   ipcMain.handle('diffly:documents:saveDraft', async (_event, payload: unknown) => {
-    const { draftStore } = await loadCompareServices()
-    return draftStore.save(readSaveDraftRequest(payload))
+    const { draftStore, diffSessionService } = await loadCompareServices()
+    const { sessionDraftOrigin } = await import('./documents/draft-origin')
+    const request = readSaveDraftRequest(payload)
+    return draftStore.save({ ...request, origin: await sessionDraftOrigin(diffSessionService, request.target) })
   })
   ipcMain.handle('diffly:documents:deleteDraft', async (_event, payload: unknown) => {
     const { draftStore } = await loadCompareServices()
