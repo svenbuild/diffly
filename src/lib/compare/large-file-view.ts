@@ -208,6 +208,8 @@ function createEditorSelection(
   let jumpFramesLeft = 0
   let jumpFrame = 0
   let beforeInput: ReturnType<typeof readView> | null = null
+  // Since a press or a key that the browser handles itself, until the editor has the new selection.
+  let browserMoves = false
 
   function select(start: Position, end: Position) {
     const order = end.line - start.line || end.character - start.character
@@ -215,6 +217,7 @@ function createEditorSelection(
       ? { start: end, end: start, direction: 'backward' }
       : { start, end, direction: order > 0 ? 'forward' : 'none' }])
     unknownToBrowser = true
+    browserMoves = false
   }
 
   // After every render the editor puts the caret of the browser back to its own
@@ -259,10 +262,36 @@ function createEditorSelection(
     return fileDiff.getLinePosition(line + 1) !== undefined
   }
 
+  /** The ends of the selection of the browser as positions in the document of the editor. */
+  function browserSelection() {
+    const selection = shadowSelection(container)
+    return [[selection?.anchorNode, selection?.anchorOffset], [selection?.focusNode, selection?.focusOffset]].map(([end, offset]) => {
+      const node = end as Node | null | undefined
+      const row = (node instanceof Element ? node : node?.parentElement)?.closest<HTMLElement>('[data-line]')
+      return node && row ? { line: Number(row.dataset.line) - 1, character: textOffset(row, node, offset as number) } : null
+    })
+  }
+
+  /**
+   * Whether the browser only reports what the editor has selected itself. The editor must not take
+   * that over: the browser knows only the drawn rows, and they can still have their old text.
+   */
+  function isEcho() {
+    const selection = browserMoves || pressed ? undefined : editor.getState().selections?.at(-1)
+    return Boolean(selection) && browserSelection().every((end) =>
+      end && end.line >= selection!.start.line && end.line <= selection!.end.line)
+  }
+
   const readView = () => ({ selections: editor.getState().selections, scrollTop: host.scrollTop })
 
   function rememberView() {
     beforeInput = readView()
+    const selection = beforeInput.selections?.at(-1)
+    const known = [selection?.start, selection?.end].map(end => `${end?.line}:${end?.character}`).sort().join()
+    // A press right before this key may not have been reported yet.
+    if (browserMoves && browserSelection().map(end => `${end?.line}:${end?.character}`).sort().join() === known) {
+      browserMoves = false
+    }
   }
 
   /**
@@ -270,8 +299,12 @@ function createEditorSelection(
    * editor draws its caret there, the browser still has the old one or, when its
    * row goes away, some other one. The editor must not take that over.
    */
-  function followJump() {
+  function followJump(event: Event) {
     const { selections, scrollTop } = readView()
+    // The keys that the editor leaves to the browser, for example to move by words on macOS.
+    if (event instanceof KeyboardEvent && !event.defaultPrevented && /^(Arrow|Page|Home|End)/.test(event.key)) {
+      browserMoves = true
+    }
     // Select all also ends in a row that is not drawn, but leaves the view where it is.
     if (selections !== beforeInput?.selections && scrollTop !== beforeInput?.scrollTop && caretIsMissing()) {
       jumpFramesLeft = JUMP_FRAMES
@@ -294,6 +327,7 @@ function createEditorSelection(
 
   function handlePointerDown(event: PointerEvent) {
     endJump()
+    browserMoves = true
     anchor = null
     extending = false
     startRowLost = false
@@ -361,7 +395,7 @@ function createEditorSelection(
   }
 
   function handleSelectionChange(event: Event) {
-    if (jumpFramesLeft > 0 && caretIsMissing()) {
+    if ((jumpFramesLeft > 0 && caretIsMissing()) || isEcho()) {
       unknownToBrowser = true
       event.stopPropagation()
     } else if (pressed && !browserSelects()) {
