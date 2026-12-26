@@ -49,6 +49,21 @@ export async function setHeight(page: Page, height: number) {
   await devtools.send('Emulation.setDeviceMetricsOverride', { width: 1280, height, deviceScaleFactor: 0, mobile: false })
 }
 
+export async function openCommentForm(lineNumber: Locator) {
+  const page = lineNumber.page()
+  // The gutter button only appears on pointermove and is replaced while review mode re-renders the diff,
+  // so hover and click again until the comment form opens.
+  const commentButton = page.locator('[data-utility-button]').first()
+  const commentInput = page.getByRole('textbox', { name: 'Comment', exact: true })
+  await expect(async () => {
+    await page.mouse.move(0, 0)
+    await lineNumber.hover({ timeout: 2000 })
+    await commentButton.click({ timeout: 2000 })
+    await expect(commentInput).toBeVisible({ timeout: 1000 })
+  }).toPass()
+  return commentInput
+}
+
 /** Presses Enter on a button while a reload is held back, and checks that nothing was written. */
 export async function expectNoWriteWhileReloading(app: ElectronApplication, button: Locator, reload: { called(): Promise<unknown>; release(): Promise<unknown> }) {
   const page = button.page()

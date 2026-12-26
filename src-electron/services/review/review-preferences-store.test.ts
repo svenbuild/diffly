@@ -31,4 +31,14 @@ describe('ReviewPreferencesStore', () => {
     await store.removeDraft(identity, 'reply:thread-1')
     expect(await store.listDrafts(identity)).toEqual([])
   })
+
+  it('keeps the line of a comment, and the text also without a usable line', async () => {
+    const identity = 'a'.repeat(64)
+    const store = new ReviewPreferencesStore(root)
+    const anchor = { revision: 'r', lines: [null, 'line'] }
+    await store.saveDraft(identity, 'inline:additions:3:a', 'text', anchor)
+    await store.saveDraft(identity, 'inline:additions:4:a', 'other text', { lines: 'broken' })
+    expect((await new ReviewPreferencesStore(root).listDrafts(identity)).map((draft) => [draft.body, draft.anchor]))
+      .toEqual([['text', anchor], ['other text', undefined]])
+  })
 })

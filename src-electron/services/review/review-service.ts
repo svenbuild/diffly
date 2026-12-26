@@ -187,8 +187,8 @@ export class ReviewService {
     return this.requirePreferences().listDrafts(this.compareIdentity(sessionId))
   }
 
-  saveDraft(sessionId: string, key: string, body: string) {
-    return this.requirePreferences().saveDraft(this.compareIdentity(sessionId), key, body)
+  saveDraft(sessionId: string, key: string, body: string, anchor?: unknown) {
+    return this.requirePreferences().saveDraft(this.compareIdentity(sessionId), key, body, anchor)
   }
 
   removeDraft(sessionId: string, key: string) {

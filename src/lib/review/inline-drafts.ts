@@ -1,9 +1,9 @@
 import type { AnnotationSide, DiffLineAnnotation, LineAnnotation } from '@pierre/diffs'
 import { listReviewDrafts } from '../api'
-import { findOpenDraft } from '../compare/comment-drafts'
 import type { DifflyCommentAnnotation } from '../compare/directory-code-view-comments'
 import type { ReviewCommentDraft } from '../review-types'
 import { reviewThreadController } from './thread-controller'
+import { inlineReplyKey } from './thread-store'
 
 type Annotation = DiffLineAnnotation<DifflyCommentAnnotation>
 
@@ -11,15 +11,15 @@ type Annotation = DiffLineAnnotation<DifflyCommentAnnotation>
 export function saveInlineDraft(annotation: Annotation | LineAnnotation<DifflyCommentAnnotation>) {
   const { sessionId, threadId, replyDraft = '' } = annotation.metadata
   const text = threadId ? replyDraft : annotation.metadata.text
-  const key = draftKey(annotation)
+  const key = inlineDraftKey(annotation)
   if (!sessionId || !key) return
-  if (text.trim()) reviewThreadController.saveDraft(key, text, sessionId)
+  if (text.trim()) reviewThreadController.saveDraft(key, text, sessionId, annotation.metadata.anchor)
   else reviewThreadController.dropDraft(sessionId, key)
 }
 
 export function dropInlineDraft(annotation: Annotation | LineAnnotation<DifflyCommentAnnotation>) {
   const { sessionId } = annotation.metadata
-  const key = draftKey(annotation)
+  const key = inlineDraftKey(annotation)
   if (sessionId && key) reviewThreadController.dropDraft(sessionId, key)
 }
 
@@ -68,24 +68,22 @@ export function moveToSession(annotations: Annotation[], sessionId: string | nul
 export function withStoredDrafts(open: Annotation[], stored: ReviewCommentDraft[], sessionId: string, entryId: string) {
   // Another Git tab has another entry for the same file.
   for (const { metadata } of open) Object.assign(metadata, { sessionId, entryId })
-  const restored = stored.flatMap(({ key, body }) => {
+  const restored = stored.flatMap(({ key, body, anchor }) => {
     const [, side, line, id] = /^inline:(additions|deletions):(\d+):([\s\S]+)$/.exec(key) ?? []
-    if (id !== fileOf(entryId) || reviewThreadController.isDropped(sessionId, key) || findOpenDraft(open, side as AnnotationSide, Number(line))) return []
+    if (id !== fileOf(entryId) || reviewThreadController.isDropped(sessionId, key) || open.some((item) => inlineDraftKey(item) === key)) return []
     return [{
       side: side as AnnotationSide,
       lineNumber: Number(line),
-      metadata: { id: key, text: body, draft: true, restored: true, sessionId, entryId },
+      metadata: { id: key, text: body, draft: true, restored: true, draftKey: key, anchor, sessionId, entryId },
     }]
   })
   return [...open, ...restored]
 }
 
-/** Not the key of the reply in the list of comments: sending one must not touch the other. */
-export const inlineReplyKey = (threadId: string) => `inline-reply:${threadId}`
-
-function draftKey(annotation: Annotation | LineAnnotation<DifflyCommentAnnotation>) {
-  const { entryId, threadId } = annotation.metadata
+export function inlineDraftKey(annotation: Annotation | LineAnnotation<DifflyCommentAnnotation>) {
+  const { entryId, threadId, draftKey } = annotation.metadata
   if (threadId) return inlineReplyKey(threadId)
+  if (draftKey) return draftKey
   return entryId && 'side' in annotation ? `inline:${annotation.side}:${annotation.lineNumber}:${fileOf(entryId)}` : null
 }
 

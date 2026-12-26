@@ -1,7 +1,7 @@
 import { randomBytes, randomUUID } from 'node:crypto'
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import type { ReviewAuthor, ReviewCommentDraft, ReviewDecision } from '../../../src/lib/review-types'
+import type { ReviewAuthor, ReviewCommentDraft, ReviewDecision, ReviewDraftAnchor } from '../../../src/lib/review-types'
 import { replaceFile } from '../atomic-file'
 import { isNotFound } from '../type-guards'
 
@@ -40,10 +40,10 @@ export class ReviewPreferencesStore {
     return this.enqueue(() => this.readDrafts(compareIdentity))
   }
 
-  saveDraft(compareIdentity: string, key: string, body: string) {
+  saveDraft(compareIdentity: string, key: string, body: string, anchor?: unknown) {
     return this.enqueue(async () => {
       const drafts = await this.readDrafts(compareIdentity)
-      const draft = validateDraft({ key, body, updatedAt: new Date().toISOString() })
+      const draft = validateDraft({ key, body, anchor, updatedAt: new Date().toISOString() })
       const next = [...drafts.filter((item) => item.key !== key), draft]
       await this.writeJson(draftFile(compareIdentity), next)
       return draft
@@ -131,7 +131,14 @@ function validateDraft(value: unknown): ReviewCommentDraft {
     !('body' in value) || typeof value.body !== 'string' || Buffer.byteLength(value.body) > 256 * 1024 ||
     !('updatedAt' in value) || typeof value.updatedAt !== 'string'
   ) throw new Error('Invalid review comment draft.')
-  return { key: value.key, body: value.body, updatedAt: value.updatedAt }
+  return { key: value.key, body: value.body, updatedAt: value.updatedAt, anchor: 'anchor' in value ? readAnchor(value.anchor) : undefined }
+}
+
+/** Without a usable anchor the text is still there, at the number of its line. */
+function readAnchor(value: unknown): ReviewDraftAnchor | undefined {
+  const { revision, lines } = (value ?? {}) as Partial<Record<keyof ReviewDraftAnchor, unknown>>
+  return typeof revision === 'string' && Array.isArray(lines) && lines.every((line) => line === null || typeof line === 'string')
+    ? { revision, lines } : undefined
 }
 
 function draftFile(compareIdentity: string) {

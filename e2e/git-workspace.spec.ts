@@ -5,7 +5,7 @@ import { cp, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
-import { crashApp, electronArgs, expectNoWriteWhileReloading, reloadAndWait, setHeight } from './app'
+import { crashApp, electronArgs, expectNoWriteWhileReloading, openCommentForm, reloadAndWait, setHeight } from './app'
 import { clickChange, expectFileStart, expectTopLine, holdHighlighting, holdRefresh, leaveEditBeforeRefresh, leaveEditWithoutRefresh, scrollInto, topLine } from './top-line'
 import { distanceFromMiddle, expectInMiddle, search, searchResults } from './search'
 
@@ -823,6 +823,62 @@ test('keeps a started resolution while a file without a conflict, another mode o
   await expect(banner).toHaveCount(0)
   await selectFile('a.txt')
   await expect(viewer.getByText('0 of 1 conflicts resolved')).toBeVisible()
+})
+
+test('keeps a comment beside its line when another program changes the file', async () => {
+  const lines = await openReviewAtLine40()
+  const input = page.getByRole('textbox', { name: 'Comment', exact: true })
+  const notice = page.locator('.diffly-comment-moved')
+  await (await openCommentForm(page.locator('[data-column-number="40"]').last())).fill('typed at line 40')
+
+  const top = Array.from({ length: 12 }, (_, index) => `top ${index}`)
+  await writeFile(join(root, 'file.txt'), [...top, ...lines].join('\n'))
+  await reloadComparison()
+  await expect(input).toHaveValue('typed at line 40')
+  await expect(notice).toBeEmpty()
+  await expect.poll(lineAbove).toContain('changed 40')
+
+  // The line itself changes too, so nobody knows whether the comment still fits.
+  await writeFile(join(root, 'file.txt'), [...top, ...lines].join('\n').replace('changed 40', 'changed again'))
+  await reloadComparison()
+  await expect(notice).toContainText('It was for line 40: “changed 40”')
+  await expect(input).toHaveValue('typed at line 40')
+  await expect.poll(lineAbove).toContain('changed again')
+
+  await page.getByRole('button', { name: 'Save comment', exact: true }).click()
+  await expect(page.getByRole('region', { name: 'Review thread', exact: true }).getByText('typed at line 40')).toBeVisible()
+  await reloadComparison()
+  await expect(page.getByRole('region', { name: 'Review thread', exact: true })).toHaveCount(1)
+  await expect(input).toHaveCount(0)
+})
+
+test('keeps a started reply in the list of comments when its line changes', async () => {
+  const lines = await openReviewAtLine40()
+  await (await openCommentForm(page.locator('[data-column-number="40"]').last())).fill('Please rename')
+  await page.getByRole('button', { name: 'Save comment', exact: true }).click()
+  await page.getByRole('textbox', { name: 'Reply', exact: true }).fill('typed beside the line')
+
+  await writeFile(join(root, 'file.txt'), lines.join('\n').replace('changed 40', 'changed again'))
+  await reloadComparison()
+  await page.getByRole('button', { name: 'Comments', exact: true }).click()
+  const thread = page.locator('.thread-panel article')
+  const reply = thread.getByPlaceholder('Reply…')
+  await expect(reply).toHaveValue('typed beside the line')
+  await reply.fill('typed on in the list')
+  await reloadComparison()
+  await expect(reply).toHaveValue('typed on in the list')
+
+  const sendTwice = () => thread.getByRole('button', { name: 'Reply', exact: true }).evaluate((button: HTMLButtonElement) => { button.click(); button.click() })
+  await sendTwice()
+  await expect(thread).toHaveCount(0)
+  await page.getByLabel('Filter review threads').selectOption('outdated')
+  await expect(thread.getByText('typed on in the list')).toHaveCount(1)
+  await expect(reply).toHaveValue('')
+  await reply.fill('typed only in the list')
+  await sendTwice()
+  await expect(reply).toHaveValue('')
+  await reloadComparison()
+  await expect(thread.locator('.comment p')).toHaveText(['Please rename', 'typed on in the list', 'typed only in the list'])
 })
 
 test('keeps a review comment that was typed right before a reload', async () => {
@@ -1714,6 +1770,32 @@ async function storedDrafts() {
   } catch {
     return []
   }
+}
+
+/** Opens a file whose lines 20 and 40 of 60 are changed. */
+async function openReviewAtLine40() {
+  const lines = Array.from({ length: 60 }, (_, index) => `line ${index + 1}`)
+  await writeFile(join(root, 'file.txt'), lines.join('\n'))
+  await git(['add', '.'])
+  await git(['commit', '-m', 'base'])
+  lines[19] = 'changed 20'
+  lines[39] = 'changed 40'
+  await writeFile(join(root, 'file.txt'), lines.join('\n'))
+  await launchGitWorkspace()
+  await page.getByRole('button', { name: 'Review', exact: true }).click()
+  return lines
+}
+
+/** The text of the line that the comment box is below. */
+function lineAbove() {
+  return page.evaluate(() => {
+    const box = document.querySelector('.diffly-comment-composer')!
+    const { left, top } = box.getBoundingClientRect()
+    const rows = [...box.closest('diffs-container')!.shadowRoot!.querySelectorAll('[data-line]')]
+      .map((row) => ({ row, area: row.getBoundingClientRect() }))
+      .filter(({ area }) => area.left <= left + 1 && area.right > left && area.bottom <= top + 1)
+    return rows.sort((a, b) => b.area.bottom - a.area.bottom)[0]?.row.textContent
+  })
 }
 
 async function writeChangedFiles(names: string[]) {

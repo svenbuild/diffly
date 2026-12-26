@@ -33,8 +33,8 @@ describe('comment drafts', () => {
     await controller.flushDrafts()
     await vi.advanceTimersByTimeAsync(1000)
     expect(vi.mocked(api.saveReviewDraft).mock.calls).toEqual([
-      ['session', 'new:a', 'first and more'],
-      ['session', 'reply:b', 'answer'],
+      ['session', 'new:a', 'first and more', undefined],
+      ['session', 'reply:b', 'answer', undefined],
     ])
   })
 
@@ -55,7 +55,7 @@ describe('comment drafts', () => {
     expect(ended).toEqual([])
     saves[1]!()
     await Promise.all(flushes)
-    expect(vi.mocked(api.saveReviewDraft).mock.lastCall).toEqual(['session', 'new:a', 'first and more'])
+    expect(vi.mocked(api.saveReviewDraft).mock.lastCall).toEqual(['session', 'new:a', 'first and more', undefined])
   })
 
   it('are saved at the latest after 3 seconds of typing, each box on its own', async () => {
@@ -151,7 +151,7 @@ describe('comment drafts', () => {
     await sending
     await controller.flushDrafts()
     expect(vi.mocked(api.deleteReviewDraft).mock.calls).toEqual([['old', 'new:file']])
-    expect(vi.mocked(api.saveReviewDraft).mock.lastCall).toEqual(['new', 'new:file', 'other text'])
+    expect(vi.mocked(api.saveReviewDraft).mock.lastCall).toEqual(['new', 'new:file', 'other text', undefined])
     expect(get(reviewThreads).drafts.get('new:file')).toMatchObject({ body: 'other text' })
   })
 

@@ -26,7 +26,7 @@ describe('comments beside a line', () => {
   it('come back for their file and line, but not twice', () => {
     const drafts = [stored(KEY, 'text'), stored('inline:deletions:9:other', 'x'), stored('new:a:b', 'y')]
     expect(withStoredDrafts([], drafts, 'new session', 'a:b')).toEqual([
-      { side: 'additions', lineNumber: 3, metadata: { id: KEY, text: 'text', draft: true, restored: true, sessionId: 'new session', entryId: 'a:b' } },
+      { side: 'additions', lineNumber: 3, metadata: { id: KEY, text: 'text', draft: true, restored: true, draftKey: KEY, sessionId: 'new session', entryId: 'a:b' } },
     ])
     const open = box('newer text')
     expect(withStoredDrafts([open], drafts, 'new session', 'a:b')).toEqual([open])
@@ -77,7 +77,7 @@ describe('comments beside a line', () => {
   it('are stored before their comparison is loaded again', async () => {
     saveInlineDraft(box('typed'))
     await loadInlineDrafts('s')
-    expect(api.saveReviewDraft).toHaveBeenCalledWith('s', KEY, 'typed')
+    expect(api.saveReviewDraft).toHaveBeenCalledWith('s', KEY, 'typed', undefined)
   })
 
   it('stay away once they are cancelled, also when an older list arrives later', () => {
@@ -101,7 +101,7 @@ describe('comments beside a line', () => {
     fail()
     await expect(sending).rejects.toThrow('offline')
     await loading
-    expect(api.saveReviewDraft).toHaveBeenCalledWith('s', KEY, 'sent')
+    expect(api.saveReviewDraft).toHaveBeenCalledWith('s', KEY, 'sent', undefined)
   })
 })
 
@@ -120,7 +120,7 @@ describe('a reply beside a line', () => {
   it('is stored apart from the reply in the list of comments, and dropped when it is emptied', async () => {
     saveInlineDraft(reply('typed'))
     await loadInlineDrafts('s')
-    expect(vi.mocked(api.saveReviewDraft).mock.calls).toEqual([['s', 'inline-reply:t', 'typed']])
+    expect(vi.mocked(api.saveReviewDraft).mock.calls).toEqual([['s', 'inline-reply:t', 'typed', undefined]])
     saveInlineDraft(reply(' '))
     expect(vi.mocked(api.deleteReviewDraft).mock.calls).toEqual([['s', 'inline-reply:t']])
   })

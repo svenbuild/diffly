@@ -3,7 +3,7 @@ import { _electron as electron } from 'playwright'
 import { mkdir, mkdtemp, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { crashApp, electronArgs, expectNoWriteWhileReloading, reloadAndWait, setHeight } from './app'
+import { crashApp, electronArgs, expectNoWriteWhileReloading, openCommentForm, reloadAndWait, setHeight } from './app'
 import { clickChange, expectFileStart, expectTopLine, holdHighlighting, leaveEditBeforeRefresh, leaveEditWithoutRefresh, rightNumber, saveLineAbove, scrollInto, topLine } from './top-line'
 import { distanceFromMiddle, expectInMiddle, search, searchResults } from './search'
 
@@ -2472,20 +2472,6 @@ async function launchLongFiles(linesPerChange = 10, addedLines = 0) {
 async function savedReviews() {
   const folder = join(root, 'user-data', 'reviews')
   return (await Promise.all((await readdir(folder)).map(name => readFile(join(folder, name), 'utf8').catch(() => '')))).join()
-}
-
-async function openCommentForm(lineNumber: Locator) {
-  // The gutter button only appears on pointermove and is replaced while review mode re-renders the diff,
-  // so hover and click again until the comment form opens.
-  const commentButton = page.locator('[data-utility-button]').first()
-  const commentInput = page.getByRole('textbox', { name: 'Comment', exact: true })
-  await expect(async () => {
-    await page.mouse.move(0, 0)
-    await lineNumber.hover({ timeout: 2000 })
-    await commentButton.click({ timeout: 2000 })
-    await expect(commentInput).toBeVisible({ timeout: 1000 })
-  }).toPass()
-  return commentInput
 }
 
 /** Goes back from the folder comparison and picks both versions of app.ts. */

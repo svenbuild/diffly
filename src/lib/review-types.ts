@@ -106,9 +106,18 @@ export interface ReviewBundle {
   exportedAt: string
 }
 
+/** The line of a comment that is not sent yet, with the lines around it. */
+export interface ReviewDraftAnchor {
+  revision: string
+  /** The line itself is in the middle. Lines that the diff did not show are null. */
+  lines: (string | null)[]
+}
+
 export interface ReviewCommentDraft {
   key: string
   body: string
+  /** Only for comments beside a line. Older versions did not store it. */
+  anchor?: ReviewDraftAnchor
   updatedAt: string
 }
 

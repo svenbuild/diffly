@@ -5,8 +5,9 @@ import type {
 } from '@pierre/diffs'
 import { getReviewProfile, replyReviewThread, resolveReviewThread, reopenReviewThread } from '../api'
 import { createAppIcon } from '../icons/app-icons'
-import type { ReviewAuthor, ReviewCommentDraft, ReviewThread } from '../review-types'
-import { dropInlineDraft, inlineReplyKey, saveInlineDraft, sendInlineComment, sendInlineReply } from '../review/inline-drafts'
+import type { ReviewAuthor, ReviewCommentDraft, ReviewDraftAnchor, ReviewThread } from '../review-types'
+import { dropInlineDraft, saveInlineDraft, sendInlineComment, sendInlineReply } from '../review/inline-drafts'
+import { inlineReplyKey } from '../review/thread-store'
 import { markDraftSaved, registerDraftEditor } from './comment-drafts'
 
 export interface DifflyCommentAnnotation {
@@ -16,6 +17,14 @@ export interface DifflyCommentAnnotation {
   draft?: boolean
   /** Comes from the storage and was not on screen yet. */
   restored?: boolean
+  /** Its key in the storage. It stays the same when the box moves with its line. */
+  draftKey?: string
+  anchor?: ReviewDraftAnchor
+  /** The version of the diff that the box was placed in. */
+  placedIn?: string
+  /** Says that the line of the comment cannot be found for certain. */
+  notice?: string
+  onPlaced?: () => void
   replyDraft?: string
   savedAt?: string
   threadId?: string
@@ -272,7 +281,12 @@ function buildComposer(
       input.reportValidity()
     })
   }
-  form.append(input, cancel, submit)
+  const moved = document.createElement('p')
+  moved.className = 'diffly-comment-moved'
+  moved.setAttribute('role', 'status')
+  annotation.metadata.onPlaced = () => { moved.textContent = annotation.metadata.notice ?? '' }
+  annotation.metadata.onPlaced()
+  form.append(moved, input, cancel, submit)
   if (annotation.metadata.restored) annotation.metadata.restored = false
   else window.requestAnimationFrame(() => input.focus())
   return form

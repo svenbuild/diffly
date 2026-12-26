@@ -617,6 +617,18 @@
   font-size: 13px;
 }
 
+.diffly-comment-moved {
+  grid-column: 1 / -1;
+  margin: 0;
+  color: var(--danger);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.diffly-comment-moved:empty {
+  display: none;
+}
+
 .diffly-comment-composer textarea::placeholder {
   color: var(--muted);
 }

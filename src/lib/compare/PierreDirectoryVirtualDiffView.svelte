@@ -10,6 +10,7 @@
 
 <script lang="ts">
   import { loadInlineHunks } from "../review/inline-hunks"
+  import { placeDrafts } from '../review/draft-position'
   import { loadInlineDrafts, moveToSession, withStoredDrafts } from '../review/inline-drafts'
   import { onDestroy, onMount, tick } from 'svelte'
   import {
@@ -1012,6 +1013,7 @@
             })()
 
       nextCached.fileDiff.cacheKey = signature
+      placeDrafts(annotations, nextCached.fileDiff, signature, viewerSettings)
 
       if (nextCached === cached) {
         const previousAnnotationsKey = annotationKey(cached.annotations)
@@ -1594,6 +1596,8 @@
       structureChanged ||
       collapsedChanged ||
       annotationsChanged ||
+      // Folded lines can move the comment boxes.
+      (optionsChanged && commentAnnotations.size > 0) ||
       diffRenderPathsChanged ||
       changedEntryRevision !== lastChangedEntryRevision
     if (structureChanged && hasRenderedItems) rememberPositionBeforeRefresh(codeView)

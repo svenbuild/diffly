@@ -1,5 +1,6 @@
 <script lang="ts">
   import { loadInlineHunks } from "../review/inline-hunks"
+  import { placeDrafts } from '../review/draft-position'
   import { loadInlineDrafts, moveToSession, withStoredDrafts } from '../review/inline-drafts'
   import { onDestroy, onMount, tick } from 'svelte'
   import {
@@ -666,6 +667,9 @@
 
     const forceRender =
       !renderedOptions || !areOptionsEqual(renderedOptions, nextOptions) || diffInputChanged
+    // After a change of the text the stored comments arrive later, when the new diff is drawn.
+    const drawnFileDiff = preparedFileDiff ?? fileDiff?.fileDiff
+    if (drawnFileDiff) placeDrafts(commentAnnotations, drawnFileDiff, nextTextKey, viewerSettings)
     const nextAnnotationsKey = annotationKey(commentAnnotations)
     const annotationsChanged = nextAnnotationsKey !== renderedAnnotationsKey
 

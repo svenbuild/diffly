@@ -45,6 +45,7 @@ import type {
   ReviewThread,
   ReviewAuthor,
   ReviewCommentDraft,
+  ReviewDraftAnchor,
   PreviewComparisonReplaceRequest,
   ApplyComparisonReplaceRequest,
   ApplyComparisonReplaceResult,
@@ -154,7 +155,7 @@ declare global {
         getProfile(): Promise<ReviewAuthor>
         saveProfile(author: ReviewAuthor): Promise<ReviewAuthor>
         listDrafts(sessionId: string): Promise<ReviewCommentDraft[]>
-        saveDraft(sessionId: string, key: string, body: string): Promise<ReviewCommentDraft>
+        saveDraft(sessionId: string, key: string, body: string, anchor?: ReviewDraftAnchor): Promise<ReviewCommentDraft>
         deleteDraft(sessionId: string, key: string): Promise<void>
         listDecisions(sessionId: string, entryId: string): Promise<ReviewDecision[]>
         setDecision(sessionId: string, entryId: string, fingerprint: HunkFingerprint, changeIndex: number | null, status: ReviewDecisionStatus | null): Promise<ReviewDecision[]>

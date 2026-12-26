@@ -16,7 +16,7 @@ import {
   saveReviewProfile,
   deleteReviewDraft,
 } from '../api'
-import type { ReviewBundle, ReviewThread } from '../review-types'
+import type { ReviewBundle, ReviewDraftAnchor, ReviewThread } from '../review-types'
 import { reviewThreads, type ReviewThreadFilter } from './thread-store'
 
 export class ThreadController {
@@ -81,7 +81,7 @@ export class ThreadController {
     })
   }
 
-  saveDraft(key: string, body: string, sessionId = get(reviewThreads).sessionId) {
+  saveDraft(key: string, body: string, sessionId = get(reviewThreads).sessionId, anchor?: ReviewDraftAnchor) {
     if (!sessionId) return
     const pendingKey = `${sessionId}:${key}`
     this.typedDrafts.set(pendingKey, body)
@@ -91,7 +91,7 @@ export class ThreadController {
     this.cancelPendingDraft(pendingKey)
     const save = () => {
       this.cancelPendingDraft(pendingKey)
-      this.track(saveReviewDraft(sessionId, key, body).then((draft) => {
+      this.track(saveReviewDraft(sessionId, key, body, anchor).then((draft) => {
         reviewThreads.update((state) => {
           if (state.sessionId !== sessionId || this.droppedDrafts.has(pendingKey)) return state
           const drafts = new Map(state.drafts)
@@ -187,14 +187,14 @@ export class ThreadController {
     })
   }
 
-  async reply(threadId: string, body: string) {
+  async reply(threadId: string, body: string, draftKey: string) {
     const state = get(reviewThreads)
     if (!state.sessionId) throw new Error('No review session is active.')
     return this.mutate(async () => {
       const thread = await replyReviewThread({
         sessionId: state.sessionId!, threadId, body, author: state.author,
       })
-      this.deleteSentDraft(state.sessionId!, `reply:${threadId}`, body)
+      this.deleteSentDraft(state.sessionId!, draftKey, body)
       return thread
     })
   }

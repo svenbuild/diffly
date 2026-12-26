@@ -23,6 +23,7 @@ import type {
   ReplyReviewThreadRequest,
   ReattachReviewThreadRequest,
   ReviewBundle,
+  ReviewDraftAnchor,
   ReviewAuthor,
   PreviewComparisonReplaceRequest,
   ApplyComparisonReplaceRequest,
@@ -253,8 +254,8 @@ export const saveReviewProfile = (author: ReviewAuthor) => window.diffly.review.
 
 export const listReviewDrafts = (sessionId: string) => window.diffly.review.listDrafts(sessionId)
 
-export const saveReviewDraft = (sessionId: string, key: string, body: string) =>
-  window.diffly.review.saveDraft(sessionId, key, body)
+export const saveReviewDraft = (sessionId: string, key: string, body: string, anchor?: ReviewDraftAnchor) =>
+  window.diffly.review.saveDraft(sessionId, key, body, anchor)
 
 export const deleteReviewDraft = (sessionId: string, key: string) =>
   window.diffly.review.deleteDraft(sessionId, key)

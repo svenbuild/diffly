@@ -1,8 +1,8 @@
 <script lang="ts">
   import { onMount } from 'svelte'
-  import type { ReviewBundle, ReviewComment } from '../review-types'
+  import type { ReviewBundle, ReviewComment, ReviewThread } from '../review-types'
   import { reviewThreadController } from './thread-controller'
-  import { reviewThreads, visibleReviewThreads, type ReviewThreadFilter } from './thread-store'
+  import { inlineReplyKey, replyKey, reviewThreads, visibleReviewThreads, type ReviewThreadFilter } from './thread-store'
 
   export let sessionId: string
   export let entryId: string
@@ -12,9 +12,10 @@
   let side: 'deletions' | 'additions' = 'additions'
   let lineNumber = 1
   let newBody = ''
-  let replyBodies: Record<string, string> = {}
+  let replyBodies: Record<string, string | undefined> = {}
   /** The started edits by comment. The key tells which version of the comment was edited. */
   let edits: Record<string, { key: string; body: string } | undefined> = {}
+  let replying = false
   let importInput: HTMLInputElement | null = null
   let hydratedFor = ''
   let fieldsFor = ''
@@ -39,7 +40,7 @@
     newBody ||= $reviewThreads.drafts.get(newDraftKey)?.body ?? ''
     const recoveredReplies: Record<string, string> = {}
     for (const thread of $reviewThreads.threads) {
-      const body = $reviewThreads.drafts.get(`reply:${thread.id}`)?.body
+      const body = $reviewThreads.drafts.get(replyKey(thread.id))?.body
       if (body) recoveredReplies[thread.id] = body
     }
     const recoveredEdits: typeof edits = {}
@@ -77,11 +78,22 @@
     if (hydrationKey === sentFrom && newBody.trim() === body) newBody = ''
   }
 
-  async function reply(threadId: string) {
-    const body = replyBodies[threadId]?.trim()
-    if (!body) return
-    await reviewThreadController.reply(threadId, body)
-    if (replyBodies[threadId]?.trim() === body) replyBodies = { ...replyBodies, [threadId]: '' }
+  /** The reply that was started beside a line which is gone. */
+  $: strandedReply = (thread: ReviewThread) =>
+    thread.state === 'outdated' ? $reviewThreads.drafts.get(inlineReplyKey(thread.id))?.body : undefined
+  $: listReply = (thread: ReviewThread) => $reviewThreads.drafts.get(replyKey(thread.id))?.body
+  $: replyDraftKey = (thread: ReviewThread) => (strandedReply(thread) && !listReply(thread) ? inlineReplyKey : replyKey)(thread.id)
+
+  async function reply(thread: ReviewThread) {
+    const body = (replyBodies[thread.id] ?? strandedReply(thread))?.trim()
+    if (!body || replying) return
+    replying = true
+    try {
+      await reviewThreadController.reply(thread.id, body, replyDraftKey(thread))
+      if (replyBodies[thread.id]?.trim() === body) replyBodies = { ...replyBodies, [thread.id]: undefined }
+    } finally {
+      replying = false
+    }
   }
 
   const editKey = (comment: ReviewComment) => `edit:${comment.id}:${comment.editedAt ?? ''}`
@@ -216,9 +228,10 @@
             {/if}
           </div>
         {/each}
-        <textarea rows="2" value={replyBodies[thread.id] ?? ''} on:input={(event) => { const body = (event.currentTarget as HTMLTextAreaElement).value; replyBodies = { ...replyBodies, [thread.id]: body }; reviewThreadController.saveDraft(`reply:${thread.id}`, body) }} placeholder="Reply…"></textarea>
+        {#if strandedReply(thread) && listReply(thread)}<p class="outdated-note">You also started this reply beside the line: {strandedReply(thread)}</p>{/if}
+        <textarea rows="2" value={replyBodies[thread.id] ?? strandedReply(thread) ?? ''} on:input={(event) => { const body = (event.currentTarget as HTMLTextAreaElement).value; replyBodies = { ...replyBodies, [thread.id]: body }; reviewThreadController.saveDraft(replyDraftKey(thread), body) }} placeholder="Reply…"></textarea>
         <div class="thread-actions">
-          <button type="button" disabled={!replyBodies[thread.id]?.trim()} on:click={() => reply(thread.id)}>Reply</button>
+          <button type="button" disabled={replying || !(replyBodies[thread.id] ?? strandedReply(thread))?.trim()} on:click={() => reply(thread)}>Reply</button>
           {#if thread.state === 'resolved'}
             <button class="secondary" type="button" on:click={() => reviewThreadController.reopen(thread.id)}>Reopen</button>
           {:else if thread.state === 'open'}

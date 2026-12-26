@@ -342,7 +342,7 @@ export function registerIpcHandlers() {
       throw new Error('Invalid review draft payload.')
     }
     const { reviewService } = await loadCompareServices()
-    return reviewService.saveDraft(requiredId(payload.sessionId), requiredId(payload.key), payload.body)
+    return reviewService.saveDraft(requiredId(payload.sessionId), requiredId(payload.key), payload.body, payload.anchor)
   })
   ipcMain.handle('diffly:review:deleteDraft', async (_event, payload: unknown) => {
     if (!isRecord(payload)) throw new Error('Invalid review draft payload.')

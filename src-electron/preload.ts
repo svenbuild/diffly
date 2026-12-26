@@ -36,6 +36,7 @@ import type {
   ReviewThread,
   ReviewAuthor,
   ReviewCommentDraft,
+  ReviewDraftAnchor,
   PreviewComparisonReplaceRequest,
   ApplyComparisonReplaceRequest,
   ApplyComparisonReplaceResult,
@@ -222,8 +223,8 @@ contextBridge.exposeInMainWorld('diffly', {
     saveProfile: (author: ReviewAuthor) => invoke<ReviewAuthor>('diffly:review:saveProfile', author),
     listDrafts: (sessionId: string) =>
       invoke<ReviewCommentDraft[]>('diffly:review:listDrafts', { sessionId }),
-    saveDraft: (sessionId: string, key: string, body: string) =>
-      invoke<ReviewCommentDraft>('diffly:review:saveDraft', { sessionId, key, body }),
+    saveDraft: (sessionId: string, key: string, body: string, anchor?: ReviewDraftAnchor) =>
+      invoke<ReviewCommentDraft>('diffly:review:saveDraft', { sessionId, key, body, anchor }),
     deleteDraft: (sessionId: string, key: string) =>
       invoke<void>('diffly:review:deleteDraft', { sessionId, key }),
     listDecisions: (sessionId: string, entryId: string) =>
