@@ -238,6 +238,42 @@ test('keeps the selected file when the comparison is reloaded twice', async () =
   await selectFile('b.txt')
 })
 
+test('keeps collapsed files collapsed when a change is staged and on reload', async () => {
+  await writeChangedFiles(['a.txt', 'b.txt', 'c.txt'])
+  await launchGitWorkspace()
+  const collapsed = page.getByRole('button', { name: 'Expand file diff', exact: true })
+  const open = page.getByRole('button', { name: 'Collapse file diff', exact: true })
+  await expect(open).toHaveCount(3)
+  await page.getByRole('button', { name: 'Review', exact: true }).click()
+  await page.getByRole('button', { name: 'Collapse all file diffs', exact: true }).click()
+  await expect(collapsed).toHaveCount(3)
+
+  // Only an open file has the button to stage its change.
+  await collapsed.first().click()
+  await page.getByRole('button', { name: 'Stage change', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Unstage change', exact: true })).toBeVisible()
+  await expect(collapsed).toHaveCount(2)
+  await expect(open).toHaveCount(1)
+
+  await page.getByRole('button', { name: 'Collapse all file diffs', exact: true }).click()
+  await expect(collapsed).toHaveCount(3)
+  await reloadComparison()
+  await expect(collapsed).toHaveCount(3)
+  await expect(open).toHaveCount(0)
+
+  // Another repository with the same file names starts open.
+  await page.getByRole('button', { name: 'Back', exact: true }).click()
+  const other = join(root, 'other')
+  await execFileAsync('git', ['clone', '--quiet', root, other])
+  for (const name of ['a.txt', 'b.txt', 'c.txt']) await writeFile(join(other, name), 'other\n')
+  await app.evaluate(({ dialog }, path) => {
+    dialog.showOpenDialog = (async () => ({ canceled: false, filePaths: [path] })) as typeof dialog.showOpenDialog
+  }, other)
+  await page.getByRole('button', { name: 'Open Git repository…', exact: true }).click()
+  await expect(open).toHaveCount(3)
+  await expect(collapsed).toHaveCount(0)
+})
+
 test('keeps loading while the old comparison is drawn during a reload', async () => {
   await writeChangedFiles(['a.txt', 'b.txt', 'c.txt'])
   await launchGitWorkspace()

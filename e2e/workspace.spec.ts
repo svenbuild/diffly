@@ -1,7 +1,7 @@
 import { expect, test, type ElectronApplication, type Locator, type Page } from '@playwright/test'
 import { _electron as electron } from 'playwright'
 import { execFile } from 'node:child_process'
-import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
@@ -907,6 +907,25 @@ for (const [failure, message] of [['cannot be read', 'This diff could not be rea
     await expect(row).toHaveCount(0)
   })
 }
+
+test('starts with open files when other folders are compared', async () => {
+  const other = join(root, 'other')
+  await mkdir(other)
+  await writeFile(join(other, 'app.ts'), 'export const message = "other"\n')
+  const collapsed = page.getByRole('button', { name: 'Expand file diff', exact: true })
+  await page.getByRole('button', { name: 'Collapse all file diffs', exact: true }).click()
+  await expect(collapsed).toHaveCount(1)
+
+  await page.getByRole('button', { name: 'Back', exact: true }).click()
+  const path = page.getByPlaceholder('Enter a file or folder path').last()
+  await path.fill(other)
+  await path.press('Enter')
+  await expect(page.locator('.path-input').last()).toHaveAttribute('title', other)
+  await page.locator('.setup-compare-button').click()
+  await expect(page.getByRole('button', { name: 'Collapse file diff', exact: true })).toHaveCount(1)
+  await expect(page.locator('.directory-code-view-host').getByText('"other"', { exact: true })).toBeVisible()
+  await expect(collapsed).toHaveCount(0)
+})
 
 test('switches editable files without losing unsaved drafts or comparing the wrong side', async () => {
   await writeFile(join(left, 'second.ts'), 'export const second = "before"\n')

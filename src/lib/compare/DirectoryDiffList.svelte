@@ -1055,7 +1055,6 @@
       if (revisionChanged) {
         resolvedEntryStateRevision = revision
         resolvedEntryStatesByDetailKey = new Map()
-        collapsedPaths = new Set()
         resetDiffStats()
       }
       publishDirectorySystemMonitorStats()
