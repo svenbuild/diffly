@@ -5,8 +5,9 @@ import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promis
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
-import { electronArgs, reloadAndWait } from './app'
+import { electronArgs, reloadAndWait, setHeight } from './app'
 import { clickChange, expectFileStart, expectTopLine, holdHighlighting, leaveEditBeforeRefresh, leaveEditWithoutRefresh, rightNumber, saveLineAbove, scrollInto, topLine } from './top-line'
+import { expectInMiddle, search, searchResults } from './search'
 
 let app: ElectronApplication
 let page: Page
@@ -1695,15 +1696,106 @@ test('keeps a file that was selected while the refresh after a save was running'
   await expectFileStart(page, 'file-1.txt')
 })
 
+for (const height of [600, 1400]) test(`shows the search results of a folder compare in a view of ${height} pixels`, async () => {
+  // The numbers of both sides differ, and most lines are folded.
+  await launchLongFiles(100, 12)
+  await setHeight(page, height)
+
+  // A changed line in a file that is not loaded yet.
+  await search(page, 'file-3.txt line 405 changed', 1)
+  await holdDiffLoads()
+  await searchResults(page).click()
+  await expect.poll(waitingRequests).toBeGreaterThan(0)
+  await expectInMiddle(page, 'file-3.txt line 405 changed', 418, releaseDiffLoads)
+
+  // Folded lines, by their number on the left and on the right, near both ends of a fold and at the end of the file.
+  for (const [file, line] of [[4, 250], [2, 112], [2, 498], [1, 390]] as const) {
+    const text = `file-${file}.txt line ${line}`
+    await search(page, text, 2)
+    for (const number of [line + 1, line + 13]) {
+      await searchResults(page).filter({ hasText: `:${number}` }).click()
+      await expectInMiddle(page, text, line === 498 ? undefined : number, releaseDiffLoads)
+    }
+  }
+
+  await search(page, ' changed', 25)
+  for (let press = 0; press < 7; press += 1) await page.keyboard.press('F3')
+  const last = page.locator('.workspace-search-results button.selected code')
+  await expectInMiddle(page, (await last.textContent())!, undefined, releaseDiffLoads)
+})
+
+test('opens only the collapsed file of a search result', async () => {
+  await launchLongFiles(100, 12)
+  const closed = page.getByRole('button', { name: 'Expand file diff', exact: true })
+  await page.getByRole('button', { name: 'Collapse all file diffs', exact: true }).click()
+  await expect(closed).toHaveCount(6)
+  await search(page, 'file-3.txt line 405 changed', 1)
+  await searchResults(page).click()
+  await expectInMiddle(page, 'file-3.txt line 405 changed', 418)
+
+  // The file is selected already this time.
+  await page.locator('diffs-container', { has: page.locator('[data-diffly-entry-path="file-3.txt"]') })
+    .getByRole('button', { name: 'Collapse file diff', exact: true }).click()
+  await expect(closed).toHaveCount(6)
+  await searchResults(page).click()
+  await expectInMiddle(page, 'file-3.txt line 405 changed', 418)
+  await page.locator('.directory-code-view-host').evaluate((host) => { host.scrollTop = 0 })
+  await expect(closed).toHaveCount(5)
+})
+
+test('shows a search result when a refresh ends before its file has loaded', async () => {
+  await launchLongFiles(100, 12)
+  await page.locator('.directory-tree-host button[data-item-path="file-1.txt"]').click()
+  await expect.poll(async () => (await topLine(page))?.file).toBe('file-1.txt')
+  const line = await scrollInto(page, 500)
+  await page.getByRole('button', { name: 'Edit', exact: true }).click()
+  const { release } = await leaveEditWithoutRefresh(app, page, line)
+  await search(page, 'file-3.txt line 405 changed', 1)
+  await holdDiffLoads()
+  await searchResults(page).click()
+  await expect.poll(waitingRequests).toBeGreaterThan(0)
+  await waitForFrames()
+
+  await release('refresh')
+  // Its response comes after the released one.
+  await page.evaluate(() => window.diffly.loadSessionState())
+  await waitForFrames()
+  await expectInMiddle(page, 'file-3.txt line 405 changed', 418, async () => {
+    await releaseDiffLoads()
+    await release('load')
+  })
+})
+
+for (const [action, moveOn] of [
+  ['clicks a file', () => page.locator('.directory-tree-host button[data-item-path="file-3.txt"]').click()],
+  ['scrolls', () => page.locator('.directory-code-view-host').evaluate((host) => { host.scrollTop += 100 })],
+] as const) test(`forgets a search result that waits for its file when the user ${action}`, async () => {
+  await launchLongFiles(100, 12)
+  await search(page, 'file-3.txt line 405 changed', 1)
+  await holdDiffLoads()
+  await searchResults(page).click()
+  await expect.poll(waitingRequests).toBeGreaterThan(0)
+  await waitForFrames()
+  await moveOn()
+  await waitForFrames()
+  await expect.poll(async () => {
+    await releaseDiffLoads()
+    return (await topLine(page))?.file
+  }).toBe('file-3.txt')
+  await waitForFrames()
+  // The search result is at line 405.
+  expect(Number((await topLine(page))?.text?.match(/line (\d+)/)?.[1] ?? 0)).toBeLessThan(50)
+})
+
 /** Compares folders with files that are much longer than the view. */
-async function launchLongFiles() {
+async function launchLongFiles(linesPerChange = 10, addedLines = 0) {
   await page.evaluate(() => window.diffly.workspaceLifecycle.respondToClose(true)).catch(() => undefined)
   await app.close().catch(() => undefined)
   await Promise.all(Array.from({ length: 5 }, async (_, file) => {
     const name = `file-${file}.txt`
     const lines = Array.from({ length: 500 }, (_, line) => `${name} line ${line}`)
     await writeFile(join(left, name), `${lines.join('\n')}\n`)
-    await writeFile(join(right, name), `${lines.map((line, index) => index % 10 === 5 ? `${line} changed` : line).join('\n')}\n`)
+    await writeFile(join(right, name), `${'added\n'.repeat(addedLines)}${lines.map((line, index) => index % linesPerChange === 5 ? `${line} changed` : line).join('\n')}\n`)
   }))
   await launchWorkspace()
 }

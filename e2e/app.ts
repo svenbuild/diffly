@@ -22,3 +22,9 @@ export async function reloadAndWait(page: Page, reload: () => Promise<unknown> =
   await page.waitForFunction(() => (window as unknown as { loadingShown: boolean }).loadingShown)
   await expect(page.locator('.compare-loading-overlay')).toHaveCount(0)
 }
+
+/** The window of a test machine can be smaller or larger. */
+export async function setHeight(page: Page, height: number) {
+  const devtools = await page.context().newCDPSession(page)
+  await devtools.send('Emulation.setDeviceMetricsOverride', { width: 1280, height, deviceScaleFactor: 0, mobile: false })
+}

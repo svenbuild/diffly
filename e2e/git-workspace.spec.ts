@@ -5,8 +5,9 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
-import { electronArgs, reloadAndWait } from './app'
+import { electronArgs, reloadAndWait, setHeight } from './app'
 import { clickChange, expectFileStart, expectTopLine, holdHighlighting, holdRefresh, leaveEditBeforeRefresh, leaveEditWithoutRefresh, scrollInto, topLine } from './top-line'
+import { distanceFromMiddle, expectInMiddle, search, searchResults } from './search'
 
 const execFileAsync = promisify(execFile)
 let app: ElectronApplication
@@ -261,6 +262,49 @@ test('lists each search result once, opens it in every tab and replaces it every
     await expect.poll(() => readFile(join(root, file!), 'utf8')).toContain(text)
   }
   expect((await git(['show', ':b.txt'])).stdout).toContain('token staged')
+})
+
+test('shows search results and names an unchanged line that a Git compare does not have', async () => {
+  // The numbers of both sides differ, and the first changes are far apart.
+  const lines = Array.from({ length: 1500 }, (_, line) => `const value${line} = ${line}`)
+  for (const name of ['first.ts', 'second.ts']) await writeFile(join(root, name), `${lines.join('\n')}\n`)
+  await git(['add', '.'])
+  await git(['commit', '-m', 'base'])
+  const changed = lines.map((line, index) => index % 100 === 50 ? `${line} // new` : line)
+  for (const name of ['first.ts', 'second.ts']) await writeFile(join(root, name), `added\nadded\n${changed.join('\n')}\n`)
+  await launchGitWorkspace()
+
+  await search(page, 'const value1450 = 1450 // new', 2)
+  await searchResults(page).last().click()
+  await expect.poll(selectedPath).toBe('second.ts')
+  await expectInMiddle(page, 'const value1450 = 1450 // new', 1453)
+
+  await search(page, 'const value810 = 810', 4)
+  await searchResults(page).filter({ hasText: 'first.ts:813' }).click()
+  await expect(page.getByRole('status').filter({ hasText: 'Line 813 is not part of this diff.' })).toBeVisible()
+  // The bar for the hidden lines is between these two.
+  await expectInMiddle(page, 'const value753 = 753')
+  await expectInMiddle(page, 'const value847 = 847')
+
+  // Behind the last change the view shows the end of the diff.
+  await search(page, 'const value1490 = 1490', 4)
+  await page.evaluate(() => {
+    // A notice goes away on its own after this time.
+    const wait = window.setTimeout
+    Object.assign(window, { setTimeout: (done: () => void, time: number) => time === 2200 ? 0 : wait(done, time) })
+  })
+  await searchResults(page).filter({ hasText: 'first.ts:1493' }).click()
+  const notice = page.getByRole('status').filter({ hasText: 'is not part of this diff.' })
+  await expect(notice).toHaveText('Line 1493 is not part of this diff.')
+  await expect.poll(() => distanceFromMiddle(page, 'const value1453 = 1453')).toBeLessThan(0.5)
+
+  // The next jump takes the notice away, and opens its file when it is collapsed.
+  await search(page, 'const value550 = 550 // new', 2)
+  await page.getByRole('button', { name: 'Collapse all file diffs', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Expand file diff', exact: true })).toHaveCount(2)
+  await searchResults(page).first().click()
+  await expectInMiddle(page, 'const value550 = 550 // new', 553)
+  await expect(notice).toHaveCount(0)
 })
 
 function selectedPath() {
@@ -1335,7 +1379,7 @@ for (const [place, height, names] of [
   for (const name of names) await writeNewFile(name, 900)
   await launchGitWorkspace()
   // While the files load again, they are too short for this view to scroll past the first one.
-  await setHeight(height)
+  await setHeight(page, height)
   await selectFile('first.txt')
   await expect(page.locator('.directory-code-view-host').getByText('new-1.txt line 5', { exact: true })).toBeVisible()
   // Further down than the placeholder of the file is tall.
@@ -1353,7 +1397,7 @@ test('stays at the same line when a new file among others is staged', async () =
   await writeChangedFiles(['first.txt'])
   for (const name of names) await writeNewFile(name, 25)
   await launchGitWorkspace()
-  await setHeight(900)
+  await setHeight(page, 900)
   await page.getByRole('button', { name: 'Review', exact: true }).click()
   await selectFile('new-6.txt')
   await expectFileStart(page, 'new-6.txt')
@@ -1372,7 +1416,7 @@ test('calculates the files exactly as high as they are drawn', async () => {
   await launchGitWorkspace()
   // Small enough that all are drawn. A wrong height of each one would add up and move the lines away from their place.
   await expect(page.locator('.directory-code-view-host diffs-container')).toHaveCount(names.length)
-  await setHeight(400)
+  await setHeight(page, 400)
   const difference = () => page.locator('.directory-code-view-host').evaluate((host) => {
     const files = [...host.querySelectorAll('diffs-container')].map((file) => file.getBoundingClientRect().height)
     // 8px above, between and below the files.
@@ -1401,7 +1445,7 @@ test('keeps the selected file in view when all files are collapsed', async () =>
   await writeChangedFiles(names)
   for (const name of names.slice(0, 8)) await writeFile(join(root, name), Array.from({ length: 300 }, (_, line) => `${name} line ${line}\n`).join(''))
   await launchGitWorkspace()
-  await setHeight(700)
+  await setHeight(page, 700)
   await selectFile('file-05.txt')
   await expect.poll(async () => (await topLine(page))?.file).toBe('file-05.txt')
   await scrollInto(page, 3000)
@@ -1415,12 +1459,6 @@ test('keeps the selected file in view when all files are collapsed', async () =>
 
 const writeNewFile = (name: string, length: number) =>
   writeFile(join(root, name), Array.from({ length }, (_, line) => `${name} line ${line}\n`).join(''))
-
-/** The window of a test machine can be smaller or larger. */
-async function setHeight(height: number) {
-  const devtools = await page.context().newCDPSession(page)
-  await devtools.send('Emulation.setDeviceMetricsOverride', { width: 1280, height, deviceScaleFactor: 0, mobile: false })
-}
 
 /** Leaves the comparison and opens the last commit instead. */
 async function openLastCommit() {

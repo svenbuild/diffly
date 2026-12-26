@@ -72,6 +72,7 @@
   import { resolveDiffWorkerPoolSize } from './diff-concurrency'
   import { installFastLineDiff } from './fast-line-diff'
   import { installCurrentLinePosition } from './line-position'
+  import { revealDiffLine } from './reveal-line'
   import {
     reviewActionsForSource,
     reviewEntryInfoFromEntry,
@@ -172,6 +173,8 @@
   // The file the user just navigated to or toggled, until the next scroll of the user.
   let heldPath = ''
   let noticedScrollTop = -1
+  // The line to jump to once its file is selected and loaded, until the user moves on.
+  let pendingLine: { id: string; side: 'deletions' | 'additions'; lineNumber: number; revision: number } | null = null
   let renderRevision = 0
   let diffRenderPathRevision = 0
   let selectedLineSelection: CodeViewLineSelection | null = null
@@ -264,6 +267,7 @@
   function releaseFile() {
     heldPath = ''
     positionToRestore = null
+    pendingLine = null
   }
 
   function holdFile(path: string) {
@@ -575,7 +579,7 @@
       entryByPath,
       schedulePlaceholderEntryRequest,
       toggleEntry: (path) => {
-        positionToRestore = null
+        releaseFile()
         holdFile(path)
         toggleEntry(path)
       },
@@ -1647,16 +1651,15 @@
       // Not the first scroll of this view: the file was selected again or the comparison changed.
       if (appliedScrollTargetRevision > 0) positionToRestore = null
       appliedScrollTargetRevision = targetRevision
-      holdFile(targetPath)
-      codeView.scrollTo({
-        type: 'item',
-        id: targetPath,
-        align: 'start',
-        behavior: 'instant',
-      })
-      restorePosition()
-      scheduleVisibleEntryRequest()
+      scrollToFileStart(codeView, targetPath)
     }
+  }
+
+  function scrollToFileStart(view: CodeView<DifflyCommentAnnotation>, id: string) {
+    holdFile(id)
+    view.scrollTo({ type: 'item', id, align: 'start', behavior: 'instant' })
+    restorePosition()
+    scheduleVisibleEntryRequest()
   }
 
   function rememberPositionBeforeEdit() {
@@ -1688,6 +1691,7 @@
     const view = codeView
     if (!view || scrollTargetRevision > appliedScrollTargetRevision) return
     syncUserScroll(view)
+    if (pendingLine && showPendingLine(view, pendingLine)) return
     if (!positionToRestore) return
     const { sessionId, anchor } = positionToRestore
     if (sessionId !== reviewSessionId || heldPath !== anchor.id) {
@@ -1716,15 +1720,31 @@
     const item = entries.find((candidate) => candidate.entry.diffEntryId === detail.entryId)
     const id = item?.entry.relativePath ?? selectedRelativePath
     if (!id || !codeView?.getItem(id)) return
+    // A scroll right before must not drop the line again.
+    syncUserScroll(codeView)
     releaseFile()
-    codeView.scrollTo({
-      type: 'line',
-      id,
-      lineNumber: detail.lineNumber!,
-      side: detail.side,
-      align: 'center',
-      behavior: 'smooth-auto',
-    })
+    interactionMessage = ''
+    if (collapsedPaths.has(id)) toggleEntry(id)
+    pendingLine = { id, side: detail.side, lineNumber: detail.lineNumber!, revision: scrollTargetRevision }
+    if (codeView.getItem(id)?.type === 'diff') restorePosition()
+    else scrollToFileStart(codeView, id)
+  }
+
+  function showPendingLine(view: CodeView<DifflyCommentAnnotation>, { id, side, lineNumber, revision }: NonNullable<typeof pendingLine>) {
+    // Another file was selected since then.
+    if (revision !== scrollTargetRevision) pendingLine = null
+    const item = view['idToItem'].get(id)
+    if (!pendingLine || item?.type !== 'diff') return false
+    // A refresh can have noted a place again.
+    releaseFile()
+    // Hands a diff that has just been loaded to its instance.
+    view.render(true)
+    const state = revealDiffLine(item.instance, side, lineNumber)
+    if (state === 'missing') setInteractionMessage(`Line ${lineNumber} is not part of this diff.`)
+    // Behind the last change of a Git file, its end is the nearest place.
+    if (!item.instance.getLinePosition(lineNumber, side)) view.scrollTo({ type: 'item', id, align: 'end', behavior: 'smooth-auto' })
+    else view.scrollTo({ type: 'line', id, lineNumber, side, align: 'center', behavior: state === 'unfolded' ? 'instant' : 'smooth-auto' })
+    return true
   }
 
   function handleReviewChanged(event: Event) {
