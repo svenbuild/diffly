@@ -8,6 +8,7 @@ vi.mock('../api', () => ({
   saveReviewDraft: vi.fn(async (_session: string, key: string, body: string) => ({ key, body })),
   deleteReviewDraft: vi.fn(async () => undefined),
   createReviewThread: vi.fn(),
+  editReviewComment: vi.fn(),
 }))
 
 describe('comment drafts', () => {
@@ -152,6 +153,21 @@ describe('comment drafts', () => {
     expect(vi.mocked(api.deleteReviewDraft).mock.calls).toEqual([['old', 'new:file']])
     expect(vi.mocked(api.saveReviewDraft).mock.lastCall).toEqual(['new', 'new:file', 'other text'])
     expect(get(reviewThreads).drafts.get('new:file')).toMatchObject({ body: 'other text' })
+  })
+
+  it('of a saved edit go away, but stay when saving fails', async () => {
+    vi.stubGlobal('window', { setTimeout, clearTimeout, dispatchEvent: () => true })
+    const controller = new ThreadController()
+    controller.saveDraft('edit:one:', 'changed')
+    controller.saveDraft('edit:two:', 'other')
+    vi.mocked(api.editReviewComment).mockRejectedValueOnce(new Error('disk full'))
+    await expect(controller.edit('thread', 'one', 'changed', 'edit:one:')).rejects.toThrow('disk full')
+    await controller.flushDrafts()
+    expect([...get(reviewThreads).drafts.keys()]).toEqual(['edit:one:', 'edit:two:'])
+    vi.mocked(api.editReviewComment).mockResolvedValueOnce({ id: 'thread' } as never)
+    await controller.edit('thread', 'one', 'changed', 'edit:one:')
+    expect([...get(reviewThreads).drafts.keys()]).toEqual(['edit:two:'])
+    expect(vi.mocked(api.deleteReviewDraft).mock.calls).toEqual([['session', 'edit:one:']])
   })
 
   it('that cannot be saved do not stop a reload', async () => {

@@ -129,6 +129,45 @@ for (const [scope, operation] of [['Unstaged', 'Discard'], ['Unstaged', 'Stage']
   })
 }
 
+test('reads the Git list once per Stage and Undo, also when Undo follows at once', async () => {
+  await writeFile(join(root, 'file.txt'), 'base\n')
+  await git(['add', '.'])
+  await git(['commit', '-m', 'base'])
+  await writeFile(join(root, 'file.txt'), 'changed\n')
+  const staged = async () => (await git(['diff', '--cached', '--name-only'])).stdout.trim()
+
+  await launchGitWorkspace()
+  await page.getByRole('button', { name: 'Review', exact: true }).click()
+  const stage = page.getByRole('button', { name: 'Stage change', exact: true })
+  await expect(stage).toBeVisible()
+  await app.evaluate(() => {
+    const processes = process.mainModule!.require('node:child_process') as typeof import('node:child_process')
+    const { spawn } = processes
+    Object.assign(globalThis, { listReads: 0 })
+    processes.spawn = ((command: string, args: string[], options: object) => {
+      if (args.includes('status')) (globalThis as unknown as { listReads: number }).listReads += 1
+      return spawn(command, args, options)
+    }) as typeof spawn
+  })
+  const listReads = () => app.evaluate(() => (globalThis as unknown as { listReads: number }).listReads)
+
+  const refresh = await holdRefresh(app)
+  await stage.click()
+  await expect.poll(refresh.waiting).toBe(1)
+  expect(await listReads()).toBe(1)
+  expect(await staged()).toBe('file.txt')
+
+  // The window has not shown the staged change yet.
+  await page.getByRole('button', { name: 'Undo last change', exact: true }).click()
+  await expect.poll(refresh.waiting).toBe(2)
+  expect(await listReads()).toBe(2)
+  expect(await staged()).toBe('')
+  await refresh.release('refresh')
+  await expect(page.getByRole('button', { name: 'Undo last change', exact: true })).toHaveCount(0)
+  await expect(stage).toBeEnabled()
+  await expect(page.getByRole('button', { name: 'Unstage change', exact: true })).toHaveCount(0)
+})
+
 for (const opened of ['after', 'during'] as const) test(`refreshes the buttons when Review opens ${opened} the refresh of an undone change`, async () => {
   const names = ['first.txt', 'second.txt']
   for (const name of names) await writeFile(join(root, name), 'base\n')
@@ -1438,6 +1477,25 @@ test('stays at the same line when a commit is reloaded', async () => {
   await reloadComparison()
   await expectTopLine(page, line)
   expect(await selectedPath()).toBe('second.ts')
+})
+
+for (const selected of ['file-05.txt', 'file-10.txt']) test(`keeps ${selected} when the compare is reloaded while all files are collapsed`, async () => {
+  const names = Array.from({ length: 20 }, (_, index) => `file-${String(index).padStart(2, '0')}.txt`)
+  await writeChangedFiles(names)
+  for (const name of names) await writeFile(join(root, name), Array.from({ length: 300 }, (_, line) => `${name} line ${line}\n`).join(''))
+  await launchGitWorkspace()
+  await setHeight(page, 700)
+  await selectFile(selected)
+  await expect.poll(async () => (await topLine(page))?.file).toBe(selected)
+  await page.getByRole('button', { name: 'Collapse all file diffs', exact: true }).click()
+  const header = page.locator(`.directory-code-view-host [data-diffly-entry-path="${selected}"]`)
+  await expect(header).toHaveAttribute('aria-label', 'Expand file diff')
+  await reloadComparison()
+  await expect(header).toBeInViewport()
+  await page.getByRole('button', { name: 'Expand all file diffs', exact: true }).click()
+  await expect(header).toHaveAttribute('aria-label', 'Collapse file diff')
+  await expect(header).toBeInViewport()
+  expect(await selectedPath()).toBe(selected)
 })
 
 test('keeps the selected file in view when all files are collapsed', async () => {
