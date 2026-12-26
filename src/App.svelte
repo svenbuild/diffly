@@ -55,7 +55,7 @@
     createUpdateController,
     formatUpdateChannelLabel,
     getUpdateIndicatorTitle,
-    shouldShowUpdateIndicator as shouldShowUpdateIndicatorState,
+    shouldShowUpdateIndicator,
     type UpdateIndicatorState,
   } from './lib/app/update-controller'
   import {
@@ -884,13 +884,8 @@
     appearanceSettings = setVariantThemeId(updated, variant, selectedId)
   }
 
-  function updateIndicatorTitle() {
-    return getUpdateIndicatorTitle(updateIndicatorState)
-  }
-
-  function shouldShowUpdateIndicator() {
-    return shouldShowUpdateIndicatorState(updateIndicatorState)
-  }
+  $: updateIndicatorTitle = getUpdateIndicatorTitle(updateIndicatorState)
+  $: showUpdateIndicator = shouldShowUpdateIndicator(updateIndicatorState)
 
   async function initializeAppStartup() {
     markStartupProfile('app-startup-start')
@@ -2942,8 +2937,8 @@
 {#if screen === 'setup'}
   <SetupScreen
     {updateIndicatorState}
-    showUpdateIndicator={shouldShowUpdateIndicator()}
-    updateIndicatorTitle={updateIndicatorTitle()}
+    {showUpdateIndicator}
+    {updateIndicatorTitle}
     {openUpdateSettings}
     {setupMode}
     onSetupModeChange={setSetupMode}
@@ -2985,8 +2980,8 @@
   <CompareScreen
     isActiveScreen={screen === 'compare' && !unsavedDialogOpen && !recoveryDialogOpen && !themeEditorOpen}
     {updateIndicatorState}
-    showUpdateIndicator={shouldShowUpdateIndicator()}
-    updateIndicatorTitle={updateIndicatorTitle()}
+    {showUpdateIndicator}
+    {updateIndicatorTitle}
     {openUpdateSettings}
     {mode}
     {compareSidebarWidth}
@@ -3068,8 +3063,8 @@
       {updateIndicatorState}
       {lastUpdateCheckAt}
       {errorMessage}
-      showUpdateIndicator={shouldShowUpdateIndicator()}
-      updateIndicatorTitle={updateIndicatorTitle()}
+      {showUpdateIndicator}
+      {updateIndicatorTitle}
       {openUpdateSettings}
       onClose={goBackFromSettings}
       onSelectSection={(section) => (activeSettingsSection = section)}

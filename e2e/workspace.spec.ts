@@ -927,6 +927,33 @@ test('starts with open files when other folders are compared', async () => {
   await expect(collapsed).toHaveCount(0)
 })
 
+test('shows and hides the Update button when the update check ends on an idle compare screen', async () => {
+  const update = page.locator('.update-indicator')
+  for (const kind of ['available', 'upToDate']) {
+    await app.evaluate(({ ipcMain }, kind) => {
+      const state = globalThis as unknown as { checks: number; answer: () => void }
+      state.checks = 0
+      const answered = new Promise<void>((resolve) => { state.answer = resolve })
+      ipcMain.removeHandler('diffly:checkForUpdates')
+      ipcMain.handle('diffly:checkForUpdates', async () => {
+        state.checks += 1
+        await answered
+        const metadata = { version: '99.0.0', currentVersion: '1.0.0', body: null, date: null }
+        return { kind, available: kind === 'available', metadata, message: null }
+      })
+    }, kind)
+    // The app checks for updates a few seconds after it has loaded.
+    await reloadPage()
+    await expect.poll(() => app.evaluate(() => (globalThis as unknown as { checks: number }).checks)).toBe(1)
+    await expect(update).toHaveCount(0)
+    await app.evaluate(() => (globalThis as unknown as { answer: () => void }).answer())
+    // The answer has arrived once it is stored.
+    await expect.poll(async () => (await page.evaluate(() => window.diffly.loadSessionState()))?.lastUpdateStatus).toBe(kind)
+    if (kind === 'available') await expect(update).toHaveAttribute('title', /^Update available: 99\.0\.0\./)
+    else await expect(update).toHaveCount(0)
+  }
+})
+
 test('switches editable files without losing unsaved drafts or comparing the wrong side', async () => {
   await writeFile(join(left, 'second.ts'), 'export const second = "before"\n')
   await writeFile(join(right, 'second.ts'), 'export const second = "after"\n')
