@@ -1406,7 +1406,9 @@
       return
     }
 
-    const paths = collectRenderedEntryPaths(view)
+    // Not measured in the page: after a jump the library knows the new places before the files are
+    // moved there, and nothing tells when that is done.
+    const paths = filesInView(view).map(({ id }) => id)
     publishSystemMonitorStats()
     if (paths.length === 0) {
       return
@@ -1436,37 +1438,6 @@
 
     lastRequestedVisibleKey = key
     requestVisibleEntries(paths)
-  }
-
-  function collectRenderedEntryPaths(view: CodeView<DifflyCommentAnnotation>) {
-    // Not measured in the page: after a jump the library knows the new places before the files are
-    // moved there, and nothing tells when that is done.
-    const paths = filesInView(view).map(({ id }) => id)
-    if (paths.length > 0 || !host) {
-      return paths
-    }
-
-    const addPath = (path: string | undefined) => {
-      if (path && !paths.includes(path)) {
-        paths.push(path)
-      }
-    }
-
-    host
-      .querySelectorAll<HTMLElement>('[data-diffly-entry-path]')
-      .forEach((element) => {
-        addPath(element.dataset.difflyEntryPath)
-      })
-
-    host.querySelectorAll<HTMLElement>('diffs-container').forEach((element) => {
-      element.shadowRoot
-        ?.querySelectorAll<HTMLElement>('[data-diffly-entry-path]')
-        .forEach((shadowElement) => {
-          addPath(shadowElement.dataset.difflyEntryPath)
-        })
-    })
-
-    return paths
   }
 
   function schedulePlaceholderEntryRequest(path: string) {
