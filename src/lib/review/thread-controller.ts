@@ -27,7 +27,8 @@ export class ThreadController {
   private droppedDrafts = new Set<string>()
   /** Drafts that are being saved and comments that are being sent. They never reject. */
   private running = new Set<Promise<void>>()
-  private pendingDrafts = new Map<string, { timer: number; save: () => void }>()
+  /** Per draft: the next write, and when its first unsaved letter was typed. */
+  private pendingDrafts = new Map<string, { timer: number; since: number; save: () => void }>()
 
   async load(sessionId: string, entryId?: string) {
     const generation = ++this.generation
@@ -85,19 +86,22 @@ export class ThreadController {
     const pendingKey = `${sessionId}:${key}`
     this.typedDrafts.set(pendingKey, body)
     this.droppedDrafts.delete(pendingKey)
+    const now = performance.now()
+    const since = this.pendingDrafts.get(pendingKey)?.since ?? now
     this.cancelPendingDraft(pendingKey)
     const save = () => {
       this.cancelPendingDraft(pendingKey)
       this.track(saveReviewDraft(sessionId, key, body).then((draft) => {
         reviewThreads.update((state) => {
-          if (state.sessionId !== sessionId) return state
+          if (state.sessionId !== sessionId || this.droppedDrafts.has(pendingKey)) return state
           const drafts = new Map(state.drafts)
           drafts.set(key, draft)
           return { ...state, drafts }
         })
       }).catch((error) => reviewThreads.update((state) => ({ ...state, error: message(error) }))))
     }
-    this.pendingDrafts.set(pendingKey, { timer: window.setTimeout(save, 400), save })
+    const timer = window.setTimeout(save, Math.min(400, since + 3000 - now))
+    this.pendingDrafts.set(pendingKey, { timer, since, save })
   }
 
   isDropped(sessionId: string, key: string) {

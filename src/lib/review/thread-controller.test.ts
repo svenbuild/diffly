@@ -57,6 +57,50 @@ describe('comment drafts', () => {
     expect(vi.mocked(api.saveReviewDraft).mock.lastCall).toEqual(['session', 'new:a', 'first and more'])
   })
 
+  it('are saved at the latest after 3 seconds of typing, each box on its own', async () => {
+    const controller = new ThreadController()
+    const saved = (key: string) => [...vi.mocked(api.saveReviewDraft).mock.calls].reverse()
+      .find((call) => call[1] === key)?.[2].length ?? 0
+    // A letter every 110 ms for 12 seconds. The second box starts a second later.
+    for (let letter = 1; letter <= 109; letter++) {
+      const typed = { 'new:a': letter, 'reply:b': Math.max(0, letter - 10) }
+      for (const [key, length] of Object.entries(typed)) {
+        if (length > 0) controller.saveDraft(key, 'x'.repeat(length))
+      }
+      await vi.advanceTimersByTimeAsync(110)
+      for (const [key, length] of Object.entries(typed)) {
+        expect(length - saved(key)).toBeLessThanOrEqual(Math.ceil(3000 / 110))
+      }
+    }
+    // Not more often than needed.
+    expect(vi.mocked(api.saveReviewDraft).mock.calls.length).toBeLessThanOrEqual(8)
+  })
+
+  it.each(['cancelled', 'sent'])('that are %s while typing had them saved stay away', async (end) => {
+    vi.stubGlobal('window', { setTimeout, clearTimeout, dispatchEvent: () => true })
+    vi.mocked(api.createReviewThread).mockResolvedValue({ id: 'thread' } as never)
+    let finishSave!: () => void
+    vi.mocked(api.saveReviewDraft).mockImplementation((_session, key, body) => new Promise((resolve) => {
+      finishSave = () => resolve({ key, body } as never)
+    }))
+    const controller = new ThreadController()
+    reviewThreads.update((state) => ({ ...state, entryId: 'a' }))
+    let body = ''
+    while (vi.mocked(api.saveReviewDraft).mock.calls.length === 0 && body.length < 100) {
+      controller.saveDraft('new:a', body += 'x')
+      await vi.advanceTimersByTimeAsync(110)
+    }
+    controller.saveDraft('new:a', body += 'x')
+    if (end === 'sent') await controller.create('additions', 1, body)
+    else controller.dropDraft('session', 'new:a')
+    finishSave()
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(api.saveReviewDraft).toHaveBeenCalledTimes(1)
+    expect(api.deleteReviewDraft).toHaveBeenCalledTimes(1)
+    expect(controller.isDropped('session', 'new:a')).toBe(true)
+    expect(get(reviewThreads).drafts.has('new:a')).toBe(false)
+  })
+
   it('of sent comments are not saved again', async () => {
     const controller = new ThreadController()
     vi.mocked(api.createReviewThread).mockResolvedValueOnce({ id: 'thread' } as never)
