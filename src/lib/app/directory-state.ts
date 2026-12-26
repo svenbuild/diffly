@@ -61,6 +61,23 @@ export function defaultDirectoryEntry(entries: DirectoryEntryResult[]) {
   return bestEntry ?? entries[0]
 }
 
+/** The entry of `path` after a refresh, or the nearest one below or else above its old place. */
+export function entryAfterRefresh(
+  previous: DirectoryEntryResult[],
+  current: DirectoryEntryResult[],
+  path: string,
+) {
+  const currentByPath = new Map(current.map((entry) => [entry.relativePath, entry]))
+  const kept = currentByPath.get(path)
+  const index = previous.findIndex((entry) => entry.relativePath === path)
+  if (kept || index < 0) return kept
+
+  const nearby = [...previous.slice(index + 1), ...previous.slice(0, index).reverse()]
+  return nearby
+    .map((entry) => currentByPath.get(entry.relativePath))
+    .find(isDiffableDirectoryEntry)
+}
+
 function defaultDirectoryEntryScore(entry: DirectoryEntryResult, index: number) {
   if (!isDiffableDirectoryEntry(entry)) {
     return Number.POSITIVE_INFINITY

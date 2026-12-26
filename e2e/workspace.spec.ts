@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { electronArgs, reloadAndWait } from './app'
-import { expectFileStart, expectTopLine, holdHighlighting, leaveEditBeforeRefresh, leaveEditWithoutRefresh, rightNumber, saveLineAbove, scrollInto, topLine } from './top-line'
+import { clickChange, expectFileStart, expectTopLine, holdHighlighting, leaveEditBeforeRefresh, leaveEditWithoutRefresh, rightNumber, saveLineAbove, scrollInto, topLine } from './top-line'
 
 let app: ElectronApplication
 let page: Page
@@ -1642,7 +1642,7 @@ test('leaves the view alone when the user scrolls before the edited file has loa
   await expect.poll(async () => Number((await topLine(page))?.text?.match(/line (\d+)/)?.[1])).toBeLessThan(50)
 })
 
-test('stays in the file when the user scrolls far down before the refresh after a save ends', async () => {
+test('stays at the same line when the user scrolls far down before the refresh after a save ends', async () => {
   await launchLongFiles()
   await page.locator('.directory-tree-host button[data-item-path="file-2.txt"]').click()
   await expectFileStart(page, 'file-2.txt')
@@ -1656,9 +1656,23 @@ test('stays in the file when the user scrolls far down before the refresh after 
   await release('refresh')
   await expect.poll(() => rightNumber(page, deep)).toBe(null)
   await release('load')
-  await expect.poll(async () => (await topLine(page))?.file).toBe('file-2.txt')
-  await waitForFrames()
-  await expect.poll(async () => (await topLine(page))?.file).toBe('file-2.txt')
+  await expectTopLine(page, deep)
+})
+
+test('stays at the same line when a change is copied', async () => {
+  await launchLongFiles()
+  await page.getByRole('button', { name: 'Review', exact: true }).click()
+  await page.locator('.directory-tree-host button[data-item-path="file-1.txt"]').click()
+  await expectFileStart(page, 'file-1.txt')
+  // Not the selected file.
+  await scrollInto(page, 6000)
+  const line = await scrollInto(page, 6000)
+  expect(line.file).toBe('file-2.txt')
+  await clickChange(page, 'Copy left → right')
+  await page.getByRole('button', { name: 'Confirm', exact: true }).evaluate((button) => (button as HTMLElement).click())
+  await expect.poll(async () => (await readFile(join(right, 'file-2.txt'), 'utf8')).match(/changed/g)?.length).toBe(49)
+  await expect(page.getByRole('button', { name: 'Undo last change', exact: true })).toBeVisible()
+  await expectTopLine(page, line)
 })
 
 test('keeps a file that was selected while the refresh after a save was running', async () => {

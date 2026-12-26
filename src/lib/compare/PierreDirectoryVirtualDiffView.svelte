@@ -1,15 +1,11 @@
 <script context="module" lang="ts">
-  interface PositionBeforeEdit {
-    sessionId: string
-    path: string
-    lineNumber: number
-    side?: 'deletions' | 'additions'
-    viewportOffset: number
-  }
+  type ScrollAnchor =
+    | { type: 'item'; id: string; viewportOffset: number }
+    | { type: 'line'; id: string; lineNumber: number; side?: 'deletions' | 'additions'; viewportOffset: number }
 
-  // The line at the top of the view when Edit was opened, because Edit replaces this component.
-  // It stays until the user moves on: a refresh after a save can load the diff once more.
-  let positionBeforeEdit: PositionBeforeEdit | null = null
+  // The top of the view before a refresh replaced the diffs or before Edit replaced this component.
+  // It stays until the user moves on, because the files around it load again one after the other.
+  let positionToRestore: { sessionId: string | null; anchor: ScrollAnchor } | null = null
 </script>
 
 <script lang="ts">
@@ -37,6 +33,7 @@
   } from '@pierre/diffs/worker'
   import DiffsWorker from '@pierre/diffs/worker/worker.js?worker'
   import './directory-code-view.css'
+  import { entryAfterRefresh } from '../app/directory-state'
   import type { AppearanceSettings } from '../theme'
   import {
     finishCompareTimingOnNextFrame,
@@ -162,8 +159,6 @@
   let placeholderRequestTimer: number | null = null
   let layoutRetryFrame: number | null = null
   let positionRestoreFrame: number | null = null
-  // The diff that already shows positionBeforeEdit. Only a newly loaded one is scrolled again.
-  let positionRestoredDiff: FileDiffMetadata | null = null
   let scrollHost: HTMLDivElement | null = null
   let lastRequestedVisibleKey = ''
   let lastOptionsKey = ''
@@ -268,7 +263,7 @@
 
   function releaseFile() {
     heldPath = ''
-    positionBeforeEdit = null
+    positionToRestore = null
   }
 
   function holdFile(path: string) {
@@ -580,7 +575,7 @@
       entryByPath,
       schedulePlaceholderEntryRequest,
       toggleEntry: (path) => {
-        positionBeforeEdit = null
+        positionToRestore = null
         holdFile(path)
         toggleEntry(path)
       },
@@ -711,7 +706,12 @@
       // so without a matching metric every scroll re-anchors — which feels like
       // an extra scroll being appended after yours. Keep in sync with
       // --diffs-line-height in buildPierreDiffUnsafeCss.
-      itemMetrics: { lineHeight: appearanceSettings.codeFontSize + 5 },
+      // The header is one line and three gaps of 8px high, and below the code is no gap, see unsafeCSS.
+      itemMetrics: {
+        lineHeight: appearanceSettings.codeFontSize + 5,
+        diffHeaderHeight: appearanceSettings.codeFontSize + 5 + 24,
+        paddingBottom: 0,
+      },
       diffStyle: effectiveDiffStyle(),
       overflow: viewerSettings.codeOverflow,
       diffIndicators: viewerSettings.diffIndicators,
@@ -754,6 +754,7 @@
         gap: 8,
       },
       unsafeCSS: buildPierreDiffUnsafeCss(appearanceSettings) + DIFF_HEADER_UNSAFE_CSS + `
+        :host { --diffs-scrollbar-gutter-override: 8px; }
         :host([data-diffly-placeholder]) [data-metadata] > [data-deletions-count],
         :host([data-diffly-placeholder]) [data-metadata] > [data-additions-count] {
           display: none;
@@ -1298,20 +1299,15 @@
   function replaceCodeViewItems(items: Array<CodeViewItem<DifflyCommentAnnotation>>) {
     const view = codeView
     if (!view) return
-    // Pierre's update/append paths require an existing id to keep its item type.
-    // Loading placeholders and completed diffs intentionally use the same path.
     const changedPlaceholders = new Set<string>()
-    const compatibleItems = items.filter(item => {
+    for (const item of items) {
       const previous = view.getItem(item.id)
-      if (!previous) return true
-      const sameType = previous.type === item.type
-      if (!sameType || (item.type === 'file' && previous.version !== item.version)) {
+      if (previous && (previous.type !== item.type || (item.type === 'file' && previous.version !== item.version))) {
         changedPlaceholders.add(item.id)
       }
-      return sameType
-    })
+    }
     const anchor = fileToKeepInPlace(view, changedPlaceholders)
-    if (compatibleItems.length !== items.length) view.setItems(compatibleItems)
+    // In one step: without the changed files in between, Pierre would forget to remove files behind them.
     view.setItems(items)
     layoutAroundFile(view, anchor)
   }
@@ -1588,7 +1584,7 @@
 
     if (canPatchChangedItems && syncChangedItems(changedEntryPaths)) {
       lastChangedEntryRevision = changedEntryRevision
-      restorePositionBeforeEdit()
+      restorePosition()
       if (viewerSettings.controlledSelection) {
         codeView.setSelectedLines(selectedLineSelection, { notify: false })
       }
@@ -1607,6 +1603,7 @@
       annotationsChanged ||
       diffRenderPathsChanged ||
       changedEntryRevision !== lastChangedEntryRevision
+    if (structureChanged && hasRenderedItems) rememberPositionBeforeRefresh(codeView)
     const items = buildItems()
     lastEntryStructureRevision = entryStructureRevision
     lastChangedEntryRevision = changedEntryRevision
@@ -1618,7 +1615,7 @@
       hasRenderedItems = true
       lastRequestedVisibleKey = ''
       replaceCodeViewItems(items)
-      restorePositionBeforeEdit()
+      restorePosition()
     }
 
     if (viewerSettings.controlledSelection) {
@@ -1648,7 +1645,7 @@
 
     if (codeView?.getItem(targetPath)) {
       // Not the first scroll of this view: the file was selected again or the comparison changed.
-      if (appliedScrollTargetRevision > 0) positionBeforeEdit = null
+      if (appliedScrollTargetRevision > 0) positionToRestore = null
       appliedScrollTargetRevision = targetRevision
       holdFile(targetPath)
       codeView.scrollTo({
@@ -1657,62 +1654,56 @@
         align: 'start',
         behavior: 'instant',
       })
-      restorePositionBeforeEdit()
+      restorePosition()
       scheduleVisibleEntryRequest()
     }
   }
 
   function rememberPositionBeforeEdit() {
-    const sessionId = reviewSessionId
     const editing = getWorkspaceSnapshot().mode === 'edit'
-    // The user has not moved on since then, and it may still be waiting to be restored.
-    if (
-      editing &&
-      positionBeforeEdit?.sessionId === sessionId &&
-      positionBeforeEdit.path === selectedRelativePath
-    ) return
-    const anchor = editing ? codeView?.['getScrollAnchor'](codeView.getScrollTop()) : null
-    positionBeforeEdit = sessionId && anchor?.type === 'line' && anchor.id === selectedRelativePath
-      ? { sessionId, path: anchor.id, lineNumber: anchor.lineNumber, side: anchor.side, viewportOffset: anchor.viewportOffset }
+    // It may still be waiting to be restored.
+    if (editing && positionToRestore?.anchor.id === selectedRelativePath) return
+    // The page is at 0 already, and Pierre reads it again after a comment box has changed its height.
+    const anchor = editing ? codeView?.['getScrollAnchor'](codeView['renderState'].scrollTop) : null
+    positionToRestore = anchor?.type === 'line' && anchor.id === selectedRelativePath
+      ? { sessionId: reviewSessionId, anchor }
       : null
   }
 
-  function restorePositionBeforeEdit(framesLeft = POSITION_RESTORE_MAX_FRAMES) {
+  function rememberPositionBeforeRefresh(view: CodeView<DifflyCommentAnnotation>) {
+    syncUserScroll(view)
+    let anchor: ScrollAnchor | undefined = positionToRestore?.anchor ?? view['getScrollAnchor'](view.getScrollTop())
+    if (!anchor) return
+    const previous = [...entryByPath.values()].map(({ entry }) => entry)
+    const path = entryAfterRefresh(previous, entries.map(({ entry }) => entry), anchor.id)?.relativePath
+    if (!path) return
+    if (path !== anchor.id) anchor = { type: 'item', id: path, viewportOffset: 0 }
+    heldPath = path
+    positionToRestore = { sessionId: reviewSessionId, anchor }
+  }
+
+  function restorePosition(framesLeft = POSITION_RESTORE_MAX_FRAMES) {
     if (positionRestoreFrame !== null) window.cancelAnimationFrame(positionRestoreFrame)
     positionRestoreFrame = null
-    if (!positionBeforeEdit || !codeView || scrollTargetRevision > appliedScrollTargetRevision) return
-    const { sessionId, path, lineNumber, side, viewportOffset } = positionBeforeEdit
-    if (sessionId !== reviewSessionId || path !== selectedRelativePath) {
-      positionBeforeEdit = null
+    const view = codeView
+    if (!view || scrollTargetRevision > appliedScrollTargetRevision) return
+    syncUserScroll(view)
+    if (!positionToRestore) return
+    const { sessionId, anchor } = positionToRestore
+    if (sessionId !== reviewSessionId || heldPath !== anchor.id) {
+      positionToRestore = null
       return
     }
-    syncUserScroll(codeView)
-    // Comes again after the scroll to the start of the file and after its diff has loaded.
-    if (heldPath !== path) return
-    const item = codeView.getItem(path)
-    if (item?.type !== 'diff') {
-      positionRestoredDiff = null
-      return
-    }
-    if (item.fileDiff === positionRestoredDiff) return
+    // Comes again after the diff has loaded.
+    if (anchor.type === 'line' && view.getItem(anchor.id)?.type !== 'diff') return
 
-    const rendered = codeView.getRenderedItems().find(({ id }) => id === path)
-    if (!rendered?.instance.getVirtualizedHeight()) {
-      if (framesLeft > 0) {
-        positionRestoreFrame = window.requestAnimationFrame(() => restorePositionBeforeEdit(framesLeft - 1))
-      }
+    const rendered = view.getRenderedItems().find(({ id }) => id === anchor.id)
+    if (!rendered?.instance.getVirtualizedHeight() || view['pendingScrollTarget']) {
+      if (framesLeft > 0) positionRestoreFrame = window.requestAnimationFrame(() => restorePosition(framesLeft - 1))
       return
     }
-    positionRestoredDiff = item.fileDiff
-    codeView.scrollTo({
-      type: 'line',
-      id: path,
-      lineNumber,
-      side,
-      align: 'start',
-      offset: viewportOffset - codeView['getStickyHeaderOffset'](),
-      behavior: 'instant',
-    })
+    view['pendingLayoutAnchor'] = anchor
+    view.render(true)
   }
 
   function handleReviewThreadNavigation(event: Event) {

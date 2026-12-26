@@ -90,6 +90,7 @@
   import { normalizeSelectionPath } from './lib/path-utils'
   import {
     defaultDirectoryEntry,
+    entryAfterRefresh,
     isDiffableDirectoryEntry,
   } from './lib/app/directory-state'
   import {
@@ -2400,6 +2401,7 @@
       // Only a reload passes the source that is already on screen. Read after the
       // wait, so that a file selected in the meantime counts.
       const keptPath = activeDiffSource === source ? selectedRelativePath : ''
+      const previousEntries = directoryEntries
       compareRevision += 1
       activeCompareOptions = { ...options }
       compareDirtyReason = null
@@ -2427,10 +2429,13 @@
       pulseCompareSurface()
       disposeDiffSessionQuietly(previousSessionId)
 
-      const keptEntry = directoryEntries.find((entry) => entry.relativePath === keptPath)
+      const keptEntry = entryAfterRefresh(previousEntries, directoryEntries, keptPath)
       const nextEntry = keptEntry ?? defaultDirectoryEntry(directoryEntries)
       const nextIsDiffable = isDiffableDirectoryEntry(nextEntry)
-      if (nextEntry && (keptEntry || nextIsDiffable)) {
+      if (keptEntry) {
+        // The view stays at its place, and selectEntry would scroll.
+        selectedRelativePath = keptEntry.relativePath
+      } else if (nextIsDiffable) {
         void selectEntry(nextEntry, compareRevision)
       }
       // With the editor open, CompareScreen ends the loading once the editor is ready.
@@ -2670,6 +2675,7 @@
       if (activeDiffSessionId !== sessionId) return
       // Read after the wait, so that a file selected in the meantime counts.
       const previousSelectedPath = selectedRelativePath
+      const previousEntries = directoryEntries
       const targetedRefresh = mode === 'directory' && Boolean(invalidateRelativePath)
       if (targetedRefresh) {
         invalidatedEntryPath = invalidateRelativePath!
@@ -2694,10 +2700,11 @@
       }
       directoryEntriesRevision += 1
       ensureDirectorySelection()
-      const nextEntry = directoryEntries.find((entry) => entry.relativePath === previousSelectedPath)
-        ?? defaultDirectoryEntry(directoryEntries)
-      if (targetedRefresh && nextEntry?.relativePath === previousSelectedPath) {
-        // Selecting the file again would scroll to its start.
+      const keptEntry = entryAfterRefresh(previousEntries, directoryEntries, previousSelectedPath)
+      const nextEntry = keptEntry ?? defaultDirectoryEntry(directoryEntries)
+      if (keptEntry) {
+        // The view stays at its place, and selectEntry would scroll.
+        selectedRelativePath = keptEntry.relativePath
         errorMessage = ''
       } else if (nextEntry) await selectEntry(nextEntry, compareRevision)
       else {

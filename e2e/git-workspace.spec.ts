@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { electronArgs, reloadAndWait } from './app'
-import { expectTopLine, holdHighlighting, holdRefresh, leaveEditBeforeRefresh, leaveEditWithoutRefresh, scrollInto } from './top-line'
+import { clickChange, expectFileStart, expectTopLine, holdHighlighting, holdRefresh, leaveEditBeforeRefresh, leaveEditWithoutRefresh, scrollInto, topLine } from './top-line'
 
 const execFileAsync = promisify(execFile)
 let app: ElectronApplication
@@ -881,14 +881,14 @@ test('keeps a staged and unstaged file in the Staged tab on reload', async () =>
   await expect(staged).toHaveAttribute('aria-pressed', 'true')
 })
 
-test('selects the first file on reload when the selected one has no changes any more', async () => {
+test('selects the next file on reload when the selected one has no changes any more', async () => {
   await writeChangedFiles(['a.txt', 'b.txt', 'c.txt'])
   await launchGitWorkspace()
   await selectFile('b.txt')
   await git(['checkout', '--', 'b.txt'])
 
   await reloadComparison()
-  expect(await selectedPath()).toBe('a.txt')
+  expect(await selectedPath()).toBe('c.txt')
   await expect(page.getByRole('treeitem', { name: /b.txt/ })).toHaveCount(0)
 })
 
@@ -908,14 +908,7 @@ test('keeps the selected file of a commit on reload but not when it is opened ag
   await git(['commit', '-am', 'change'])
   await writeFile(join(root, 'c.txt'), 'working tree\n')
   await launchGitWorkspace()
-  await page.getByRole('button', { name: 'Back', exact: true }).click()
-  await page.getByRole('button', { name: 'Advanced compare…' }).click()
-  await page.locator('.repository-input-row input').fill(root)
-  await page.locator('.repository-input-row input').press('Enter')
-  await page.getByRole('radio', { name: 'Single commit' }).check()
-  await page.getByRole('combobox', { name: 'Commit', exact: true }).fill('HEAD')
-  await page.getByRole('combobox', { name: 'Commit', exact: true }).press('Escape')
-  await page.getByRole('button', { name: 'Open diff', exact: true }).click()
+  await openLastCommit()
   await selectFile('c.txt')
 
   await reloadComparison()
@@ -1170,6 +1163,32 @@ test('shows the same line again after the editor is closed', async () => {
   await leaveEditBeforeRefresh(app, page, line, 'git')
 })
 
+test('shows the same line again after Edit with an open comment box', async () => {
+  await writeLongFile()
+  await launchGitWorkspace()
+  const review = page.getByRole('button', { name: 'Review', exact: true })
+  await review.click()
+  await scrollInto(page, 4000)
+  const input = page.getByRole('textbox', { name: 'Comment', exact: true })
+  const number = page.locator('.directory-code-view-host [data-column-number="503"]').last()
+  await expect(async () => {
+    await page.mouse.move(0, 0)
+    await number.hover({ timeout: 2000 })
+    await page.locator('[data-utility-button]').first().click({ timeout: 2000 })
+    await expect(input).toBeVisible({ timeout: 1000 })
+  }).toPass()
+  await input.fill('draft')
+  await review.click()
+  await expect(review).toHaveAttribute('aria-pressed', 'false')
+  const line = await scrollInto(page, 100)
+
+  const edit = page.getByRole('button', { name: 'Edit', exact: true })
+  await edit.click()
+  await expect(page.getByRole('region', { name: /Editing/ })).toBeVisible()
+  await edit.click()
+  await expectTopLine(page, line)
+})
+
 test('keeps the line when the old diff is highlighted only after the refresh', async () => {
   await writeLongFile()
   await launchGitWorkspace()
@@ -1203,13 +1222,225 @@ test('keeps a file that was selected while the refresh after a save was running'
   expect(await selectedPath()).toBe('other.txt')
 })
 
+test('stays at the same line when a change is staged and undone', async () => {
+  await writeLongFile('first.ts')
+  await writeLongFile('second.ts')
+  await launchGitWorkspace()
+  await page.getByRole('button', { name: 'Review', exact: true }).click()
+  await selectFile('second.ts')
+  await expect.poll(async () => (await topLine(page))?.file).toBe('second.ts')
+  // All buttons of the file. How many of them are drawn depends on the place and the window.
+  const changes = page.locator('diffs-container', { has: page.locator('[data-diffly-entry-path="second.ts"]') })
+    .locator('button', { hasText: /^Stage change$/ })
+  const staged = async () => [...(await git(['diff', '--cached', '-U0'])).stdout.matchAll(/^\+const value(\d+) /gm)].map((match) => Number(match[1]))
+  const undo = page.getByRole('button', { name: 'Undo last change', exact: true })
+  await expect(changes).toHaveCount(75)
+  const line = await scrollInto(page, 4000)
+
+  // Every 20th line is changed.
+  const change = await clickChange(page, 'Stage change')
+  await expect.poll(staged).toEqual([(change - 1) * 20])
+  await expect(changes).toHaveCount(74)
+  await expectTopLine(page, line)
+  await undo.click()
+  await expect(changes).toHaveCount(75)
+  expect(await staged()).toEqual([])
+  await expectTopLine(page, line)
+
+  // The file on the screen does not have to be the selected one.
+  await selectFile('first.ts')
+  await expect.poll(async () => (await topLine(page))?.file).toBe('first.ts')
+  const other = await scrollInto(page, 16000)
+  expect(other.file).toBe('second.ts')
+  await expect(changes).toHaveCount(75)
+  const otherChange = await clickChange(page, 'Stage change')
+  await expect.poll(staged).toEqual([(otherChange - 1) * 20])
+  await expect(changes).toHaveCount(74)
+  await expectTopLine(page, other)
+  expect(await selectedPath()).toBe('first.ts')
+})
+
+test('selects the next file when the only change of the selected one was staged', async () => {
+  await writeChangedFiles(['a.txt', 'b.txt', 'c.txt'])
+  await launchGitWorkspace()
+  await page.getByRole('group', { name: 'Git scope' }).getByRole('button', { name: /^Unstaged/ }).click()
+  await page.getByRole('button', { name: 'Review', exact: true }).click()
+  const stage = page.getByRole('button', { name: 'Stage change', exact: true })
+  await selectFile('b.txt')
+  await expect(stage).toHaveCount(3)
+  await stage.nth(1).click()
+  await expect.poll(selectedPath).toBe('c.txt')
+  await expect(stage).toHaveCount(2)
+  await stage.nth(1).click()
+  await expect.poll(selectedPath).toBe('a.txt')
+})
+
+test('keeps a file that was selected while the refresh after staging was running', async () => {
+  await writeLongFile('first.ts')
+  await writeLongFile('second.ts')
+  await launchGitWorkspace()
+  await page.getByRole('button', { name: 'Review', exact: true }).click()
+  await selectFile('first.ts')
+  await expect.poll(async () => (await topLine(page))?.file).toBe('first.ts')
+  await expect(page.getByRole('button', { name: 'Stage change', exact: true }).first()).toBeVisible()
+  await scrollInto(page, 4000)
+  const refresh = await holdRefresh(app)
+  await clickChange(page, 'Stage change')
+  await expect.poll(refresh.waiting).toBe(1)
+  await selectFile('second.ts')
+  await expect.poll(async () => (await topLine(page))?.file).toBe('second.ts')
+  await refresh.release('refresh')
+  // Its response comes after the released one.
+  await page.evaluate(() => window.diffly.loadSessionState())
+  await expect(page.getByRole('button', { name: 'Undo last change', exact: true })).toBeEnabled()
+  // Its first line can be hidden by a fraction of a pixel.
+  await expect.poll(async () => (await topLine(page))?.text).toMatch(/^const value[01] =/)
+  expect((await topLine(page))?.file).toBe('second.ts')
+  expect(await selectedPath()).toBe('second.ts')
+})
+
+test('stays at the same line on reload, also when a file above has grown', async () => {
+  await writeLongFile('first.ts')
+  await writeLongFile('second.ts')
+  await launchGitWorkspace()
+  await selectFile('second.ts')
+  await expect.poll(async () => (await topLine(page))?.file).toBe('second.ts')
+  const line = await scrollInto(page, 4000)
+  await reloadComparison()
+  await expectTopLine(page, line)
+
+  const first = join(root, 'first.ts')
+  await writeFile(first, `${'grown\n'.repeat(300)}${await readFile(first, 'utf8')}`)
+  await reloadComparison()
+  await expectTopLine(page, line)
+  expect(await selectedPath()).toBe('second.ts')
+
+  // A file that is selected during the reload is shown from its start.
+  const release = await holdBack('diffly:createDiffSession')
+  await page.keyboard.press('F5')
+  await release.called()
+  await page.getByRole('treeitem', { name: /first.ts/ }).evaluate((row) => (row as HTMLElement).click())
+  await expect.poll(selectedPath).toBe('first.ts')
+  await release()
+  await expect(page.locator('.compare-loading-overlay')).toHaveCount(0)
+  await expect.poll(async () => (await topLine(page))?.text).toBe('grown')
+  expect(await selectedPath()).toBe('first.ts')
+})
+
+for (const [place, height, names] of [
+  ['above others', 1000, ['new-1.txt', 'new-2.txt', 'new-3.txt']],
+  ['at the end', 700, ['new-1.txt']],
+] as const) test(`stays at the same line of a long new file ${place} on reload`, async () => {
+  await writeChangedFiles(['first.txt'])
+  for (const name of names) await writeNewFile(name, 900)
+  await launchGitWorkspace()
+  // While the files load again, they are too short for this view to scroll past the first one.
+  await setHeight(height)
+  await selectFile('first.txt')
+  await expect(page.locator('.directory-code-view-host').getByText('new-1.txt line 5', { exact: true })).toBeVisible()
+  // Further down than the placeholder of the file is tall.
+  const line = await scrollInto(page, 8000)
+  expect(line.text).toMatch(/^new-1.txt line [4-8]\d\d$/)
+  await reloadComparison()
+  await expectTopLine(page, line)
+  // The placeholders of the files below are gone again. They would push the lines away from their place.
+  await expect(page.locator('.directory-code-view-host diffs-container')).toHaveCount(1)
+  expect(await selectedPath()).toBe('first.txt')
+})
+
+test('stays at the same line when a new file among others is staged', async () => {
+  const names = Array.from({ length: 8 }, (_, index) => `new-${index + 1}.txt`)
+  await writeChangedFiles(['first.txt'])
+  for (const name of names) await writeNewFile(name, 25)
+  await launchGitWorkspace()
+  await setHeight(900)
+  await page.getByRole('button', { name: 'Review', exact: true }).click()
+  await selectFile('new-6.txt')
+  await expectFileStart(page, 'new-6.txt')
+  const line = await scrollInto(page, -250)
+  expect(line.file).toBe('new-5.txt')
+  await clickChange(page, 'Stage change', 'new-6.txt')
+  await expect.poll(async () => (await git(['diff', '--cached', '--name-only'])).stdout.trim()).toBe('new-6.txt')
+  await expect(page.getByRole('button', { name: 'Undo last change', exact: true })).toBeVisible()
+  await expectTopLine(page, line)
+  expect(await selectedPath()).toBe('new-6.txt')
+})
+
+test('calculates the files exactly as high as they are drawn', async () => {
+  const names = Array.from({ length: 8 }, (_, index) => `file-${index + 1}.txt`)
+  await writeChangedFiles(names)
+  await launchGitWorkspace()
+  // Small enough that all are drawn. A wrong height of each one would add up and move the lines away from their place.
+  await expect(page.locator('.directory-code-view-host diffs-container')).toHaveCount(names.length)
+  await setHeight(400)
+  const difference = () => page.locator('.directory-code-view-host').evaluate((host) => {
+    const files = [...host.querySelectorAll('diffs-container')].map((file) => file.getBoundingClientRect().height)
+    // 8px above, between and below the files.
+    return Math.round(host.scrollHeight - files.reduce((sum, height) => sum + height + 8, 8))
+  })
+  await expect.poll(difference).toBe(0)
+})
+
+test('stays at the same line when a commit is reloaded', async () => {
+  const names = ['first.ts', 'second.ts', 'third.ts']
+  for (const name of names) await writeLongFile(name)
+  await git(['commit', '-am', 'change'])
+  await writeFile(join(root, 'new.txt'), 'new\n')
+  await launchGitWorkspace()
+  await openLastCommit()
+  await selectFile('second.ts')
+  await expect.poll(async () => (await topLine(page))?.file).toBe('second.ts')
+  const line = await scrollInto(page, 6000)
+  await reloadComparison()
+  await expectTopLine(page, line)
+  expect(await selectedPath()).toBe('second.ts')
+})
+
+test('keeps the selected file in view when all files are collapsed', async () => {
+  const names = Array.from({ length: 20 }, (_, index) => `file-${String(index).padStart(2, '0')}.txt`)
+  await writeChangedFiles(names)
+  for (const name of names.slice(0, 8)) await writeFile(join(root, name), Array.from({ length: 300 }, (_, line) => `${name} line ${line}\n`).join(''))
+  await launchGitWorkspace()
+  await setHeight(700)
+  await selectFile('file-05.txt')
+  await expect.poll(async () => (await topLine(page))?.file).toBe('file-05.txt')
+  await scrollInto(page, 3000)
+  await page.getByRole('button', { name: 'Collapse all file diffs', exact: true }).click()
+  const header = page.locator('.directory-code-view-host [data-diffly-entry-path="file-05.txt"]')
+  await expect(header).toHaveAttribute('aria-label', 'Expand file diff')
+  await expect(header).toBeInViewport()
+  await page.getByRole('button', { name: 'Expand all file diffs', exact: true }).click()
+  await expect.poll(async () => (await topLine(page))?.file).toBe('file-05.txt')
+})
+
+const writeNewFile = (name: string, length: number) =>
+  writeFile(join(root, name), Array.from({ length }, (_, line) => `${name} line ${line}\n`).join(''))
+
+/** The window of a test machine can be smaller or larger. */
+async function setHeight(height: number) {
+  const devtools = await page.context().newCDPSession(page)
+  await devtools.send('Emulation.setDeviceMetricsOverride', { width: 1280, height, deviceScaleFactor: 0, mobile: false })
+}
+
+/** Leaves the comparison and opens the last commit instead. */
+async function openLastCommit() {
+  await page.getByRole('button', { name: 'Back', exact: true }).click()
+  await page.getByRole('button', { name: 'Advanced compare…' }).click()
+  await page.locator('.repository-input-row input').fill(root)
+  await page.locator('.repository-input-row input').press('Enter')
+  await page.getByRole('radio', { name: 'Single commit' }).check()
+  await page.getByRole('combobox', { name: 'Commit', exact: true }).fill('HEAD')
+  await page.getByRole('combobox', { name: 'Commit', exact: true }).press('Escape')
+  await page.getByRole('button', { name: 'Open diff', exact: true }).click()
+}
+
 /** A changed file that is much longer than the view. */
-async function writeLongFile() {
+async function writeLongFile(name = 'file.ts') {
   const lines = Array.from({ length: 1500 }, (_, line) => `const value${line} = ${line}`)
-  await writeFile(join(root, 'file.ts'), `${lines.join('\n')}\n`)
-  await git(['add', '.'])
+  await writeFile(join(root, name), `${lines.join('\n')}\n`)
+  await git(['add', name])
   await git(['commit', '-m', 'base'])
-  await writeFile(join(root, 'file.ts'), `${lines.map((line, index) => index % 20 ? line : `${line} // new`).join('\n')}\n`)
+  await writeFile(join(root, name), `${lines.map((line, index) => index % 20 ? line : `${line} // new`).join('\n')}\n`)
 }
 
 async function createConflict(...paths: string[]) {

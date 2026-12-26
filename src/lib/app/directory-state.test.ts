@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { DirectoryEntryResult } from '../types'
-import { defaultDirectoryEntry, isDiffableDirectoryEntry } from './directory-state'
+import { defaultDirectoryEntry, entryAfterRefresh, isDiffableDirectoryEntry } from './directory-state'
 
 function entry(overrides: Partial<DirectoryEntryResult>): DirectoryEntryResult {
   return {
@@ -33,6 +33,25 @@ describe('isDiffableDirectoryEntry', () => {
   it('rejects null and undefined', () => {
     expect(isDiffableDirectoryEntry(null)).toBe(false)
     expect(isDiffableDirectoryEntry(undefined)).toBe(false)
+  })
+})
+
+describe('entryAfterRefresh', () => {
+  const entries = (...paths: string[]) => paths.map((relativePath) => entry({ relativePath }))
+  const after = (paths: string[], path = 'c') => entryAfterRefresh(entries('a', 'b', 'c', 'd', 'e'), entries(...paths), path)?.relativePath
+
+  it('keeps the entry, or takes the next one below and then above its old place', () => {
+    expect(after(['a', 'c', 'd'])).toBe('c')
+    expect(after(['a', 'b', 'd', 'e'])).toBe('d')
+    expect(after(['a', 'b', 'e'])).toBe('e')
+    expect(after(['a', 'b'])).toBe('b')
+    expect(after(['new'])).toBeUndefined()
+    expect(after(['a', 'b'], '')).toBeUndefined()
+  })
+
+  it('skips entries that have no diff', () => {
+    const current = [entry({ relativePath: 'a' }), entry({ relativePath: 'c', status: 'unchanged' })]
+    expect(entryAfterRefresh(entries('a', 'b', 'c'), current, 'b')?.relativePath).toBe('a')
   })
 })
 

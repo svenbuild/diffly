@@ -186,6 +186,28 @@ export function rightNumber(page: Page, { file, text }: TopLine) {
   }, { file, text })
 }
 
+/**
+ * Clicks a button of a change that is in the view, without the scroll that a normal click can cause.
+ * Returns the number of the change in its file.
+ */
+export async function clickChange(page: Page, name: string, file?: string) {
+  let change = 0
+  await expect.poll(async () => change = await page.locator('.directory-code-view-host').evaluate((host, [name, file]) => {
+    const { top, bottom } = host.getBoundingClientRect()
+    // The lowest one, because the lines around a change can go away with it.
+    const button = [...host.querySelectorAll('button')].reverse().find((button) => {
+      const box = button.getBoundingClientRect()
+      const path = button.closest('diffs-container')?.querySelector<HTMLElement>('button[data-diffly-entry-path]')?.dataset.difflyEntryPath
+      return button.textContent === name && (!file || path === file) && box.top > top + 100 && box.bottom < bottom
+    })
+    // The click can replace the button.
+    const label = button?.closest('[role="group"]')?.getAttribute('aria-label')
+    button?.click()
+    return Number(label?.match(/^Change (\d+)/)?.[1] ?? 0)
+  }, [name, file])).toBeGreaterThan(0)
+  return change
+}
+
 async function waitForFrames(page: Page) {
   await page.evaluate(async () => {
     for (let frame = 0; frame < 10; frame += 1) await new Promise(requestAnimationFrame)
