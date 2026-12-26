@@ -242,7 +242,8 @@ describe('ConflictService integration', () => {
     await expect(resolve()).rejects.toThrow('index.lock')
     await rm(lock)
     await resolve()
-    expect(await readFile(path, 'utf8')).toBe('typed\n')
+    // Git for Windows checks the file out with CRLF, and the resolution keeps that.
+    expect(await readFile(path, 'utf8')).toMatch(/^typed\r?\n$/)
     expect((await runGit(root, ['ls-files', '--unmerged'])).stdout).toBe('')
   })
 
