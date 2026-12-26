@@ -753,6 +753,55 @@ test('gives the next file its colors from a worker after one took too long', asy
   await expect(page.getByRole('region', { name: /Editing.*next.ts/ }).locator('[data-deletions] [data-line="1"] [style]').first()).toBeVisible()
 })
 
+test('shows the caret after a paste into a large file and keeps the colors below it', async () => {
+  const lines = longFile(1120)
+  await writeFile(join(left, 'app.ts'), `${lines.join('\n')}\n`)
+  await writeFile(join(right, 'app.ts'), `${lines.join('\n').replace(lines[500]!, '// changed')}\n`)
+  await setHeight(page, 1050)
+  await reloadPage()
+  await page.getByRole('button', { name: 'Edit', exact: true }).click()
+  const host = page.locator('.workspace-editor-host')
+  const row = (line: number) => host.locator(`[contenteditable="true"] [data-line="${line}"]`)
+  await expect(row(1).locator('[style]').first()).toBeVisible()
+  await row(41).click({ position: { x: 1, y: 8 } })
+  await expect(host.locator('[data-caret]')).toBeInViewport()
+  await app.evaluate(({ clipboard }, text) => clipboard.writeText(text), longFile(130).join('\n') + '\n')
+  await page.keyboard.press('ControlOrMeta+v')
+  await expect(host.locator('[data-caret]')).toBeInViewport()
+  await expect(row(171)).toHaveText(lines[40]!)
+  await expect.poll(() => host.locator('[contenteditable="true"] [data-line]').evaluateAll((rows) =>
+    rows.filter((element) => !element.querySelector('[style]')).map((element) => (element as HTMLElement).dataset.line))).toEqual([])
+})
+
+test('keeps the focus after typing in the empty last line of a large file and scrolling up', async () => {
+  const text = `${longFile(1100).join('\n')}\n`
+  await writeFile(join(left, 'app.ts'), text)
+  await writeFile(join(right, 'app.ts'), text.replace('"500"', '"changed"'))
+  await reloadPage()
+  await setHeight(page, 1050)
+  await page.getByRole('button', { name: 'Edit', exact: true }).click()
+  const host = page.locator('.workspace-editor-host')
+  const row = (line: number) => host.locator(`[contenteditable="true"] [data-line="${line}"]`)
+  await expect(host.locator('[data-caret]')).toBeVisible()
+  await page.keyboard.press(editorEndShortcut)
+  await expect(row(1100)).toBeInViewport()
+  await page.keyboard.press('ArrowDown')
+  await page.keyboard.type('F')
+  await expect(row(1101)).toHaveText('F')
+  // The last rows go away one step after the other.
+  for (let step = 0; step < 8; step += 1) {
+    await host.evaluate(async (element) => {
+      element.scrollTop -= 300
+      for (let frame = 0; frame < 3; frame += 1) await new Promise(requestAnimationFrame)
+    })
+  }
+  await expect(row(1101)).toHaveCount(0)
+  await page.keyboard.type('G')
+  await expect(row(1101)).toHaveText('FG')
+  await page.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect.poll(() => readFile(join(right, 'app.ts'), 'utf8')).toBe(`${text.replace('"500"', '"changed"')}FG`)
+})
+
 test('leaves a mouse selection alone while the button is pressed and the colors arrive', async () => {
   const lines = longFile(3500)
   const { editor, row, colors, release, point, text } = await editLongFile(lines)

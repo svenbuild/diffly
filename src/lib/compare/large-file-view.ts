@@ -139,21 +139,65 @@ function createWindow(host: HTMLElement) {
   }
 }
 
-/**
- * The library keeps an extra empty row behind the last line of the diff. When
- * many lines are inserted at once, it reuses that row for the line that now has
- * its number. Rendering all rows hides that, a windowed diff shows an empty line.
- */
+/** Corrects the rows that the library keeps for the edited file. Rendering all rows hides both faults. */
 class EditedFileDiff extends VirtualizedFileDiff<undefined> {
-  override updateRenderCache(...change: Parameters<VirtualizedFileDiff<undefined>['updateRenderCache']>) {
+  onLinesChange = () => {}
+  private overwritten = new Map<number, { text?: string; row: unknown }>()
+  private overwrittenOf = 0
+
+  private editedRows() {
     const { renderCache } = this.hunksRenderer as unknown as {
       renderCache?: { diff: FileDiffMetadata; result?: { code: { additionLines: unknown[] } } }
     }
-    const rows = renderCache?.result?.code.additionLines
-    if (renderCache && rows && rows.length > renderCache.diff.additionLines.length) {
-      rows.length = renderCache.diff.additionLines.length
+    return { lines: renderCache?.diff.additionLines ?? [], rows: renderCache?.result?.code.additionLines ?? [] }
+  }
+
+  override updateRenderCache(...change: Parameters<VirtualizedFileDiff<undefined>['updateRenderCache']>) {
+    const { lines, rows } = this.editedRows()
+    // There is an extra empty row behind the last line of the diff. When many lines are
+    // inserted at once, the library reuses it for the line that now has its number.
+    if (rows.length > lines.length) {
+      rows.length = lines.length
     }
+    this.overwritten = new Map([...change[0].keys()].map((line) => [line, { text: lines[line], row: rows[line] }]))
+    this.overwrittenOf = lines.length
     super.updateRenderCache(...change)
+    // The empty line after a final line break has no row. Text in it only adds one on this side,
+    // and the library fails when it takes away rows of two sides that do not match.
+    const [last, tokens] = [...change[0]].at(-1) ?? [0, []]
+    const typed = tokens.map(([, , text]) => text).join('')
+    if (typed && !this.overwritten.get(last)?.text && last >= this.overwrittenOf - 1 && !change[2]?.lineCountChangeInFlight) {
+      const edited = [...lines.slice(0, last), typed]
+      this.applyDocumentChange({
+        lineCount: edited.length,
+        getLineText: (line, includeLineBreak) => includeLineBreak ? edited[line]! : edited[line]!.replace(/[\r\n]+$/, ''),
+        getText: () => edited.join(''),
+      })
+    }
+  }
+
+  // After lines were added or removed, the library writes the drawn rows first and then looks
+  // for the others by comparing with the old text. That has to be the old one everywhere:
+  // otherwise it finds none of them, and they lose their colors.
+  override applyDocumentChange(...change: Parameters<VirtualizedFileDiff<undefined>['applyDocumentChange']>) {
+    const { lines, rows } = this.editedRows()
+    const drawn = [...this.overwritten.keys()].map((line) => [line, rows[line]] as const)
+    for (const [line, { text, row }] of this.overwritten) {
+      if (text !== undefined) {
+        lines[line] = text
+        rows[line] = row
+      }
+    }
+    lines.length = Math.min(lines.length, this.overwrittenOf)
+    super.applyDocumentChange(...change)
+    const next = this.editedRows().rows
+    for (const [line, row] of drawn) {
+      if (line < next.length) {
+        next[line] = row
+      }
+    }
+    this.overwritten.clear()
+    this.onLinesChange()
   }
 }
 
@@ -174,7 +218,8 @@ export function createLargeEditorDiff(
   beforeRender(fileDiff)
   fileDiff.render({ oldFile: baseline, newFile: file, fileDiff: parsed, fileContainer: container })
   const releaseSelection = keepSelectionRendered(host, container, virtualizer, fileDiff)
-  const { select, dispose: releaseEditorSelection } = createEditorSelection(host, editor, container, fileDiff)
+  const { select, showCaret, dispose: releaseEditorSelection } = createEditorSelection(host, editor, container, fileDiff)
+  fileDiff.onLinesChange = showCaret
   const releasePageKeys = handlePageKeys(host, editor, container, fileDiff, select)
   return {
     fileDiff,
@@ -212,6 +257,7 @@ function createEditorSelection(
   let unknownToBrowser = false
   let jumpFramesLeft = 0
   let jumpFrame = 0
+  let caretFrame = 0
   let beforeInput: ReturnType<typeof readView> | null = null
   // Since a press or a key that the browser handles itself, until the editor has the new selection.
   let browserMoves = false
@@ -330,6 +376,26 @@ function createEditorSelection(
     cancelAnimationFrame(jumpFrame)
   }
 
+  /**
+   * The library scrolls to the caret one frame after a paste. When the caret is some rows below
+   * the window, the render in between has already taken its row away.
+   */
+  function showCaret() {
+    const { scrollTop } = host
+    cancelAnimationFrame(caretFrame)
+    caretFrame = requestAnimationFrame(() => {
+      caretFrame = requestAnimationFrame(() => {
+        const focused = container.shadowRoot!.activeElement?.matches('[contenteditable="true"]')
+        if (!focused || host.scrollTop !== scrollTop || !caretIsMissing()) {
+          return
+        }
+        const selection = editor.getState().selections!.at(-1)!
+        const { line } = selection.direction === -1 ? selection.start : selection.end
+        host.scrollTop = fileDiff.getLinePosition(line + 1)!.top - host.clientHeight / 2
+      })
+    })
+  }
+
   function handlePointerDown(event: PointerEvent) {
     endJump()
     browserMoves = true
@@ -445,6 +511,7 @@ function createEditorSelection(
   window.addEventListener('pointercancel', handlePointerUp, { capture: true })
   return {
     select,
+    showCaret,
     dispose() {
       host.removeEventListener('pointerdown', handlePointerDown, { capture: true })
       host.removeEventListener('mousedown', handleMouseDown, { capture: true })
@@ -461,6 +528,7 @@ function createEditorSelection(
       cancelAnimationFrame(scrollFrame)
       cancelAnimationFrame(releaseFrame)
       cancelAnimationFrame(jumpFrame)
+      cancelAnimationFrame(caretFrame)
       editor.focus = focusEditor
     },
   }
