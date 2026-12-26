@@ -27,8 +27,14 @@ export const expectFileStart = (page: Page, name: string) =>
 
 /** Scrolls down inside of the selected file and waits until the view has drawn that place. */
 export async function scrollInto(page: Page, pixels: number): Promise<TopLine> {
-  const before = await topLine(page)
+  // A jump to a selected file that is still on its way would replace the scroll. Only a real wheel ends it.
+  const before = await lineAtRest(page)
   await page.locator('.directory-code-view-host').evaluate((host, pixels) => { host.scrollTop += pixels }, pixels)
+  return lineAtRest(page, before)
+}
+
+/** The top line once the view does not move any more, and no longer at `before`. */
+async function lineAtRest(page: Page, before?: TopLine): Promise<TopLine> {
   let line: TopLine | null = null
   await expect.poll(async () => {
     await waitForFrames(page)
