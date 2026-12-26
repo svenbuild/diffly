@@ -1316,6 +1316,20 @@
     layoutAroundFile(view, anchor)
   }
 
+  // Scroll positions are rounded to device pixels, so a file at the top can be off by a fraction.
+  function filesInView(view: CodeView<DifflyCommentAnnotation>) {
+    const scrollTop = view.getScrollTop()
+    return view.getRenderedItems()
+      .map(({ id, instance }) => ({
+        type: 'item' as const,
+        id,
+        viewportOffset: view.getTopForItem(id)! - scrollTop,
+        height: instance.getVirtualizedHeight(),
+      }))
+      .filter(({ viewportOffset, height }) =>
+        viewportOffset + height > 1 && viewportOffset < (host?.clientHeight ?? 0))
+  }
+
   // Pierre anchors the scroll position on a line or on a file that survives the
   // update. If its choice is a changed placeholder, Pierre takes a later file instead
   // and scrolls the changed one out of the view.
@@ -1329,16 +1343,7 @@
     // The very top stays the top, and a pending scroll target decides on its own.
     if (scrollTop <= 0 || view['pendingScrollTarget']) return null
 
-    // Scroll positions are rounded to device pixels, so a file at the top can be off by a fraction.
-    const inView = view.getRenderedItems()
-      .map(({ id, instance }) => ({
-        type: 'item',
-        id,
-        viewportOffset: view.getTopForItem(id)! - scrollTop,
-        height: instance.getVirtualizedHeight(),
-      }))
-      .filter(({ viewportOffset, height }) =>
-        viewportOffset + height > 1 && viewportOffset < (host?.clientHeight ?? 0))
+    const inView = filesInView(view)
     const held = inView.find(({ id }) => id === heldPath)
     if (held) return held
     if (!changedPlaceholders.has(view['getScrollAnchor'](scrollTop)?.id)) return null
@@ -1568,7 +1573,8 @@
       !collapsedChanged &&
       !annotationsChanged &&
       !diffRenderPathsChanged &&
-      changedEntryRevision !== lastChangedEntryRevision &&
+      // The paths of a skipped revision are gone, so all files are looked at then.
+      changedEntryRevision === lastChangedEntryRevision + 1 &&
       changedEntryPaths.length > 0
 
     if (!codeView) {
@@ -1675,7 +1681,8 @@
 
   function rememberPositionBeforeRefresh(view: CodeView<DifflyCommentAnnotation>) {
     syncUserScroll(view)
-    let anchor: ScrollAnchor | undefined = positionToRestore?.anchor ?? view['getScrollAnchor'](view.getScrollTop())
+    let anchor: ScrollAnchor | undefined = positionToRestore?.anchor ??
+      filesInView(view).find(({ id }) => id === heldPath) ?? view['getScrollAnchor'](view.getScrollTop())
     if (!anchor) return
     const previous = [...entryByPath.values()].map(({ entry }) => entry)
     const path = entryAfterRefresh(previous, entries.map(({ entry }) => entry), anchor.id)?.relativePath
@@ -1703,6 +1710,10 @@
 
     const rendered = view.getRenderedItems().find(({ id }) => id === anchor.id)
     if (!rendered?.instance.getVirtualizedHeight() || view['pendingScrollTarget']) {
+      // Placeholders are shorter or longer than the diffs before, so the file can be far away.
+      if (!rendered && !view['pendingScrollTarget'] && view.getItem(anchor.id)) {
+        view.scrollTo({ type: 'item', id: anchor.id, align: 'start', behavior: 'instant' })
+      }
       if (framesLeft > 0) positionRestoreFrame = window.requestAnimationFrame(() => restorePosition(framesLeft - 1))
       return
     }

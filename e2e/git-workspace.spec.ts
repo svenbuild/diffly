@@ -5,7 +5,7 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
-import { electronArgs, reloadAndWait, setHeight } from './app'
+import { electronArgs, expectNoWriteWhileReloading, reloadAndWait, setHeight } from './app'
 import { clickChange, expectFileStart, expectTopLine, holdHighlighting, holdRefresh, leaveEditBeforeRefresh, leaveEditWithoutRefresh, scrollInto, topLine } from './top-line'
 import { distanceFromMiddle, expectInMiddle, search, searchResults } from './search'
 
@@ -128,6 +128,45 @@ for (const [scope, operation] of [['Unstaged', 'Discard'], ['Unstaged', 'Stage']
     expect(await isApplied('second change')).toBe(false)
   })
 }
+
+test('reads the Git list once per Stage and Undo, also when Undo follows at once', async () => {
+  await writeFile(join(root, 'file.txt'), 'base\n')
+  await git(['add', '.'])
+  await git(['commit', '-m', 'base'])
+  await writeFile(join(root, 'file.txt'), 'changed\n')
+  const staged = async () => (await git(['diff', '--cached', '--name-only'])).stdout.trim()
+
+  await launchGitWorkspace()
+  await page.getByRole('button', { name: 'Review', exact: true }).click()
+  const stage = page.getByRole('button', { name: 'Stage change', exact: true })
+  await expect(stage).toBeVisible()
+  await app.evaluate(() => {
+    const processes = process.mainModule!.require('node:child_process') as typeof import('node:child_process')
+    const { spawn } = processes
+    Object.assign(globalThis, { listReads: 0 })
+    processes.spawn = ((command: string, args: string[], options: object) => {
+      if (args.includes('status')) (globalThis as unknown as { listReads: number }).listReads += 1
+      return spawn(command, args, options)
+    }) as typeof spawn
+  })
+  const listReads = () => app.evaluate(() => (globalThis as unknown as { listReads: number }).listReads)
+
+  const refresh = await holdRefresh(app)
+  await stage.click()
+  await expect.poll(refresh.waiting).toBe(1)
+  expect(await listReads()).toBe(1)
+  expect(await staged()).toBe('file.txt')
+
+  // The window has not shown the staged change yet.
+  await page.getByRole('button', { name: 'Undo last change', exact: true }).click()
+  await expect.poll(refresh.waiting).toBe(2)
+  expect(await listReads()).toBe(2)
+  expect(await staged()).toBe('')
+  await refresh.release('refresh')
+  await expect(page.getByRole('button', { name: 'Undo last change', exact: true })).toHaveCount(0)
+  await expect(stage).toBeEnabled()
+  await expect(page.getByRole('button', { name: 'Unstage change', exact: true })).toHaveCount(0)
+})
 
 for (const opened of ['after', 'during'] as const) test(`refreshes the buttons when Review opens ${opened} the refresh of an undone change`, async () => {
   const names = ['first.txt', 'second.txt']
@@ -406,6 +445,30 @@ test('ends loading after a reload with the editor open and keeps unsaved text', 
   expect(await selectedPath()).toBe('c.txt')
   await expect(text).toContainText('unsaved ')
   expect(await readFile(join(root, 'c.txt'), 'utf8')).toContain('unsaved ')
+})
+
+test('writes nothing with Enter on Discard or Replace All while a Git compare reloads', async () => {
+  await writeFile(join(root, 'a.txt'), 'base\n')
+  await git(['add', '.'])
+  await git(['commit', '-m', 'base'])
+  await writeFile(join(root, 'a.txt'), 'changed\n')
+  await launchGitWorkspace()
+  const before = await readFile(join(root, 'a.txt'), 'utf8')
+  await page.getByRole('group', { name: 'Git scope' }).getByRole('button', { name: /^Unstaged/ }).click()
+  await page.getByRole('button', { name: 'Review', exact: true }).click()
+  const change = page.locator('.diffly-hunk-actions').first()
+  await change.getByRole('button', { name: 'Discard change', exact: true }).click()
+  const first = await holdBack('diffly:createDiffSession')
+  await expectNoWriteWhileReloading(app, change.getByRole('button', { name: 'Confirm', exact: true }), { called: first.called, release: first })
+
+  await search(page, 'changed', 1)
+  const panel = page.getByRole('complementary', { name: 'Search entire comparison' })
+  await panel.getByRole('button', { name: 'Replace…' }).click()
+  await panel.getByPlaceholder('Replace with').fill('text')
+  await panel.getByRole('button', { name: 'Preview', exact: true }).click()
+  const second = await holdBack('diffly:createDiffSession')
+  await expectNoWriteWhileReloading(app, panel.getByRole('button', { name: /^Replace in \d+ files$/ }), { called: second.called, release: second })
+  expect(await readFile(join(root, 'a.txt'), 'utf8')).toBe(before)
 })
 
 test('accepts no text in the editor while the comparison reloads', async () => {
@@ -1438,6 +1501,25 @@ test('stays at the same line when a commit is reloaded', async () => {
   await reloadComparison()
   await expectTopLine(page, line)
   expect(await selectedPath()).toBe('second.ts')
+})
+
+for (const selected of ['file-05.txt', 'file-10.txt']) test(`keeps ${selected} when the compare is reloaded while all files are collapsed`, async () => {
+  const names = Array.from({ length: 20 }, (_, index) => `file-${String(index).padStart(2, '0')}.txt`)
+  await writeChangedFiles(names)
+  for (const name of names) await writeFile(join(root, name), Array.from({ length: 300 }, (_, line) => `${name} line ${line}\n`).join(''))
+  await launchGitWorkspace()
+  await setHeight(page, 700)
+  await selectFile(selected)
+  await expect.poll(async () => (await topLine(page))?.file).toBe(selected)
+  await page.getByRole('button', { name: 'Collapse all file diffs', exact: true }).click()
+  const header = page.locator(`.directory-code-view-host [data-diffly-entry-path="${selected}"]`)
+  await expect(header).toHaveAttribute('aria-label', 'Expand file diff')
+  await reloadComparison()
+  await expect(header).toBeInViewport()
+  await page.getByRole('button', { name: 'Expand all file diffs', exact: true }).click()
+  await expect(header).toHaveAttribute('aria-label', 'Collapse file diff')
+  await expect(header).toBeInViewport()
+  expect(await selectedPath()).toBe(selected)
 })
 
 test('keeps the selected file in view when all files are collapsed', async () => {
