@@ -1435,36 +1435,17 @@
   }
 
   function collectRenderedEntryPaths(view: CodeView<DifflyCommentAnnotation>) {
-    const paths: string[] = []
-    const seenPaths = new Set<string>()
-    const addPath = (path: string | undefined) => {
-      if (!path || seenPaths.has(path)) {
-        return
-      }
-
-      seenPaths.add(path)
-      paths.push(path)
-    }
-
-    const hostRect = host?.getBoundingClientRect()
-    const visiblePaddingPx = 16
-    for (const item of view.getRenderedItems()) {
-      if (!hostRect) {
-        addPath(item.id)
-        continue
-      }
-
-      const itemRect = item.element.getBoundingClientRect()
-      if (
-        itemRect.bottom >= hostRect.top - visiblePaddingPx &&
-        itemRect.top <= hostRect.bottom + visiblePaddingPx
-      ) {
-        addPath(item.id)
-      }
-    }
-
+    // Not measured in the page: after a jump the library knows the new places before the files are
+    // moved there, and nothing tells when that is done.
+    const paths = filesInView(view).map(({ id }) => id)
     if (paths.length > 0 || !host) {
       return paths
+    }
+
+    const addPath = (path: string | undefined) => {
+      if (path && !paths.includes(path)) {
+        paths.push(path)
+      }
     }
 
     host

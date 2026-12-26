@@ -2049,6 +2049,20 @@ for (const height of [600, 1400]) test(`reloads a folder compare at the same lin
   await expect(row('file-3.txt')).toHaveAttribute('aria-selected', 'true')
 })
 
+test('shows the diff of a selected file although the page has not moved it into the view yet', async () => {
+  await launchLongFiles()
+  await setHeight(page, 1400)
+  const row = (name: string) => page.locator(`.directory-tree-host button[data-item-path="${name}"]`)
+  await row('file-3.txt').click()
+  await expectFileStart(page, 'file-3.txt')
+  // On a slow computer the library does this one step after it has jumped to a file.
+  const files = page.locator('.directory-code-view-host diffs-container').first().locator('..')
+  await files.evaluate((element) => { element.style.translate = '0 2000px' })
+  await row('file-4.txt').click()
+  const file = page.locator('diffs-container:not([data-diffly-placeholder])', { has: page.locator('[data-diffly-entry-path="file-4.txt"]') })
+  await expect(file.getByText('file-4.txt line 3', { exact: true }).first()).toBeAttached()
+})
+
 test('goes on with the next file when the only change of one was copied', async () => {
   await launchLongFiles(500)
   await page.getByRole('button', { name: 'Review', exact: true }).click()
