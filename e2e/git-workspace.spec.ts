@@ -878,14 +878,14 @@ test('keeps a comment beside its line when another program changes the file', as
   await (await openCommentForm(page.locator('[data-column-number="40"]').last())).fill('typed at line 40')
 
   const top = Array.from({ length: 12 }, (_, index) => `top ${index}`)
-  await writeFile(join(root, 'file.txt'), [...top, ...lines].join('\n'))
+  await writeUnlocked(join(root, 'file.txt'), [...top, ...lines].join('\n'))
   await reloadComparison()
   await expect(input).toHaveValue('typed at line 40')
   await expect(notice).toBeEmpty()
   await expect.poll(() => lineAbove(page)).toContain('changed 40')
 
   // The line itself changes too, so nobody knows whether the comment still fits.
-  await writeFile(join(root, 'file.txt'), [...top, ...lines].join('\n').replace('changed 40', 'changed again'))
+  await writeUnlocked(join(root, 'file.txt'), [...top, ...lines].join('\n').replace('changed 40', 'changed again'))
   await reloadComparison()
   await expect(notice).toContainText('It was for line 40: “changed 40”')
   await expect(input).toHaveValue('typed at line 40')
@@ -1854,6 +1854,9 @@ async function openReviewAtLine40() {
   await page.getByRole('button', { name: 'Review', exact: true }).click()
   return lines
 }
+
+/** On Windows a file cannot be written for a moment while Git reads it. */
+const writeUnlocked = (path: string, text: string) => expect(() => writeFile(path, text)).toPass({ timeout: 5000 })
 
 async function writeChangedFiles(names: string[]) {
   for (const name of names) await writeFile(join(root, name), `base ${name}\n`)
