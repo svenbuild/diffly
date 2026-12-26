@@ -34,7 +34,7 @@ export async function scrollInto(page: Page, pixels: number): Promise<TopLine> {
 }
 
 /** The top line once the view does not move any more, and no longer at `before`. */
-async function lineAtRest(page: Page, before?: TopLine): Promise<TopLine> {
+export async function lineAtRest(page: Page, before?: TopLine): Promise<TopLine> {
   let line: TopLine | null = null
   await expect.poll(async () => {
     await waitForFrames(page)

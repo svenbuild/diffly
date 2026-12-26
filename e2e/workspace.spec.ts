@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, readdir, readFile, rename, rm, writeFile } from 'node:f
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { crashApp, electronArgs, expectNoWriteWhileReloading, openCommentForm, reloadAndWait, setHeight } from './app'
-import { clickChange, expectFileStart, expectTopLine, holdHighlighting, leaveEditBeforeRefresh, leaveEditWithoutRefresh, rightNumber, saveLineAbove, scrollInto, topLine } from './top-line'
+import { clickChange, expectFileStart, expectTopLine, holdHighlighting, leaveEditBeforeRefresh, leaveEditWithoutRefresh, lineAtRest, rightNumber, saveLineAbove, scrollInto, topLine } from './top-line'
 import { commentedVersions, expectCommentsAtSeenLines } from './comment-line'
 import { distanceFromMiddle, expectInMiddle, search, searchResults } from './search'
 
@@ -1835,9 +1835,10 @@ test('goes back to the start of the marked file when it is clicked in the tree',
   const row = (path: string) => page.locator(`.directory-tree-host button[data-item-path="${path}"]`)
   const marked = row('file-1.txt')
   const scrollOn = async () => {
-    const line = await scrollInto(page, 12000)
-    expect(line.file).not.toBe('file-1.txt')
-    return line
+    const { text } = await scrollInto(page, 12000)
+    // Right after a scroll the page can still have the files at their old places.
+    await expect.poll(async () => (await topLine(page))?.file, { message: `Went on to "${text}" first` }).not.toBe('file-1.txt')
+    return lineAtRest(page)
   }
   await marked.click()
   await expectFileStart(page, 'file-1.txt')
