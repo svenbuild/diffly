@@ -63,6 +63,7 @@
   import type { CompareSourceKind } from '../actions/compare-actions'
   import { resolveDiffWorkerPoolSize } from './diff-concurrency'
   import { installFastLineDiff } from './fast-line-diff'
+  import { revealDiffLine } from './reveal-line'
   import { buildLargeFileCss, createLargeFileDiff, isLargeFile } from './large-file-view'
   import {
     reviewActionsForSource,
@@ -246,6 +247,18 @@
     const key = `${reviewSessionId}:${reviewEntryId}:${textKey()}`
     reviewHydrationKey = key
     void hydrateReviewAnnotations(key)
+  }
+
+  function handleLineNavigation(event: Event) {
+    const { entryId, side, lineNumber } = (event as CustomEvent<{ entryId: string; side: 'deletions' | 'additions'; lineNumber: number }>).detail
+    if (!host || !fileDiff || entryId !== reviewEntryId) return
+    revealDiffLine(fileDiff, side, lineNumber)
+    largeFile?.drawLine(lineNumber, side)
+    const index = fileDiff.getLineIndex(lineNumber, side)
+    const row = host.querySelector('diffs-container')?.shadowRoot?.querySelector(`[data-line][data-line-index="${index}"]`)
+    if (!row) return
+    const { top, height } = row.getBoundingClientRect()
+    host.scrollTop += top - host.getBoundingClientRect().top - (host.clientHeight - height) / 2
   }
 
   function applyCollapsedState() {
@@ -719,7 +732,11 @@
 
   onMount(() => {
     window.addEventListener('diffly:review-changed', handleReviewChanged)
-    return () => window.removeEventListener('diffly:review-changed', handleReviewChanged)
+    window.addEventListener('diffly:scroll-to-diff-line', handleLineNavigation)
+    return () => {
+      window.removeEventListener('diffly:review-changed', handleReviewChanged)
+      window.removeEventListener('diffly:scroll-to-diff-line', handleLineNavigation)
+    }
   })
 
   $: host, text, leftLabel, rightLabel, viewerSettings, appearanceSettings, resolvedThemeMode, viewMode, collapsed, commentAnnotations, void renderDiff()

@@ -1376,11 +1376,7 @@ test('copies just one visible block when nearby changes share a patch hunk', asy
 test('keeps the change buttons of two compared files after one change was copied', async () => {
   await writeFile(join(left, 'app.ts'), 'context\nold first\nunchanged\nold second\ntail\n')
   await writeFile(join(right, 'app.ts'), 'context\nnew first\nunchanged\nnew second\ntail\n')
-  await page.getByRole('button', { name: 'Back', exact: true }).click()
-  for (const side of ['Left', 'Right']) {
-    await page.getByRole('listbox', { name: new RegExp(`^${side} folder entries`) }).getByRole('button', { name: /app.ts/ }).click()
-  }
-  await page.getByRole('button', { name: 'Compare', exact: true }).click()
+  await compareFilesAfterFolders()
   await page.getByRole('button', { name: 'Review', exact: true }).click()
   const changes = page.locator('.diffly-hunk-actions')
   await expect(changes).toHaveCount(2)
@@ -1787,6 +1783,40 @@ for (const [action, moveOn] of [
   expect(Number((await topLine(page))?.text?.match(/line (\d+)/)?.[1] ?? 0)).toBeLessThan(50)
 })
 
+for (const length of [500, 3000]) test(`shows the search results of two compared files with ${length} lines`, async () => {
+  const lines = Array.from({ length }, (_, line) => `value ${line}.`)
+  const changed = lines.map((line, index) => index % 100 === 50 ? `${line} new` : line)
+  await writeFile(join(left, 'app.ts'), `${lines.join('\n')}\n`)
+  await writeFile(join(right, 'app.ts'), `${'added\n'.repeat(12)}${changed.join('\n')}\n`)
+  const highlighting = await holdHighlighting(page)
+  await highlighting.hold()
+  // The folder compare leaves its list of files behind.
+  await compareFilesAfterFolders()
+  await expect(page.locator('.pierre-diff-host [data-line]').first()).toBeVisible()
+
+  const show = async (unified: boolean) => {
+    for (const [line, end, count] of [[450, ' new', 1], [350, '', 2], [210, '', 2], [length - 2, '', 2]] as const) {
+      const text = `value ${line}.${end}`
+      await search(page, text, count)
+      if (line === 350) {
+        await searchResults(page).filter({ hasText: ':351' }).click()
+        await expectInMiddle(page, text, 351)
+      } else for (const number of count === 1 ? [line + 13] : [line + 1, line + 13]) {
+        await searchResults(page).filter({ hasText: `:${number}` }).click()
+        await expectInMiddle(page, text, unified ? undefined : number)
+      }
+    }
+  }
+  for (const height of [600, 1400]) {
+    await setHeight(page, height)
+    await show(false)
+  }
+  await expect(page.locator('.pierre-diff-host [data-line] [style]')).toHaveCount(0)
+  await page.locator('.view-mode-button').click()
+  await expect(page.locator('.pierre-diff-host code[data-unified]')).toBeVisible()
+  await show(true)
+})
+
 /** Compares folders with files that are much longer than the view. */
 async function launchLongFiles(linesPerChange = 10, addedLines = 0) {
   await page.evaluate(() => window.diffly.workspaceLifecycle.respondToClose(true)).catch(() => undefined)
@@ -1820,7 +1850,16 @@ async function openCommentForm(lineNumber: Locator) {
   return commentInput
 }
 
-/** Leaves the folder comparison and compares both versions of app.ts. */
+/** Goes back from the folder comparison and picks both versions of app.ts. */
+async function compareFilesAfterFolders() {
+  await page.getByRole('button', { name: 'Back', exact: true }).click()
+  for (const side of ['Left', 'Right']) {
+    await page.getByRole('listbox', { name: new RegExp(`^${side} folder entries`) }).getByRole('button', { name: /app.ts/ }).click()
+  }
+  await page.getByRole('button', { name: 'Compare', exact: true }).click()
+}
+
+/** Reloads the page without the folder comparison and compares both versions of app.ts. */
 async function openFileComparison() {
   const pane = (folder: string) => ({
     currentPath: folder, history: [folder], historyIndex: 0,

@@ -590,6 +590,13 @@ export function createLargeFileDiff<LAnnotation>(
     },
     /** For a change that shows or hides rows inside the diff. */
     forgetMeasuredHeights,
+    /** Goes near a line and draws its row at once, also when it has just been unfolded. */
+    drawLine(lineNumber: number, side: 'deletions' | 'additions') {
+      virtualizer['computeRenderRangeAndEmit']()
+      host.scrollTop = fileDiff.getLinePosition(lineNumber, side)?.top ?? host.scrollTop
+      virtualizer.markDOMDirty()
+      virtualizer['computeRenderRangeAndEmit']()
+    },
     dispose() {
       releaseSelection()
       fileDiff.cleanUp()

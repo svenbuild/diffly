@@ -415,7 +415,7 @@
         match.startColumn,
         match.endColumn,
       )
-    } else if (exact || directoryEntries.length === 0) {
+    } else if (exact || mode === 'file') {
       window.dispatchEvent(new CustomEvent('diffly:scroll-to-diff-line', {
         detail: { entryId: match.entryId, side: match.side === 'left' ? 'deletions' : 'additions', lineNumber: match.lineNumber },
       }))
