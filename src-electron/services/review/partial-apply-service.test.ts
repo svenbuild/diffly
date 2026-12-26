@@ -275,6 +275,43 @@ describe('PartialApplyService integration', () => {
     expect(await staged()).toBe(lines('one', 'two'))
   })
 
+  it.each(['stage', 'unstage'] as const)('never changes another place when old buttons %s before the list is read again', async (operation) => {
+    // The same lines again and again, so that an old change also fits in other places.
+    const base = Array.from({ length: 60 }, (_, index) => ['a', 'b', 'c'][index % 3]!)
+    const text = (list: string[]) => `${list.join('\n')}\n`
+    await commitFile('file.txt', text(base))
+    const added = base.toSpliced(1, 0, 'new 1', 'new 2', 'new 3')
+    await writeFile(join(root, 'file.txt'), text(added.with(43, 'last')))
+    if (operation === 'unstage') await runGit(root, ['add', '--', 'file.txt'])
+    const { service, id, entryId, undo } = await openWorkingTree('file.txt', operation === 'stage' ? 'unstaged' : 'staged')
+    const index = async () => (await runGit(root, ['show', ':file.txt'])).stdout
+    const [first, last] = await service.listHunks(id, entryId)
+    const click = async (hunk: typeof first) => {
+      const { revision } = await sessions!.openDocument({ kind: operation === 'stage' ? 'gitWorktree' : 'gitIndex', sessionId: id, entryId })
+      await service.apply({
+        sessionId: id, entryId, operation, selections: [{ fingerprint: hunk!.fingerprint }], leftRevision: null, rightRevision: revision,
+      })
+    }
+    const before = await index()
+
+    await click(first)
+    const after = await index()
+    expect(after).toBe(text(operation === 'stage' ? added : base.with(40, 'last')))
+    await expect(click(first)).rejects.toThrow('PATCH_DOES_NOT_APPLY')
+    await expect(click(last)).rejects.toThrow('PATCH_DOES_NOT_APPLY')
+    expect(await index()).toBe(after)
+    await undo()
+    expect(await index()).toBe(before)
+
+    // All changes are gone from the comparison now, but its old button is clicked once more.
+    await click(first)
+    await click((await service.listHunks(id, entryId))[0])
+    const done = await index()
+    await expect(click(last)).rejects.toThrow('PATCH_DOES_NOT_APPLY')
+    await expect(click(first)).rejects.toThrow('PATCH_DOES_NOT_APPLY')
+    expect(await index()).toBe(done)
+  })
+
   it('does not wait for a comparison that hangs', async () => {
     await writeFile(join(root, 'new.txt'), 'one\n')
     const { apply, undo, service } = await openWorkingTree('new.txt', 'untracked')
@@ -355,7 +392,7 @@ describe('PartialApplyService integration', () => {
     expect(await readFile(path, 'utf8')).toBe('newer\n')
   })
 
-  it('reports a written change and its undo as done although the refresh after it fails', async () => {
+  it('leaves it to the window to read the list again after a change and its undo', async () => {
     const path = join(root, 'file.txt')
     await writeFile(path, 'base\n')
     await runGit(root, ['add', '--', 'file.txt'])
@@ -370,7 +407,7 @@ describe('PartialApplyService integration', () => {
     const service = new PartialApplyService(sessions, new OperationJournal(join(root, '.git', 'journal')))
     const [hunk] = await service.listHunks(sessionId, entryId)
     const { revision } = await sessions.openDocument({ kind: 'gitWorktree', sessionId, entryId })
-    vi.spyOn(sessions, 'refresh').mockRejectedValue(new Error('Git is busy'))
+    const refresh = vi.spyOn(sessions, 'refresh')
 
     await service.apply({
       sessionId, entryId, operation: 'discard', selections: [{ fingerprint: hunk!.fingerprint }],
@@ -379,6 +416,7 @@ describe('PartialApplyService integration', () => {
     expect(await readFile(path, 'utf8')).toBe('base\n')
     await service.undoLast(sessionId)
     expect(await readFile(path, 'utf8')).toBe('changed\n')
+    expect(refresh).not.toHaveBeenCalled()
   })
 
   it('stages and discards an untracked file and undoes both', async () => {

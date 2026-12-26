@@ -1494,6 +1494,19 @@ test('says so when a comment changed elsewhere after its edit was started', asyn
   await expect(comment).toHaveCount(0)
 })
 
+for (const comparison of ['folder', 'file'] as const) test(`shows a copied change and its Undo in a ${comparison} comparison`, async () => {
+  if (comparison === 'file') await openFileComparison()
+  await page.getByRole('button', { name: 'Review', exact: true }).click()
+  const changes = page.locator('.diffly-hunk-actions')
+  await page.getByRole('button', { name: 'Copy left → right', exact: true }).click()
+  await page.getByRole('button', { name: 'Confirm', exact: true }).click()
+  await expect(changes).toHaveCount(0)
+  expect(await readFile(join(right, 'app.ts'), 'utf8')).toContain('old')
+  await page.getByRole('button', { name: 'Undo last change', exact: true }).click()
+  await expect(changes).toHaveCount(1)
+  expect(await readFile(join(right, 'app.ts'), 'utf8')).toContain('new')
+})
+
 test('copies just one visible block when nearby changes share a patch hunk', async () => {
   await writeFile(join(left, 'app.ts'), 'context\nold first\nunchanged\nold second\ntail\n')
   await writeFile(join(right, 'app.ts'), 'context\nnew first\nunchanged\nnew second\ntail\n')
