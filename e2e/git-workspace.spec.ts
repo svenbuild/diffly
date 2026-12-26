@@ -937,16 +937,196 @@ test('shows only the changed line in the editor when Git converts line endings',
   await expect(editor.locator('[data-content] [data-line-type="change-deletion"]')).toHaveCount(1)
 })
 
+test('shows an accepted change of a long file while its colors are still on their way', async () => {
+  const { ours, theirs } = await openLongConflict()
+  const viewer = page.locator('.merge-conflict-viewer')
+  const lines = viewer.locator('[data-content] > [data-line]')
+  const accept = (side: string) => viewer.getByRole('button', { name: `Accept ${side} change`, exact: true }).first()
+  const colored = lines.filter({ hasText: 'const value99 =' }).locator('[style]')
+  await expect(lines.filter({ hasText: 'const value99 =' })).toBeVisible()
+  await waitForHeldColors()
+  await expect(colored).toHaveCount(0)
+  await releaseColors()
+  await expect(colored).not.toHaveCount(0)
+
+  await accept('current').click()
+  await expect(viewer.getByText('1 of 2 conflicts resolved')).toBeVisible()
+  await expect(lines.filter({ hasText: 'theirs(100)' })).toHaveCount(0)
+  await expect(lines.filter({ hasText: 'ours(100)' })).toBeVisible()
+  await waitForHeldColors()
+  // Known lines keep their colors meanwhile.
+  await expect(colored).not.toHaveCount(0)
+
+  // The answer for the first click comes after the second one.
+  await accept('incoming').click()
+  await expect(viewer.getByText('2 of 2 conflicts resolved')).toBeVisible()
+  await waitForHeldColors(2)
+  await expectNeverShown(['<<<<<<<', 'ours(2900)'], async () => {
+    await releaseColors()
+    await page.waitForTimeout(500)
+  })
+  await expect(lines.filter({ hasText: 'theirs(2900)' }).locator('[style]')).not.toHaveCount(0)
+
+  // Reset brings both conflicts back, with the colors that are known.
+  await viewer.getByRole('button', { name: 'Reset', exact: true }).click()
+  await expect(viewer.getByText('0 of 2 conflicts resolved')).toBeVisible()
+  await expect(lines.filter({ hasText: /ours\(100\)|theirs\(100\)/ })).toHaveCount(2)
+  await expect(lines.filter({ hasText: 'ours(100)' }).locator('[style]')).not.toHaveCount(0)
+
+  await accept('current').click()
+  await accept('incoming').click()
+  await viewer.getByRole('button', { name: 'Resolve & Stage', exact: true }).click()
+  await expect.poll(unmergedFiles).toEqual(['b.ts'])
+  expect(await readFile(join(root, 'a.ts'), 'utf8')).toBe(
+    [...ours.slice(0, 2000), ...theirs.slice(2000)].join('\n'))
+})
+
+test('ignores late colors of a conflict that was left, and takes new ones after a theme switch', async () => {
+  await openLongConflict()
+  const viewer = page.locator('.merge-conflict-viewer')
+  const styles = () => viewer.locator('[data-content] > [data-line]').first().locator('[style]')
+    .evaluateAll((spans) => spans.map((span) => (span as HTMLElement).style.cssText))
+  await waitForHeldColors()
+  await selectFile('b.ts')
+  await expect(viewer.locator('header strong')).toHaveText('b.ts')
+  await expect(viewer.getByText('ours(100) // b.ts')).toBeVisible()
+  await waitForHeldColors(2)
+  await expectNeverShown(['// a.ts'], async () => {
+    await releaseColors()
+    await expect.poll(styles).not.toEqual([])
+  })
+  const before = await styles()
+
+  await page.getByRole('button', { name: 'Settings', exact: true }).click()
+  await page.getByRole('button', { name: 'Appearance', exact: true }).click()
+  await page.locator('.t3-theme-circle-button[aria-label$="for dark mode"][aria-pressed="false"]').first().click()
+  await page.getByRole('button', { name: 'Close settings', exact: true }).click()
+  await expect(viewer.getByText('ours(100) // b.ts')).toBeVisible()
+  // The preview in the settings has asked for colors as well.
+  await page.evaluate(() => { (window as unknown as { heldColors: unknown[] }).heldColors.length = 0 })
+  await viewer.getByRole('button', { name: 'Reset', exact: true }).click()
+  await waitForHeldColors()
+  await expect(viewer.getByText('ours(100) // b.ts')).toBeVisible()
+  // The colors of the old theme are not used again.
+  expect(await styles()).toEqual([])
+  await releaseColors()
+  await expect.poll(styles).not.toEqual([])
+  expect(await styles()).not.toEqual(before)
+})
+
+for (const failure of ['cannot be loaded', 'breaks'] as const) {
+  test(`resolves a long conflict as plain text when the worker for the colors ${failure}`, async () => {
+    const { ours, theirs } = await openLongConflict(failure)
+    const viewer = page.locator('.merge-conflict-viewer')
+    const incoming = viewer.getByRole('button', { name: 'Accept incoming change', exact: true })
+    await expect(viewer.getByText('theirs(100)')).toBeVisible()
+    await expect(incoming).toHaveCount(2)
+    if (failure === 'breaks') {
+      await waitForHeldColors()
+      const failed = page.waitForEvent('console', (message) => /broken on purpose/.test(message.text()))
+      await releaseColors()
+      await failed
+    }
+    await incoming.first().click()
+    await expect(viewer.getByText('ours(100)')).toHaveCount(0)
+    await expect(viewer.getByText('theirs(100)')).toBeVisible()
+    await expect(incoming).toHaveCount(1)
+    await viewer.getByRole('button', { name: 'Accept current change', exact: true }).click()
+    await viewer.getByRole('button', { name: 'Resolve & Stage', exact: true }).click()
+    await expect.poll(unmergedFiles).toEqual(['b.ts'])
+    expect(await readFile(join(root, 'a.ts'), 'utf8')).toBe(
+      [...theirs.slice(0, 2000), ...ours.slice(2000)].join('\n'))
+  })
+}
+
+test('keeps CRLF and a missing last line end when a long conflict is resolved', async () => {
+  const { base, ours, theirs } = await openLongConflict('arrives', '\r\n')
+  const viewer = page.locator('.merge-conflict-viewer')
+  await viewer.getByRole('button', { name: 'Accept both', exact: true }).first().click()
+  await waitForHeldColors()
+  await releaseColors()
+  await viewer.getByRole('button', { name: 'Accept current change', exact: true }).click()
+  await viewer.getByRole('button', { name: 'Resolve & Stage', exact: true }).click()
+  await expect.poll(unmergedFiles).toEqual(['b.ts'])
+  expect(await readFile(join(root, 'a.ts'), 'utf8')).toBe(
+    [...ours.slice(0, 100), theirs[99], ...base.slice(100, 2000), ...ours.slice(2000)].join('\r\n'))
+})
+
+/**
+ * Opens a.ts, 3,000 lines with a conflict in the lines 100 and 2900. b.ts has one as well. The colors
+ * from the worker wait for `releaseColors`.
+ */
+async function openLongConflict(outcome: 'arrives' | 'breaks' | 'cannot be loaded' = 'arrives', lineEnd = '\n') {
+  const content = (name: string, side?: string) => Array.from({ length: 3000 }, (_, index) =>
+    `const value${index + 1} = ${side && (index === 99 || index === 2899) ? side : 'call'}(${index + 1}) // ${name}`)
+  const names = ['a.ts', 'b.ts']
+  const write = async (side?: string) => {
+    for (const name of names) await writeFile(join(root, name), content(name, side).join(lineEnd))
+  }
+  await git(['config', 'core.autocrlf', 'false'])
+  await createConflictFrom(write)
+  await launchGitWorkspace()
+  await selectFile('a.ts')
+  // Only the workers of the conflict view start after this.
+  await page.evaluate((outcome) => {
+    const answers: (() => void)[] = []
+    const Original = window.Worker
+    Object.assign(window, { heldColors: answers })
+    window.Worker = class extends Original {
+      constructor(url: string | URL, options?: WorkerOptions) {
+        super(outcome === 'cannot be loaded' ? 'missing-worker.js' : url, options)
+      }
+      override addEventListener(type: string, listener: EventListenerOrEventListenerObject) {
+        super.addEventListener(type, (event) => {
+          const answer = () => (listener as EventListener)(event)
+          if (type !== 'message' || (event as MessageEvent<{ requestType: string }>).data.requestType !== 'diff') answer()
+          else if (outcome === 'arrives') answers.push(answer)
+          else answers.push(() => { this.dispatchEvent(new ErrorEvent('error', { message: 'broken on purpose' })) })
+        })
+      }
+    }
+  }, outcome)
+  await page.getByRole('button', { name: 'Resolve', exact: true }).click()
+  await expect(page.locator('.merge-conflict-viewer').getByText('0 of 2 conflicts resolved')).toBeVisible()
+  return { base: content('a.ts'), ours: content('a.ts', 'ours'), theirs: content('a.ts', 'theirs') }
+}
+
+const waitForHeldColors = (count = 1) => page.waitForFunction(
+  (count) => (window as unknown as { heldColors: unknown[] }).heldColors.length >= count, count)
+
+const releaseColors = () => page.evaluate(() =>
+  (window as unknown as { heldColors: (() => void)[] }).heldColors.splice(0).forEach((answer) => answer()))
+
+/** Looks after every change of the conflict view, so that nothing can flash up in between. */
+async function expectNeverShown(texts: string[], action: () => Promise<unknown>) {
+  await page.evaluate((texts) => {
+    const root = document.querySelector('.merge-conflict-host diffs-container')!.shadowRoot!
+    const seen = new Set<string>()
+    const look = () => { for (const text of texts) if (root.textContent!.includes(text)) seen.add(text) }
+    look()
+    new MutationObserver(look).observe(root, { childList: true, subtree: true, characterData: true })
+    Object.assign(window, { seenTexts: seen })
+  }, texts)
+  await action()
+  expect(await page.evaluate(() => [...(window as unknown as { seenTexts: Set<string> }).seenTexts])).toEqual([])
+}
+
 async function createConflict(...paths: string[]) {
-  for (const path of paths) await writeFile(path, 'base\n')
+  await createConflictFrom(async (side) => {
+    for (const path of paths) await writeFile(path, side === 'ours' ? 'current\n' : side === 'theirs' ? 'incoming\n' : 'base\n')
+  })
+}
+
+async function createConflictFrom(write: (side?: 'ours' | 'theirs') => Promise<void>) {
+  await write()
   await git(['add', '.'])
   await git(['commit', '-m', 'base'])
   const mainBranch = (await git(['branch', '--show-current'])).stdout.trim()
   await git(['checkout', '-b', 'incoming'])
-  for (const path of paths) await writeFile(path, 'incoming\n')
+  await write('theirs')
   await git(['commit', '-am', 'incoming'])
   await git(['checkout', mainBranch])
-  for (const path of paths) await writeFile(path, 'current\n')
+  await write('ours')
   await git(['commit', '-am', 'current'])
   await git(['merge', 'incoming'], true)
 }

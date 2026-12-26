@@ -19,6 +19,7 @@ let workerFailed = false
 
 type Code = RenderDiffResult['result']['code']
 type Row = Code['additionLines'][number]
+type Children = Extract<Row, { type: 'element' }>['children']
 
 /** The private parts of the library's renderer that this file needs. */
 interface HunksRenderer {
@@ -38,8 +39,8 @@ type SelectionEnds = Pick<Selection, 'anchorNode' | 'anchorOffset' | 'focusNode'
 class WorkerTimeout extends Error {}
 
 /**
- * Colors the diff in the editor in a worker. The editor shows the file as plain text
- * meanwhile, so that the window never waits for the colors.
+ * Colors the diff in the editor or in the conflict view in a worker. The view shows the file
+ * as plain text meanwhile, so that the window never waits for the colors.
  */
 export function createEditorColors() {
   let stopWorker: (cause: unknown) => void = () => {}
@@ -50,6 +51,9 @@ export function createEditorColors() {
   let quietFrames = 0
   // The selection of the browser that was only put back into the new rows.
   let restored: SelectionEnds | null = null
+  // What the conflict view knows of its file, by the text of the line.
+  const knownColors = new Map<string, Children>()
+  let knownFor = ''
 
   const listeners = new AbortController()
   const listen = <Type extends keyof WindowEventMap>(types: Type[], listener: (event: WindowEventMap[Type]) => void) => {
@@ -115,6 +119,26 @@ export function createEditorColors() {
     }
   }
 
+  function rememberColors(diff: FileDiffMetadata, { deletionLines, additionLines }: Code) {
+    const remember = (lines: string[], rows: Row[]) => rows.forEach((row, index) => {
+      if (row.type === 'element') knownColors.set(lines[index]!, row.children)
+    })
+    remember(diff.deletionLines, deletionLines)
+    remember(diff.additionLines, additionLines)
+  }
+
+  function reuseColors(diff: FileDiffMetadata, { result: { code }, options }: RenderDiffResult) {
+    const key = JSON.stringify([diff.name, options.theme])
+    if (key !== knownFor) knownColors.clear()
+    knownFor = key
+    const reuse = (lines: string[], rows: Row[]) => rows.map((row, index) => {
+      const children = knownColors.get(lines[index]!)
+      return children && row.type === 'element' ? { ...row, children } : row
+    })
+    code.deletionLines = reuse(diff.deletionLines, code.deletionLines)
+    code.additionLines = reuse(diff.additionLines, code.additionLines)
+  }
+
   /** Call before the view goes away. */
   function cancel() {
     current = null
@@ -122,8 +146,11 @@ export function createEditorColors() {
   }
 
   return {
-    /** Call before the first render. */
-    attach(fileDiff: FileDiff<undefined>) {
+    /**
+     * Call before the first render. In the conflict view nobody types, but every click renders
+     * the file again. The lines that already had their colors then keep them.
+     */
+    attach(fileDiff: FileDiff<undefined>, conflictView = false) {
       const { hunksRenderer: renderer } = fileDiff as unknown as FileDiffParts
       const render = renderer.renderDiffWithHighlighter
       const inWindow = workerFailed
@@ -131,24 +158,26 @@ export function createEditorColors() {
       current = fileDiff
       renderer.renderDiffWithHighlighter = (diff, highlighter, plain) => {
         // The library wants fresh colors after an edit, but this view goes away.
-        if (current !== fileDiff && last) return last
+        if (current !== fileDiff) return last ?? render.call(renderer, { ...diff, lang: 'text' }, highlighter)
+        stopWorker(new Error('The file was rendered again.'))
         const small = Math.max(diff.additionLines.length, diff.deletionLines.length) <= SMALL_FILE_LINES
         if (plain || small || inWindow) return (last = render.call(renderer, diff, highlighter, plain))
         // The editor changes `diff` while the user types.
         const snapshot = { ...structuredClone(diff), cacheKey: 'editor' }
         const shown = render.call(renderer, { ...diff, lang: 'text' }, highlighter)
         last = shown
+        if (conflictView) reuseColors(diff, shown)
         const plainRows = new Map(shown.result.code.additionLines.map((row, index) => [row, index]))
         const outdated = () => current !== fileDiff || renderer.renderCache?.result !== shown.result
-        warmUp(diff, shown.options, highlighter, outdated)
+        if (!conflictView) warmUp(diff, shown.options, highlighter, outdated)
         // This file stays plain text: to color it now would freeze the window while the user types.
         if (workerFailed) return shown
-        stopWorker(new Error('The file was rendered again.'))
         void colorInWorker(snapshot, shown.options).then(async (colored) => {
           await untilQuiet(outdated)
           if (outdated()) return
+          if (conflictView) rememberColors(diff, colored.code)
           addColors(shown.result.code, colored.code, plainRows)
-          if (paintColors(fileDiff)) restored = selectionEnds(fileDiff)
+          if (paintColors(fileDiff, conflictView)) restored = selectionEnds(fileDiff)
         }).catch((cause) => {
           if (outdated()) return
           console.error(cause)
@@ -195,7 +224,7 @@ export function addColors(shown: Code, colored: Code, plainRows: Map<Row, number
  * Changes only what is inside the rows, so that the scroll position and the focus stay.
  * Returns whether it had to put the selection back.
  */
-function paintColors(fileDiff: FileDiff<undefined>) {
+function paintColors(fileDiff: FileDiff<undefined>, conflictView: boolean) {
   const { fileContainer, hunksRenderer } = fileDiff as unknown as FileDiffParts
   const code = hunksRenderer.renderCache?.result?.code
   const diff = hunksRenderer.diffCache
@@ -219,7 +248,7 @@ function paintColors(fileDiff: FileDiff<undefined>) {
   }
   // Not `editor.focus()`: the editor would ignore a click or a key for the next two frames.
   // Without the focus it knows its selection itself, and to set it would take the focus.
-  if (!selection || !anchor || !focus || !(editing || isDeleted(anchor.row))) return false
+  if (!selection || !anchor || !focus || !(conflictView || editing || isDeleted(anchor.row))) return false
   const active = document.activeElement
   const start = textPosition(anchor.row, anchor.character)
   const end = textPosition(focus.row, focus.character)
@@ -242,4 +271,6 @@ function sameEnds(one: SelectionEnds | null, other: SelectionEnds | null) {
     one!.focusNode === other!.focusNode && one!.focusOffset === other!.focusOffset
 }
 
-const isDeleted = (row: HTMLElement) => row.dataset.lineType === 'change-deletion' || row.closest('[data-deletions]') !== null
+// The conflict view marks the lines of the current side in its own way.
+const isDeleted = (row: HTMLElement) => row.dataset.lineType === 'change-deletion' ||
+  row.dataset.mergeConflict === 'current' || row.closest('[data-deletions]') !== null

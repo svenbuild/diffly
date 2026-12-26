@@ -4,6 +4,7 @@
   import { UnresolvedFile, type FileContents } from '@pierre/diffs'
   import type { AppearanceSettings } from '../theme'
   import { buildPierreDiffUnsafeCss, resolvePierreDiffTheme } from '../theme/pierre'
+  import { createEditorColors } from '../workspace/editor-colors'
   import { conflictStore } from './conflict-store'
   import { workspaceConflictController } from './conflict-controller'
   import ConflictManualEditor from './ConflictManualEditor.svelte'
@@ -20,6 +21,7 @@
 
   let host: HTMLDivElement | null = null
   let unresolved: UnresolvedFile | null = null
+  const colors = createEditorColors()
   let manual = false
   let initialConflictCount = 0
   let renderedDraft = ''
@@ -38,11 +40,13 @@
   }
 
   onDestroy(() => {
+    colors.dispose()
     unresolved?.cleanUp()
     workspaceConflictController.close()
   })
 
   async function openConflict(session: string, entry: string) {
+    colors.cancel()
     openedSessionId = session
     openedEntryId = entry
     manual = false
@@ -56,6 +60,7 @@
   function renderUnresolved() {
     const document = $conflictStore.document
     if (!host || !document?.markerContents || manual || renderedDraft === $conflictStore.draft) return
+    colors.cancel()
     unresolved?.cleanUp()
     unresolved = new UnresolvedFile({
       theme: resolvePierreDiffTheme(appearanceSettings),
@@ -68,6 +73,7 @@
         workspaceConflictController.updateDraft(file.contents)
       },
     })
+    colors.attach(unresolved, true)
     const file: FileContents = {
       name: document.path,
       contents: $conflictStore.draft,
@@ -98,6 +104,7 @@
 
   function toggleManual() {
     manual = !manual
+    colors.cancel()
     if (!manual) {
       renderedDraft = ''
       renderUnresolved()
