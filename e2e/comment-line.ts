@@ -1,6 +1,7 @@
 import { expect, type Page } from '@playwright/test'
 import { writeFile } from 'node:fs/promises'
 import { openCommentForm, reloadAndWait } from './app'
+import { waitForFrames } from './top-line'
 
 /** Line 10 is changed, and equal lines are added from line 21 on. */
 export function commentedVersions() {
@@ -55,6 +56,9 @@ export async function expectCommentsAtSeenLines(page: Page, path: string, after:
   await reloadAndWait(page)
   await expect(page.locator('.diffly-comment-moved')).toContainText('It was for line 22: “changed 10”')
   await expect(input).toHaveValue('gone')
+  // The box is drawn again at its new line, and a click on the old one would be lost.
+  await expect.poll(() => lineAbove(page)).toMatch(/^line (9|11)$/)
+  await waitForFrames(page)
   await send()
-  await expect(thread.getByText('gone')).toBeVisible()
+  await expect.poll(async () => await thread.getByText('gone').isVisible() ? 'sent' : input.evaluate((box: HTMLTextAreaElement) => box.validationMessage, null, { timeout: 500 }).catch(() => 'no box')).toBe('sent')
 }

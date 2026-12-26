@@ -208,7 +208,7 @@ export async function clickChange(page: Page, name: string, file?: string) {
   return change
 }
 
-async function waitForFrames(page: Page) {
+export async function waitForFrames(page: Page) {
   await page.evaluate(async () => {
     for (let frame = 0; frame < 10; frame += 1) await new Promise(requestAnimationFrame)
   })
