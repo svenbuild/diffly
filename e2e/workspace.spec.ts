@@ -1356,6 +1356,144 @@ test('keeps replies beside a line after Edit and a restart until they are sent',
   await expect(inList).toHaveValue('Typed in the list')
 })
 
+/** Opens the list of comments, whatever closed it. */
+async function openComments() {
+  const list = page.getByRole('region', { name: 'Review threads' })
+  const review = page.getByRole('button', { name: 'Review', exact: true })
+  if (await review.getAttribute('aria-pressed') !== 'true') await review.click()
+  const comments = page.getByRole('button', { name: 'Comments', exact: true })
+  await expect(comments).toBeVisible()
+  if (await comments.getAttribute('aria-pressed') !== 'true') await comments.click()
+  await expect(list).toBeVisible()
+  return list
+}
+
+async function startThreads(...texts: string[]) {
+  const list = await openComments()
+  for (const [index, text] of texts.entries()) {
+    await list.getByPlaceholder('Add a multiline review comment…').fill(text)
+    await list.getByRole('button', { name: 'Start thread' }).click()
+    await expect(list.locator('.comment')).toHaveCount(index + 1)
+  }
+  return list.locator('.comment')
+}
+
+for (const way of ['Search', 'Edit', 'a restart'] as const) test(`keeps the started edit of a comment after ${way}`, async () => {
+  let comment = await startThreads('Old text')
+  await comment.getByRole('button', { name: 'Edit', exact: true }).click()
+  await comment.getByRole('textbox').fill('Half an edit')
+
+  if (way === 'a restart') {
+    await expect.poll(savedReviews).toContain('Half an edit')
+    await page.evaluate(() => window.diffly.workspaceLifecycle.respondToClose(true)).catch(() => undefined)
+    await app.close().catch(() => undefined)
+    await launchWorkspace()
+  } else {
+    const button = page.locator('.toolbar-button', { hasText: new RegExp(`^\\s*${way}\\s*$`) })
+    await button.click()
+    await expect(comment).toHaveCount(0)
+    await button.click()
+  }
+  comment = (await openComments()).locator('.comment')
+  await expect(comment.getByRole('textbox')).toHaveValue('Half an edit')
+
+  // The comment itself is unchanged until Save.
+  await comment.getByRole('button', { name: 'Cancel', exact: true }).click()
+  await expect(comment.getByText('Old text')).toBeVisible()
+})
+
+test('keeps two started edits apart until each is saved or cancelled', async () => {
+  const comments = await startThreads('First', 'Second')
+  const click = (index: number, name: string) => comments.nth(index).getByRole('button', { name, exact: true }).click()
+  const text = (index: number) => comments.nth(index).getByRole('textbox')
+  const closeAndOpen = async () => {
+    await page.getByRole('button', { name: 'Comments', exact: true }).click()
+    await expect(comments).toHaveCount(0)
+    await openComments()
+    await expect(comments).toHaveCount(2)
+  }
+  for (const [index, body] of ['First edit', 'Second edit'].entries()) {
+    await click(index, 'Edit')
+    await text(index).fill(body)
+  }
+  await closeAndOpen()
+  await expect(text(0)).toHaveValue('First edit')
+  await expect(text(1)).toHaveValue('Second edit')
+
+  // The first Save fails, and the second one waits.
+  await app.evaluate(({ ipcMain }) => {
+    type Handler = (event: unknown, payload: unknown) => unknown
+    const handlers = (ipcMain as unknown as { _invokeHandlers: Map<string, Handler> })._invokeHandlers
+    const edit = handlers.get('diffly:review:editComment')!
+    const released = new Promise<void>((release) => Object.assign(globalThis, { releaseEdit: release }))
+    handlers.set('diffly:review:editComment', () => {
+      handlers.set('diffly:review:editComment', async (event, payload) => {
+        await released
+        return edit(event, payload)
+      })
+      throw new Error('Edit failed')
+    })
+  })
+  await click(0, 'Save')
+  await expect(page.getByRole('region', { name: 'Review threads' }).getByText('Edit failed')).toBeVisible()
+  await reloadAndWait(page)
+  await expect(text(0)).toHaveValue('First edit')
+  await expect(text(1)).toHaveValue('Second edit')
+  rendererErrors = []
+
+  await click(0, 'Save')
+  await text(0).fill('First edit and more')
+  await app.evaluate(() => (globalThis as unknown as { releaseEdit(): void }).releaseEdit())
+  await expect(comments.nth(0).getByText('First edit', { exact: true })).toBeVisible()
+  await expect(text(0)).toHaveValue('First edit and more')
+  await click(0, 'Save')
+  await expect(comments.nth(0).getByText('First edit and more')).toBeVisible()
+  await expect(text(0)).toHaveCount(0)
+  await click(1, 'Cancel')
+  await expect(comments.nth(1).getByText('Second', { exact: true })).toBeVisible()
+  await closeAndOpen()
+  await expect(comments.getByRole('textbox')).toHaveCount(0)
+  await expect.poll(savedReviews).not.toContain('Second edit')
+})
+
+test('says so when a comment changed elsewhere after its edit was started', async () => {
+  await page.evaluate(() => window.addEventListener('diffly:review-changed', (event) => {
+    Object.assign(window, { reviewSession: (event as CustomEvent<{ sessionId: string }>).detail.sessionId })
+  }))
+  const comment = await startThreads('Old text')
+  const list = page.getByRole('region', { name: 'Review threads' })
+  await comment.getByRole('button', { name: 'Edit', exact: true }).click()
+  await comment.getByRole('textbox').fill('My edit')
+
+  const change = (body: string | null) => page.evaluate(async (body) => {
+    const { reviewSession } = window as unknown as { reviewSession: string }
+    const { bundle: { threads: [thread] } } = await window.diffly.review.export(reviewSession)
+    const ids = [reviewSession, thread!.id, thread!.comments[0]!.id] as const
+    if (body) await window.diffly.review.editComment(...ids, body)
+    else await window.diffly.review.deleteComment(...ids)
+  }, body)
+  const closeAndOpen = async () => {
+    await page.getByRole('button', { name: 'Comments', exact: true }).click()
+    await expect(list).toHaveCount(0)
+    await openComments()
+  }
+  await change('Newer text')
+  await closeAndOpen()
+  await expect(comment.getByRole('textbox')).toHaveValue('My edit')
+  await expect(comment.getByText('Newer text')).toBeVisible()
+  await expect(comment.getByText('Save replaces')).toBeVisible()
+  await comment.getByRole('button', { name: 'Cancel', exact: true }).click()
+  await expect(comment.getByText('Newer text')).toBeVisible()
+  await expect(comment.getByText('Save replaces')).toHaveCount(0)
+
+  await comment.getByRole('button', { name: 'Edit', exact: true }).click()
+  await comment.getByRole('textbox').fill('Edit of a deleted comment')
+  await change(null)
+  await closeAndOpen()
+  await expect(list.getByText('No open threads.')).toBeVisible()
+  await expect(comment).toHaveCount(0)
+})
+
 test('copies just one visible block when nearby changes share a patch hunk', async () => {
   await writeFile(join(left, 'app.ts'), 'context\nold first\nunchanged\nold second\ntail\n')
   await writeFile(join(right, 'app.ts'), 'context\nnew first\nunchanged\nnew second\ntail\n')

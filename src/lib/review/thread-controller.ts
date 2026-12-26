@@ -199,10 +199,14 @@ export class ThreadController {
     })
   }
 
-  async edit(threadId: string, commentId: string, body: string) {
+  async edit(threadId: string, commentId: string, body: string, draftKey: string) {
     const state = get(reviewThreads)
     if (!state.sessionId) throw new Error('No review session is active.')
-    return this.mutate(() => editReviewComment(state.sessionId!, threadId, commentId, body))
+    return this.mutate(async () => {
+      const thread = await editReviewComment(state.sessionId!, threadId, commentId, body)
+      this.deleteSentDraft(state.sessionId!, draftKey, body)
+      return thread
+    })
   }
 
   async remove(threadId: string, commentId: string) {
