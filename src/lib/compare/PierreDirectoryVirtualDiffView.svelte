@@ -1313,6 +1313,8 @@
     const anchor = fileToKeepInPlace(view, changedPlaceholders)
     // In one step: without the changed files in between, Pierre would forget to remove files behind them.
     view.setItems(items)
+    // A new file has no height until then, and Pierre would end a scroll at the seeming end of the list.
+    if (view['pendingScrollTarget']) view.render(true)
     layoutAroundFile(view, anchor)
   }
 

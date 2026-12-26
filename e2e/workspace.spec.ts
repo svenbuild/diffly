@@ -1739,6 +1739,36 @@ test('opens only the collapsed file of a search result', async () => {
   await expect(closed).toHaveCount(5)
 })
 
+test('goes on to a search result when the file below loads during the scroll', async () => {
+  await launchLongFiles(100, 12)
+  // The scroll takes longer, and there is always time between a new file and its first drawing.
+  await page.addInitScript(() => {
+    const now = performance.now.bind(performance)
+    const nextFrame = window.requestAnimationFrame.bind(window)
+    performance.now = () => now() / 6
+    const drawAfter = (frames: number, draw: FrameRequestCallback): number =>
+      nextFrame((time) => frames > 0 ? drawAfter(frames - 1, draw) : draw(time / 6))
+    window.requestAnimationFrame = (draw) => drawAfter(6, draw)
+  })
+  await reloadPage()
+  await setHeight(page, 1400)
+  await search(page, 'file-3.txt line 405 changed', 1)
+  await holdDiffLoads()
+  await searchResults(page).click()
+  const file = (name: string) => page.locator('diffs-container:not([data-diffly-placeholder])', { has: page.locator(`[data-diffly-entry-path="${name}"]`) })
+  await expect.poll(async () => {
+    await releaseRequests('file-3.txt')
+    return file('file-3.txt').count()
+  }).toBe(1)
+  // The scroll from the start of the file has begun.
+  await expect.poll(() => file('file-3.txt').evaluate((element) =>
+    element.getBoundingClientRect().top - document.querySelector('.directory-code-view-host')!.getBoundingClientRect().top)).toBeLessThan(-5)
+  await expect.poll(waitingRequests).toBeGreaterThan(0)
+  await releaseRequests('file-4.txt')
+  await expect(file('file-4.txt')).toHaveCount(1)
+  await expectInMiddle(page, 'file-3.txt line 405 changed', 418)
+})
+
 test('shows a search result when a refresh ends before its file has loaded', async () => {
   await launchLongFiles(100, 12)
   await page.locator('.directory-tree-host button[data-item-path="file-1.txt"]').click()
@@ -1936,23 +1966,28 @@ async function holdRequests(...channels: string[]) {
   await app.evaluate(({ ipcMain }, channels) => {
     type Handler = (event: unknown, payload: unknown) => unknown
     const handlers = (ipcMain as unknown as { _invokeHandlers: Map<string, Handler> })._invokeHandlers
-    const waiting: Array<() => void> = []
+    let waiting: Array<{ request: string; release: () => void }> = []
     Object.assign(globalThis, {
-      releaseRequests: () => waiting.splice(0).forEach((release) => release()),
+      releaseRequests: (text: string) => {
+        const released = waiting.filter(({ request }) => request.includes(text))
+        waiting = waiting.filter((item) => !released.includes(item))
+        released.forEach(({ release }) => release())
+      },
       waitingRequests: () => waiting.length,
     })
     for (const channel of channels) {
       const handler = handlers.get(channel)!
       handlers.set(channel, async (event, payload) => {
-        await new Promise<void>((release) => waiting.push(release))
+        await new Promise<void>((release) => waiting.push({ request: JSON.stringify(payload), release }))
         return handler(event, payload)
       })
     }
   }, channels)
 }
 
-function releaseRequests() {
-  return app.evaluate(() => (globalThis as unknown as { releaseRequests(): void }).releaseRequests())
+/** Only the ones with this text, for example the name of a file. */
+function releaseRequests(text = '') {
+  return app.evaluate((_, text) => (globalThis as unknown as { releaseRequests(text: string): void }).releaseRequests(text), text)
 }
 
 function waitingRequests() {
