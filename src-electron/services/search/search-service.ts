@@ -12,7 +12,7 @@ import type { EditableDocument } from '../../../src/lib/workspace-types'
 import type { DiffSessionService, SearchDocumentDescriptor } from '../diff/diff-session-service'
 import type { DocumentService } from '../documents/document-service'
 import { NotARegularFileError } from '../documents/document-reader'
-import { revisionsEqual } from '../documents/document-revision'
+import { isUntouched } from '../documents/document-revision'
 import type { OperationJournal } from '../review/operation-journal'
 import { createPatchlessLines, hasGitPatch, type SearchLines } from './patchless-lines'
 import { SearchJobStore, type SearchJob } from './search-job-store'
@@ -122,7 +122,7 @@ export class SearchService {
     if (files.length !== selected.size) throw new Error('One or more replace targets are stale or no longer match.')
     for (const file of files) {
       const expected = selected.get(targetKey(file.target))!.expectedRevision
-      if (!revisionsEqual(file.revision, expected)) throw new Error('STALE_DOCUMENT')
+      if (!isUntouched(file.target, file.revision, expected)) throw new Error('STALE_DOCUMENT')
     }
     const journalId = await this.journal.start({
       kind: 'replaceAll', sessionId: request.sessionId, entryId: null,
@@ -139,14 +139,8 @@ export class SearchService {
         return result
       }
       const saved = result.value
-      // A staged version is written after the file itself, whose revision contains its id too.
-      const indexOids = new Map(files.flatMap((file, index) =>
-        file.target.kind === 'gitIndex' ? [[file.path, saved[index]!.revision.indexOid]] : []))
-      const documents = files.map((file, index) => {
-        const { revision } = saved[index]!
-        const indexOid = indexOids.get(file.path) ?? revision.indexOid
-        return { target: file.target, contents: file.before, format: file.format, afterRevision: { ...revision, indexOid } }
-      })
+      const documents = files.map(({ target, before, format }, index) =>
+        ({ target, contents: before, format, afterRevision: saved[index]!.revision }))
       await this.journal.complete(journalId, { type: 'documents', documents })
     } catch (error) {
       await this.journal.fail(journalId).catch(() => undefined)

@@ -1205,7 +1205,8 @@ for (const [size, length, line] of [['small', 60, 30], ['large', 600, 300]] as c
     const row = editor.locator('[contenteditable="true"] [data-line]').filter({ hasText: `const value${line} ` })
     const caret = editor.locator('[data-caret]')
     const top = async () => Math.round((await row.boundingBox())!.y)
-    const caretInRow = async () => Math.abs((await caret.boundingBox())!.y - (await row.boundingBox())!.y) < 3
+    // Neither of them has a box for a moment while the file is drawn again.
+    const caretInRow = async () => Math.abs(((await caret.boundingBox())?.y ?? Infinity) - ((await row.boundingBox())?.y ?? 0)) < 3
     const save = async () => {
       await editor.getByRole('button', { name: 'Save', exact: true }).click()
       await expect(editor.getByText('Saved', { exact: true })).toBeVisible()

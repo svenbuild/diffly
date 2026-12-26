@@ -25,6 +25,12 @@ describe('movedPosition', () => {
     expect(move(before.replace('three', 'three|'), before.replace('three', '"three"'))).toBe(before.replace('three', '"three"|'))
   })
 
+  it('stays at its line when that is changed and others are added beside it', () => {
+    expect(move(marked, before.replace('three', '// about three\nthree, more'))).toBe(marked.replace('th|ree', '// about three\nth|ree, more'))
+    expect(move(marked, before.replace('three', '// new\n// new too\n"three", more'))).toBe(marked.replace('th|ree', '// new\n// new too\n"th|ree", more'))
+    expect(move(marked, before.replace('three', '// new\nthrew\n// new too'))).toBe(marked.replace('th|ree', '// new\nth|rew\n// new too'))
+  })
+
   it('goes to the nearest place when its line is gone', () => {
     expect(move(marked, before.replace('three\n', ''))).toBe(before.replace('three\nfour', 'fo|ur'))
     expect(move(marked, before.replace('two\nthree\nfour\n', 'x\ny\nz\n'))).toBe('one\nx\ny|\nz\nfive\n')

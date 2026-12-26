@@ -6,6 +6,8 @@ import type { DiffSource } from '../../../src/lib/types'
 import { DiffSessionService } from '../diff/diff-session-service'
 import { DocumentService } from '../documents/document-service'
 import { LocalProvider } from '../providers/local-provider'
+import { GitProvider } from '../providers/git-provider'
+import { runGit } from '../git/git-service'
 import { OperationJournal } from '../review/operation-journal'
 import { PartialApplyService } from '../review/partial-apply-service'
 import { parsePatchLineScopes, SearchService } from './search-service'
@@ -82,6 +84,36 @@ describe('parsePatchLineScopes', () => {
 
     await new PartialApplyService(sessions, journal).undoLast(session.sessionId)
     expect(await readFile(right, 'utf8')).toBe('auth right\nauth again\n')
+  })
+
+  it('replaces and undoes although Git has staged the file since the preview', async () => {
+    cleanup = await mkdtemp(join(tmpdir(), 'diffly-replace-staged-'))
+    const root = cleanup
+    const path = join(root, 'file.txt')
+    await runGit(root, ['init'])
+    await runGit(root, ['config', 'user.name', 'Diffly Test'])
+    await runGit(root, ['config', 'user.email', 'diffly@example.test'])
+    await writeFile(path, 'first\n')
+    await runGit(root, ['add', '--', 'file.txt'])
+    await runGit(root, ['commit', '-m', 'base'])
+    await writeFile(path, 'auth\n')
+    const sessions = new DiffSessionService({ localProvider: new LocalProvider(), gitProvider: new GitProvider() })
+    const { sessionId } = await sessions.create(
+      { kind: 'git', repoPath: root, repositoryRoot: root, selection: { kind: 'workingTree', initialScope: 'unstaged' } },
+      { ignoreCase: false, ignoreWhitespace: false },
+    )
+    const journal = new OperationJournal(join(root, '.git', 'journal'))
+    const search = new SearchService(sessions, new DocumentService(sessions), journal)
+    const request = {
+      sessionId, replacement: 'login',
+      query: { text: 'auth', caseSensitive: false, wholeWord: false, regex: false, scope: 'all' as const, pathFilter: '' },
+    }
+    const { target, revision } = (await search.previewReplace(request)).files.find((file) => file.target.kind === 'gitWorktree')!
+    await runGit(root, ['add', '--', 'file.txt'])
+    expect((await search.replaceAll({ ...request, documents: [{ target, expectedRevision: revision }] })).ok).toBe(true)
+    expect(await readFile(path, 'utf8')).toBe('login\n')
+    await new PartialApplyService(sessions, journal).undoLast(sessionId)
+    expect(await readFile(path, 'utf8')).toBe('auth\n')
   })
 
   it('changes no file when Undo cannot keep the whole Replace All', async () => {
