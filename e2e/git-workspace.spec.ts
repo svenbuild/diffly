@@ -1,4 +1,4 @@
-import { expect, test, type ElectronApplication, type Page } from '@playwright/test'
+import { expect, test, type ElectronApplication, type Locator, type Page } from '@playwright/test'
 import { _electron as electron } from 'playwright'
 import { execFile } from 'node:child_process'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { electronArgs, reloadAndWait } from './app'
-import { expectTopLine, holdHighlighting, leaveEditBeforeRefresh, leaveEditWithoutRefresh, scrollInto } from './top-line'
+import { expectTopLine, holdHighlighting, holdRefresh, leaveEditBeforeRefresh, leaveEditWithoutRefresh, scrollInto } from './top-line'
 
 const execFileAsync = promisify(execFile)
 let app: ElectronApplication
@@ -85,6 +85,48 @@ test('stages and unstages a change in every tab and updates its buttons', async 
   await stage.click()
   await expect.poll(staged).toBe('file.txt')
 })
+
+for (const [scope, operation] of [['Unstaged', 'Discard'], ['Unstaged', 'Stage'], ['Staged', 'Unstage']] as const) {
+  test(`goes on with the next change after ${operation} moved it in the ${scope} tab`, async () => {
+    const original = Array.from({ length: 40 }, (_, index) => `line ${index + 1}`)
+    const changed = original.with(34, 'last change').with(19, 'second change').toSpliced(1, 1, 'new 1', 'new 2', 'new 3')
+    await writeFile(join(root, 'file.txt'), original.join('\n'))
+    await git(['add', '.'])
+    await git(['commit', '-m', 'base'])
+    await writeFile(join(root, 'file.txt'), changed.join('\n'))
+    if (scope === 'Staged') await git(['add', '.'])
+    // Discard changes the file, Stage and Unstage change the index.
+    const source = operation === 'Discard' ? [] : ['--cached']
+    const state = async () => (await git(['diff', ...source])).stdout
+    const isApplied = async (text: string) => (await state()).includes(text) === (operation === 'Stage')
+
+    await launchGitWorkspace()
+    await page.getByRole('group', { name: 'Git scope' }).getByRole('button', { name: new RegExp(`^${scope}`) }).click()
+    await page.getByRole('button', { name: 'Review', exact: true }).click()
+    const changes = page.locator('.diffly-hunk-actions')
+    const apply = async (change: Locator) => {
+      await change.getByRole('button', { name: `${operation} change`, exact: true }).click()
+      if (operation === 'Discard') await change.getByRole('button', { name: 'Confirm', exact: true }).click()
+    }
+    await expect(changes).toHaveCount(3)
+    const refresh = await holdRefresh(app)
+    await apply(changes.first())
+    await expect.poll(() => isApplied('new 1')).toBe(true)
+    await expect.poll(refresh.waiting).toBe(1)
+
+    // The window still shows the old buttons. They must not change another place.
+    const before = await state()
+    await apply(changes.last())
+    await expect(changes.last().getByRole('alert')).toContainText('PATCH_DOES_NOT_APPLY')
+    expect(await state()).toBe(before)
+
+    await refresh.release('refresh')
+    await expect(changes).toHaveCount(2)
+    await apply(changes.last())
+    await expect.poll(() => isApplied('last change')).toBe(true)
+    expect(await isApplied('second change')).toBe(false)
+  })
+}
 
 for (const opened of ['after', 'during'] as const) test(`refreshes the buttons when Review opens ${opened} the refresh of an undone change`, async () => {
   const names = ['first.txt', 'second.txt']

@@ -441,9 +441,10 @@
     const loaded = entryByPath.get(itemId)
     const text = loaded?.diff?.text
     // Staging leaves the text in the scope "all" alone but changes the actions.
-    const { changeEntry, gitReviewCapabilities } = loaded?.entry ?? {}
+    const { changeEntry, gitReviewCapabilities, diffPatchCacheKey } = loaded?.entry ?? {}
     const actions = [changeEntry?.id, changeEntry?.patchCacheKey, ...Object.values(changeEntry?.gitReviewCapabilities ?? gitReviewCapabilities ?? {})]
-    return [reviewSessionId, entryId, text?.leftCacheKey, text?.rightCacheKey, text?.patchCacheKey, ...actions].join(':')
+    // A diff from Git comes with the entry, without a text.
+    return [reviewSessionId, entryId, text?.leftCacheKey, text?.rightCacheKey, text?.patchCacheKey, diffPatchCacheKey, ...actions].join(':')
   }
 
   function needsReviewLoad(itemId: string, key: string) {
