@@ -54,6 +54,15 @@ describe('reviewThreadsToAnnotations', () => {
     ])
   })
 
+  it('brings a stored reply back, but not over the one in the open box', () => {
+    const drafts = [{ key: 'reply:thread-open', body: 'from the list', updatedAt: '' }, { key: 'inline-reply:thread-open', body: 'typed', updatedAt: '' }]
+    const [restored] = reviewThreadsToAnnotations([thread('open')], 's', 'e', [], drafts)
+    expect(restored!.metadata.replyDraft).toBe('typed')
+    restored!.metadata.replyDraft = ''
+    const [changed] = reviewThreadsToAnnotations([{ ...thread('open'), updatedAt: 'later' }], 's', 'e', [restored!], drafts)
+    expect(changed!.metadata.replyDraft).toBe('')
+  })
+
   it('does not attach outdated threads to an uncertain line', () => {
     expect(reviewThreadsToAnnotations([thread('outdated')])).toEqual([])
   })

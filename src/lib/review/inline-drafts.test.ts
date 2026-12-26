@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { DiffLineAnnotation } from '@pierre/diffs'
 import * as api from '../api'
 import type { DifflyCommentAnnotation } from '../compare/directory-code-view-comments'
-import { dropInlineDraft, loadInlineDrafts, moveToSession, saveInlineDraft, sendInlineComment, withStoredDrafts } from './inline-drafts'
+import { dropInlineDraft, loadInlineDrafts, moveToSession, saveInlineDraft, sendInlineComment, sendInlineReply, withStoredDrafts } from './inline-drafts'
 
 vi.mock('../api', () => ({
   saveReviewDraft: vi.fn(async (_session: string, key: string, body: string) => ({ key, body })),
@@ -102,5 +102,42 @@ describe('comments beside a line', () => {
     await expect(sending).rejects.toThrow('offline')
     await loading
     expect(api.saveReviewDraft).toHaveBeenCalledWith('s', KEY, 'sent')
+  })
+})
+
+describe('a reply beside a line', () => {
+  beforeEach(() => vi.stubGlobal('window', { setTimeout, clearTimeout }))
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    vi.clearAllMocks()
+  })
+  const reply = (replyDraft: string) => {
+    const annotation = box('the comment')
+    Object.assign(annotation.metadata, { draft: false, threadId: 't', replyDraft })
+    return annotation
+  }
+
+  it('is stored apart from the reply in the list of comments, and dropped when it is emptied', async () => {
+    saveInlineDraft(reply('typed'))
+    await loadInlineDrafts('s')
+    expect(vi.mocked(api.saveReviewDraft).mock.calls).toEqual([['s', 'inline-reply:t', 'typed']])
+    saveInlineDraft(reply(' '))
+    expect(vi.mocked(api.deleteReviewDraft).mock.calls).toEqual([['s', 'inline-reply:t']])
+  })
+
+  it('is waited for while it is sent, and dropped only when that worked', async () => {
+    await expect(sendInlineReply(reply('typed'), () => Promise.reject(new Error('offline')))).rejects.toThrow('offline')
+    expect(api.deleteReviewDraft).not.toHaveBeenCalled()
+
+    let finish!: () => void
+    const sending = sendInlineReply(reply('typed'), () => new Promise<void>((resolve) => { finish = resolve }))
+    const loading = loadInlineDrafts('s')
+    await new Promise((resolve) => setTimeout(resolve))
+    expect(api.listReviewDrafts).not.toHaveBeenCalled()
+    expect(api.deleteReviewDraft).not.toHaveBeenCalled()
+    finish()
+    await Promise.all([sending, loading])
+    expect(vi.mocked(api.deleteReviewDraft).mock.invocationCallOrder[0])
+      .toBeLessThan(vi.mocked(api.listReviewDrafts).mock.invocationCallOrder[0]!)
   })
 })

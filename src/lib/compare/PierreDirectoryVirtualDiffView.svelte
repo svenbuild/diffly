@@ -478,7 +478,7 @@
       if (hydratedReviewItems.get(itemId) !== request) return
       if (comparison !== compareKey || reviewAnnotationKey(itemId, entryId) !== key) return
       const previous = annotationsFor(itemId)
-      const next = [...reviewThreadsToAnnotations(threads, reviewSessionId, entryId, previous), ...withStoredDrafts(previous.filter(item => item.metadata.draft), drafts, reviewSessionId, entryId), ...hunks]
+      const next = [...reviewThreadsToAnnotations(threads, reviewSessionId, entryId, previous, drafts), ...withStoredDrafts(previous.filter(item => item.metadata.draft), drafts, reviewSessionId, entryId), ...hunks]
       if (next.length || previous.length) updateAnnotations(itemId, next)
     } catch (error) {
       if (hydratedReviewItems.get(itemId) !== request) return

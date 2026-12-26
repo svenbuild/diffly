@@ -9,7 +9,8 @@ type Annotation = DiffLineAnnotation<DifflyCommentAnnotation>
 
 /** Stores the text of the box beside a line, so that a reload or a restart can bring it back. */
 export function saveInlineDraft(annotation: Annotation | LineAnnotation<DifflyCommentAnnotation>) {
-  const { sessionId, text } = annotation.metadata
+  const { sessionId, threadId, replyDraft = '' } = annotation.metadata
+  const text = threadId ? replyDraft : annotation.metadata.text
   const key = draftKey(annotation)
   if (!sessionId || !key) return
   if (text.trim()) reviewThreadController.saveDraft(key, text, sessionId)
@@ -35,6 +36,14 @@ export function sendInlineComment(
       saveInlineDraft(annotation)
       throw error
     }
+  })
+}
+
+export function sendInlineReply<T>(annotation: Annotation | LineAnnotation<DifflyCommentAnnotation>, send: () => Promise<T>) {
+  return reviewThreadController.whileSending(async () => {
+    const result = await send()
+    dropInlineDraft(annotation)
+    return result
   })
 }
 
@@ -71,8 +80,12 @@ export function withStoredDrafts(open: Annotation[], stored: ReviewCommentDraft[
   return [...open, ...restored]
 }
 
+/** Not the key of the reply in the list of comments: sending one must not touch the other. */
+export const inlineReplyKey = (threadId: string) => `inline-reply:${threadId}`
+
 function draftKey(annotation: Annotation | LineAnnotation<DifflyCommentAnnotation>) {
-  const { entryId } = annotation.metadata
+  const { entryId, threadId } = annotation.metadata
+  if (threadId) return inlineReplyKey(threadId)
   return entryId && 'side' in annotation ? `inline:${annotation.side}:${annotation.lineNumber}:${fileOf(entryId)}` : null
 }
 

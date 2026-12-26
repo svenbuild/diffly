@@ -230,7 +230,7 @@
       ])
       // An older response may lack buttons or comments that are there now.
       if (request !== newestReviewRequest || `${reviewSessionId}:${reviewEntryId}:${textKey()}` !== key) return
-      const next = [...reviewThreadsToAnnotations(threads, reviewSessionId, reviewEntryId, commentAnnotations), ...withStoredDrafts(commentAnnotations.filter(item => item.metadata.draft), drafts, reviewSessionId, reviewEntryId), ...hunks]
+      const next = [...reviewThreadsToAnnotations(threads, reviewSessionId, reviewEntryId, commentAnnotations, drafts), ...withStoredDrafts(commentAnnotations.filter(item => item.metadata.draft), drafts, reviewSessionId, reviewEntryId), ...hunks]
       if (next.length || commentAnnotations.length) commentAnnotations = next
     } catch (error) {
       if (request !== newestReviewRequest) return

@@ -5,8 +5,8 @@ import type {
 } from '@pierre/diffs'
 import { getReviewProfile, replyReviewThread, resolveReviewThread, reopenReviewThread } from '../api'
 import { createAppIcon } from '../icons/app-icons'
-import type { ReviewAuthor, ReviewThread } from '../review-types'
-import { dropInlineDraft, saveInlineDraft, sendInlineComment } from '../review/inline-drafts'
+import type { ReviewAuthor, ReviewCommentDraft, ReviewThread } from '../review-types'
+import { dropInlineDraft, inlineReplyKey, saveInlineDraft, sendInlineComment, sendInlineReply } from '../review/inline-drafts'
 import { markDraftSaved, registerDraftEditor } from './comment-drafts'
 
 export interface DifflyCommentAnnotation {
@@ -77,7 +77,7 @@ interface CommentCallbacks {
   onDelete: (annotation: CommentAnnotation) => void | Promise<void>
 }
 
-export function reviewThreadsToAnnotations(threads: ReviewThread[], sessionId?: string, entryId?: string, previous: Array<DiffLineAnnotation<DifflyCommentAnnotation>> = []) {
+export function reviewThreadsToAnnotations(threads: ReviewThread[], sessionId?: string, entryId?: string, previous: Array<DiffLineAnnotation<DifflyCommentAnnotation>> = [], drafts: ReviewCommentDraft[] = []) {
   const existing = new Map(previous.filter(item => item.metadata.threadId).map(item => [item.metadata.threadId, item]))
   return threads.flatMap((thread): Array<DiffLineAnnotation<DifflyCommentAnnotation>> => {
     if (thread.state === 'outdated') return []
@@ -90,7 +90,7 @@ export function reviewThreadsToAnnotations(threads: ReviewThread[], sessionId?: 
       lineNumber: thread.anchor.lineNumber,
       metadata: {
         id: prior?.metadata.id ?? `thread-${thread.id}`,
-        replyDraft: prior?.metadata.replyDraft,
+        replyDraft: prior?.metadata.replyDraft ?? drafts.find(({ key }) => key === inlineReplyKey(thread.id))?.body,
         text: thread.comments.map((item) => item.body).join('\n\n'),
         sessionId, entryId, comments: thread.comments,
         threadId: thread.id,
@@ -168,7 +168,10 @@ function buildSavedCard(annotation: CommentAnnotation): HTMLElement {
       input.setAttribute('aria-label', 'Reply')
       input.rows = 2
       input.value = metadata.replyDraft ?? ''
-      input.oninput = () => { metadata.replyDraft = input.value }
+      input.oninput = () => {
+        metadata.replyDraft = input.value
+        saveInlineDraft(annotation)
+      }
       const submit = document.createElement('button')
       submit.type = 'submit'
       submit.textContent = 'Reply'
@@ -176,10 +179,10 @@ function buildSavedCard(annotation: CommentAnnotation): HTMLElement {
       form.onsubmit = event => {
         event.preventDefault()
         if (!input.value.trim()) return
-        void run(async () => replyReviewThread({
+        void run(() => sendInlineReply(annotation, async () => replyReviewThread({
           sessionId: metadata.sessionId!, threadId: metadata.threadId!,
           body: input.value.trim(), author: await getReviewProfile(),
-        }), true)
+        })), true)
       }
       card.append(form)
     }

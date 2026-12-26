@@ -1269,6 +1269,7 @@ for (const view of ['folder', 'file'] as const) {
     await scrollTo(1e6, lastLine)
     await expect(thread).toBeVisible()
     await expect(buttons).toHaveCount(0)
+    await expect(reply).toHaveValue('Half a reply')
     await holdReviewLoads('listHunks')
     await review.click()
     await reply.fill('Typed')
@@ -1291,9 +1292,7 @@ test('keeps a comment beside a line that was typed right before a reload or a re
   await expect(input()).toHaveValue('typed beside a line')
 
   await input().fill('typed before a restart')
-  const reviews = join(root, 'user-data', 'reviews')
-  await expect.poll(async () => (await Promise.all((await readdir(reviews)).map(name => readFile(join(reviews, name), 'utf8').catch(() => '')))).join())
-    .toContain('typed before a restart')
+  await expect.poll(savedReviews).toContain('typed before a restart')
   await page.evaluate(() => window.diffly.workspaceLifecycle.respondToClose(true)).catch(() => undefined)
   await app.close().catch(() => undefined)
   await launchWorkspace()
@@ -1310,6 +1309,50 @@ test('keeps a comment beside a line that was typed right before a reload or a re
   await reloadAndWait(page)
   await expect(page.getByRole('region', { name: 'Review thread', exact: true })).toBeVisible()
   await expect(input()).toHaveCount(0)
+})
+
+test('keeps replies beside a line after Edit and a restart until they are sent', async () => {
+  const threads = () => page.getByRole('region', { name: 'Review thread', exact: true })
+  const reply = (index: number) => threads().nth(index).getByRole('textbox', { name: 'Reply', exact: true })
+  const click = (name: string, scope: Page | Locator = page) => scope.getByRole('button', { name, exact: true }).click()
+  await click('Review')
+  for (const [index, line] of (['first', 'last'] as const).entries()) {
+    await (await openCommentForm(page.locator('[data-column-number]')[line]())).fill(`Comment ${index}`)
+    await click('Save comment')
+    await expect(threads()).toHaveCount(index + 1)
+  }
+  await reply(0).fill('First reply')
+  await reply(1).fill('Second reply')
+
+  await click('Edit')
+  await expect(page.getByRole('region', { name: /Editing/ })).toBeVisible()
+  await click('Edit')
+  await expect(reply(0)).toHaveValue('First reply')
+  await expect(reply(1)).toHaveValue('Second reply')
+
+  await click('Resolve', threads().first())
+  await expect(threads().first().getByRole('button', { name: 'Reopen', exact: true })).toBeVisible()
+  await expect.poll(savedReviews).toContain('Second reply')
+  await page.evaluate(() => window.diffly.workspaceLifecycle.respondToClose(true)).catch(() => undefined)
+  await app.close().catch(() => undefined)
+  await launchWorkspace()
+  await expect(reply(1)).toHaveValue('Second reply')
+  await click('Reopen', threads().first())
+  await expect(reply(0)).toHaveValue('First reply')
+  await expect(reply(1)).toHaveValue('Second reply')
+
+  // The list of comments has its own text for the same comment.
+  await click('Review')
+  await click('Comments')
+  const inList = page.getByRole('region', { name: 'Review threads' }).locator('article').filter({ hasText: 'Comment 0' }).getByPlaceholder('Reply…')
+  await expect(inList).toHaveValue('')
+  await inList.fill('Typed in the list')
+  await click('Reply', threads().first())
+  await expect(threads().first().getByText('First reply')).toBeVisible()
+  await reloadAndWait(page)
+  await expect(reply(1)).toHaveValue('Second reply')
+  await expect(reply(0)).toHaveValue('')
+  await expect(inList).toHaveValue('Typed in the list')
 })
 
 test('copies just one visible block when nearby changes share a patch hunk', async () => {
@@ -1614,6 +1657,12 @@ async function launchLongFiles() {
     await writeFile(join(right, name), `${lines.map((line, index) => index % 10 === 5 ? `${line} changed` : line).join('\n')}\n`)
   }))
   await launchWorkspace()
+}
+
+/** Everything that would survive a crash of the app. */
+async function savedReviews() {
+  const folder = join(root, 'user-data', 'reviews')
+  return (await Promise.all((await readdir(folder)).map(name => readFile(join(folder, name), 'utf8').catch(() => '')))).join()
 }
 
 async function openCommentForm(lineNumber: Locator) {
