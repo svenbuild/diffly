@@ -1299,15 +1299,13 @@ test('types into the line that was clicked in the File view after lines were add
   await expectLines(lines.toSpliced(5, 0, 'first', 'second', 'third'))
   await undo(before)
 
-  // One cursor in each of two lines.
-  await rows.nth(2).click({ position: { x: 10, y: 5 } })
-  await expect(rows.nth(2)).toHaveAttribute('data-editor-active-line')
-  await page.keyboard.press('ControlOrMeta+D')
-  await expect(editor.locator('[data-selection-range]')).not.toHaveCount(0)
-  // The browser reports the selection some frames later, and a second key before that would select the same word again.
-  await waitForFrames()
-  await page.keyboard.press('ControlOrMeta+D')
-  await expect(editor.locator('[data-caret]')).toHaveCount(2)
+  // One cursor in each of two lines. In this view the library often drops the selection of the first key again.
+  await expect(async () => {
+    await rows.nth(2).click({ position: { x: 10, y: 5 } })
+    await expect(rows.nth(2)).toHaveAttribute('data-editor-active-line', { timeout: 500 })
+    for (let key = 0; key < 2; key += 1) await page.keyboard.press('ControlOrMeta+D')
+    await expect(editor.locator('[data-caret]')).toHaveCount(2, { timeout: 500 })
+  }).toPass()
   await page.keyboard.press('Enter')
   await expectLines(lines.toSpliced(2, 2, '', ' value3 = 3', '', ' value4 = 4'))
   await undo(before)

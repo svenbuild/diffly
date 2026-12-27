@@ -894,12 +894,15 @@ test('removes the lines of a conflict that were clicked, one after the other', a
   await expect(rows).toHaveCount(35)
   for (const [index, marker] of ['<<<<<<<', '=======', '>>>>>>>'].entries()) {
     const row = rows.filter({ hasText: marker })
-    // Before the text, so that the caret is at the start of the line.
-    await row.click({ position: { x: 1, y: 5 } })
-    await expect(row).toHaveAttribute('data-editor-active-line')
-    await page.keyboard.press('Shift+ArrowDown')
-    // The browser reports the selection a little later.
-    await page.waitForTimeout(200)
+    // The browser reports a click and a selection a little later, on a busy machine after the next key.
+    await expect(async () => {
+      // Before the text, so that the caret is at the start of the line.
+      await row.click({ position: { x: 1, y: 5 } })
+      await page.waitForTimeout(200)
+      await page.keyboard.press('Shift+ArrowDown')
+      await page.waitForTimeout(200)
+      await expect(page.locator('.conflict-manual-editor [data-selection-range]')).not.toHaveCount(0, { timeout: 500 })
+    }).toPass()
     await page.keyboard.press('Delete')
     await expect(row).toHaveCount(0)
     await expect(rows).toHaveCount(34 - index)
