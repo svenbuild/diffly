@@ -8,6 +8,7 @@
   import { buildPierreDiffUnsafeCss, resolvePierreDiffTheme } from '../theme/pierre'
   import { workspaceDocumentController } from './document-controller'
   import { editorBaseline } from './editor-baseline'
+  import { EditableFile } from './editable-file'
   import { createEditorColors } from './editor-colors'
   import type { WorkspaceDocumentState } from './document-store'
   import { movedPosition } from './moved-position'
@@ -220,7 +221,7 @@
       fileView = view
       disposeFileView = () => view.cleanUp()
     } else {
-      const view = new File(options)
+      const view = new EditableFile(options)
       view.render({ file, containerWrapper: host })
       fileView = view
       disposeFileView = () => view.cleanUp()

@@ -617,6 +617,35 @@ test('asks before a started resolution is lost with the window', async () => {
   await closed
 })
 
+test('removes the lines of a conflict that were clicked, one after the other', async () => {
+  const path = join(root, 'a.txt')
+  const lines = Array.from({ length: 30 }, (_, index) => `line ${index + 1}`)
+  await createConflictFrom((side) => writeFile(path, `${lines.join('\n').replace('line 10', side ?? 'line 10')}\n`))
+  await launchGitWorkspace()
+  await selectFile('a.txt')
+  await page.getByRole('button', { name: 'Resolve', exact: true }).click()
+  await page.getByRole('button', { name: 'Edit manually', exact: true }).click()
+  const rows = page.locator('.conflict-manual-editor [contenteditable="true"] [data-line]')
+  // With the empty line at the end.
+  await expect(rows).toHaveCount(35)
+  for (const [index, marker] of ['<<<<<<<', '=======', '>>>>>>>'].entries()) {
+    const row = rows.filter({ hasText: marker })
+    // Before the text, so that the caret is at the start of the line.
+    await row.click({ position: { x: 1, y: 5 } })
+    await expect(row).toHaveAttribute('data-editor-active-line')
+    await page.keyboard.press('Shift+ArrowDown')
+    // The browser reports the selection a little later.
+    await page.waitForTimeout(200)
+    await page.keyboard.press('Delete')
+    await expect(row).toHaveCount(0)
+    await expect(rows).toHaveCount(34 - index)
+  }
+  await page.getByRole('button', { name: 'Resolve & Stage', exact: true }).click()
+  await expect.poll(unmergedFiles).toEqual([])
+  const resolved = [...lines.slice(0, 9), 'ours', 'theirs', ...lines.slice(10)]
+  expect((await readFile(path, 'utf8')).replaceAll('\r\n', '\n')).toBe(`${resolved.join('\n')}\n`)
+})
+
 test('asks about an emptied conflict although closing was allowed before it was started', async () => {
   await createConflict(join(root, 'a.txt'))
   await launchGitWorkspace()

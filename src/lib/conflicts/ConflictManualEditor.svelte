@@ -4,6 +4,7 @@
   import type { Editor } from '@pierre/diffs/edit'
   import type { AppearanceSettings } from '../theme'
   import { buildPierreDiffUnsafeCss, resolvePierreDiffTheme } from '../theme/pierre'
+  import { EditableFile } from '../workspace/editable-file'
 
   export let name: string
   export let contents: string
@@ -65,7 +66,7 @@
     if (!host || !editor || (!force && renderedKey === key)) return
     detachEditor?.()
     fileView?.cleanUp()
-    fileView = new File({
+    fileView = new EditableFile({
       theme: resolvePierreDiffTheme(appearanceSettings),
       themeType: resolvedThemeMode,
       overflow: 'scroll',

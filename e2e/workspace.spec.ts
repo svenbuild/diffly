@@ -1255,6 +1255,57 @@ for (const [size, length, line] of [['small', 60, 30], ['large', 600, 300]] as c
   })
 }
 
+test('types into the line that was clicked in the File view after lines were added, removed and pasted', async () => {
+  const path = join(right, 'app.ts')
+  let lines = Array.from({ length: 40 }, (_, index) => `const value${index + 1} = ${index + 1}`)
+  await writeFile(path, lines.join('\n'))
+  await reloadPage()
+  await page.getByRole('button', { name: 'Edit', exact: true }).click()
+  const editor = page.getByRole('region', { name: /Editing/ })
+  await expect(editor.locator('[data-caret]')).toBeVisible()
+  await editor.getByRole('button', { name: 'File', exact: true }).click()
+  const rows = editor.locator('[contenteditable="true"] [data-line]')
+  const numbers = editor.locator('[data-gutter] [data-column-number]')
+  const click = async (line: number) => {
+    const row = rows.nth(line - 1)
+    await row.click({ position: { x: (await row.boundingBox())!.width - 10, y: 5 } })
+    await expect(row).toHaveAttribute('data-editor-active-line')
+  }
+  const expectLines = async (next: string[]) => {
+    lines = next
+    await expect(rows).toHaveText(lines)
+    await expect(numbers).toHaveText(lines.map((_, index) => String(index + 1)))
+  }
+  const undo = (undone: string[]) => editor.getByRole('button', { name: 'Undo', exact: true }).click().then(() => expectLines(undone))
+
+  await click(10)
+  await page.keyboard.press('Enter')
+  await expectLines(lines.toSpliced(10, 0, ''))
+  await click(13)
+  await page.keyboard.type(' typed')
+  await expectLines(lines.with(12, `${lines[12]} typed`))
+
+  const before = lines
+  await click(5)
+  await app.evaluate(({ clipboard }) => clipboard.writeText('\nfirst\nsecond\nthird'))
+  await page.keyboard.press('ControlOrMeta+V')
+  await expectLines(lines.toSpliced(5, 0, 'first', 'second', 'third'))
+  await undo(before)
+
+  // One cursor in each of two lines.
+  await rows.nth(2).click({ position: { x: 10, y: 5 } })
+  await expect(rows.nth(2)).toHaveAttribute('data-editor-active-line')
+  await page.keyboard.press('ControlOrMeta+D')
+  await expect(editor.locator('[data-selection-range]')).not.toHaveCount(0)
+  await page.keyboard.press('ControlOrMeta+D')
+  await expect(editor.locator('[data-caret]')).toHaveCount(2)
+  await page.keyboard.press('Enter')
+  await expectLines(lines.toSpliced(2, 2, '', ' value3 = 3', '', ' value4 = 4'))
+  await undo(before)
+  await editor.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect.poll(() => readFile(path, 'utf8')).toBe(before.join('\n'))
+})
+
 test('keeps the caret when another program empties the file before it writes the new text', async () => {
   const path = join(right, 'app.ts')
   const lines = Array.from({ length: 60 }, (_, index) => `const value${index + 1} = ${index + 1}\n`)
