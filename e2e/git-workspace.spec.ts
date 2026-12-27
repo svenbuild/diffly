@@ -534,6 +534,26 @@ test('puts the caret at a search result in another file', async () => {
   await expect(page.locator('.workspace-editor [data-line="1"][data-editor-active-line]')).toBeVisible()
 })
 
+test('stays in the file that was selected while a search result was still loading', async () => {
+  await writeChangedFiles(['a.txt', 'b.txt'])
+  await launchGitWorkspace()
+  await selectFile('a.txt')
+  await page.getByRole('button', { name: 'Edit', exact: true }).click()
+  const editor = page.getByRole('region', { name: 'Editing a.txt' })
+  await expect(editor.locator('[data-caret]')).toBeVisible()
+  await search(page, 'changed b.txt', 1)
+  const release = await holdBack('diffly:documents:open')
+  await searchResults(page).first().click()
+  await release.called()
+  await selectFile('a.txt')
+  await expect(editor.locator('[contenteditable="true"]')).toContainText('changed a.txt')
+  await release()
+  // The late result would come within a few frames.
+  await page.waitForTimeout(500)
+  await expect(editor.locator('[contenteditable="true"]')).toContainText('changed a.txt')
+  await expect(page.getByRole('region', { name: 'Editing b.txt' })).toHaveCount(0)
+})
+
 for (const [size, length] of [['small', 120], ['large', 600]] as const) {
   test(`goes on at the same place of a ${size} file after a reload in Edit`, async () => {
     const path = join(root, 'file.ts')

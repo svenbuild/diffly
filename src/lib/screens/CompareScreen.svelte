@@ -437,6 +437,8 @@
     await tick()
     if (editing) {
       await workspaceDocumentController.open(match.target)
+      // Another file was selected while this one was loading.
+      if (entry && selectedRelativePath !== entry.relativePath) return
       workspaceDocumentController.focusMatch(
         match.target,
         match.lineNumber,
