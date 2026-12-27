@@ -407,6 +407,11 @@
 
   async function navigateToSearchMatch(result: SearchResult) {
     const match = matchInEntries(result, directoryEntries)
+    if ($documentWorkspace.mode === 'edit' && match.side === 'left' && match.target.kind === 'scratch') {
+      // The editor would show a copy of the old version in place of the file, whose unsaved text is then out of reach.
+      if (!selectWorkspaceMode('review')) return
+      await tick()
+    }
     const editing = $documentWorkspace.mode === 'edit'
     // The diff can show another version of the file, the editor opens exactly the one that was found.
     const exact = directoryEntries.find((candidate) => candidate.diffEntryId === match.entryId)

@@ -347,6 +347,31 @@ test('shows search results and names an unchanged line that a Git compare does n
   await expect(notice).toHaveCount(0)
 })
 
+test('shows a search result of the old version in the diff and keeps the unsaved text', async () => {
+  const lines = Array.from({ length: 300 }, (_, line) => `const value${line} = ${line}`)
+  await writeFile(join(root, 'file.ts'), lines.join('\n'))
+  await git(['add', '.'])
+  await git(['commit', '-m', 'base'])
+  await writeFile(join(root, 'file.ts'), lines.toSpliced(200, 1).with(5, 'const changed = 5').join('\n'))
+  await launchGitWorkspace()
+  const edit = page.getByRole('button', { name: 'Edit', exact: true })
+  await edit.click()
+  const editor = page.getByRole('region', { name: 'Editing file.ts' })
+  await expect(editor.locator('[data-caret]')).toBeVisible()
+  await page.keyboard.type('// unsaved ')
+  await expect(editor.getByText('// unsaved')).toBeVisible()
+
+  await search(page, 'const value200 = 200', 1)
+  await searchResults(page).click()
+  await expect(editor).toHaveCount(0)
+  await expectInMiddle(page, 'const value200 = 200', 201)
+  await expect(page.getByRole('button', { name: 'Save All (1)', exact: true })).toBeVisible()
+  await edit.click()
+  await expect(editor.getByText('// unsaved')).toBeVisible()
+  await editor.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect.poll(() => readFile(join(root, 'file.ts'), 'utf8')).toContain('// unsaved const value0')
+})
+
 function selectedPath() {
   return page.evaluate(() => (window as unknown as {
     __difflyE2E: { getState(): { selectedRelativePath: string | null } }

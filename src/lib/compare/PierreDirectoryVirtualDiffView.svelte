@@ -1690,13 +1690,15 @@
     if (!detail || !Number.isSafeInteger(detail.lineNumber) || !detail.side) return
     const item = entries.find((candidate) => candidate.entry.diffEntryId === detail.entryId)
     const id = item?.entry.relativePath ?? selectedRelativePath
-    if (!id || !codeView?.getItem(id)) return
+    if (!id || (codeView && !codeView.getItem(id))) return
     // A scroll right before must not drop the line again.
-    syncUserScroll(codeView)
+    if (codeView) syncUserScroll(codeView)
     releaseFile()
     interactionMessage = ''
     if (collapsedPaths.has(id)) toggleEntry(id)
     pendingLine = { id, side: detail.side, lineNumber: detail.lineNumber!, revision: scrollTargetRevision }
+    // Right after Edit the view is not there yet, and goes to the line itself.
+    if (!codeView) return
     if (codeView.getItem(id)?.type === 'diff') restorePosition()
     else scrollToFileStart(codeView, id)
   }
