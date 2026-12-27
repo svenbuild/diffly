@@ -1204,8 +1204,8 @@ for (const [size, length, line] of [['small', 60, 30], ['large', 600, 300]] as c
     const host = editor.locator('.workspace-editor-host')
     const row = editor.locator('[contenteditable="true"] [data-line]').filter({ hasText: `const value${line} ` })
     const caret = editor.locator('[data-caret]')
-    const top = async () => Math.round((await row.boundingBox())!.y)
     // Neither of them has a box for a moment while the file is drawn again.
+    const top = async () => (await row.boundingBox())?.y ?? Infinity
     const caretInRow = async () => Math.abs(((await caret.boundingBox())?.y ?? Infinity) - ((await row.boundingBox())?.y ?? 0)) < 3
     const save = async () => {
       await editor.getByRole('button', { name: 'Save', exact: true }).click()
@@ -1222,20 +1222,22 @@ for (const [size, length, line] of [['small', 60, 30], ['large', 600, 300]] as c
     await page.keyboard.type(' one')
     await expect(row).toHaveText(`const value${line} = ${line} one`)
     await save()
+    await expect.poll(top).toBeLessThan(Infinity)
     const before = await top()
 
     await writeFile(path, `// new\n// new too\n${await readFile(path, 'utf8')}`.replace(`value${line + 3} `, 'changed '))
     await expect(row).toHaveAttribute('data-line', String(line + 2))
     await expect.poll(caretInRow).toBe(true)
-    expect(Math.abs(await top() - before)).toBeLessThan(3)
+    await expect.poll(async () => Math.abs(await top() - before)).toBeLessThan(3)
     await page.keyboard.type(' two')
     await expect(row).toHaveText(`const value${line} = ${line} one two`)
 
     for (const view of ['File', 'Diff']) {
       await editor.getByRole('button', { name: view, exact: true }).click()
-      await expect.poll(caretInRow).toBe(true)
+      // Right behind the click: the letters must not get lost while the file is drawn again.
       await page.keyboard.type(` ${view}`)
-      await expect(row).toHaveText(new RegExp(`${view}$`))
+      await expect(row).toHaveText(new RegExp(` ${view}$`))
+      await expect.poll(caretInRow).toBe(true)
     }
     await save()
 
@@ -1252,6 +1254,27 @@ for (const [size, length, line] of [['small', 60, 30], ['large', 600, 300]] as c
     expect(await saved()).toBe(line + 1)
   })
 }
+
+test('keeps the caret when another program empties the file before it writes the new text', async () => {
+  const path = join(right, 'app.ts')
+  const lines = Array.from({ length: 60 }, (_, index) => `const value${index + 1} = ${index + 1}\n`)
+  await writeFile(path, lines.join(''))
+  await reloadPage()
+  await page.getByRole('button', { name: 'Edit', exact: true }).click()
+  const editor = page.getByRole('region', { name: /Editing/ })
+  const text = editor.locator('[contenteditable="true"]')
+  const row = text.locator('[data-line]').filter({ hasText: 'const value30 ' })
+  await expect(editor.locator('[data-caret]')).toBeVisible()
+  await row.click({ position: { x: (await row.boundingBox())!.width - 10, y: 5 } })
+  await expect(row).toHaveAttribute('data-editor-active-line')
+  await writeFile(path, '')
+  await expect(text).not.toContainText('value')
+  await writeFile(path, `// new\n${lines.join('')}`)
+  await expect(row).toHaveAttribute('data-editor-active-line')
+  await expect(editor.locator('[data-caret]')).toBeVisible()
+  await page.keyboard.type(' typed')
+  await expect(row).toHaveText('const value30 = 30 typed')
+})
 
 test('recovers a debounced editor draft after an unclean shutdown', async () => {
   await page.getByRole('button', { name: 'Edit', exact: true }).click()
