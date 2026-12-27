@@ -532,6 +532,63 @@ test('puts the caret at a search result in another file', async () => {
   await expect(page.locator('.workspace-editor [data-line="1"][data-editor-active-line]')).toBeVisible()
 })
 
+for (const [size, length] of [['small', 120], ['large', 600]] as const) {
+  test(`goes on at the same place of a ${size} file after a reload in Edit`, async () => {
+    const path = join(root, 'file.ts')
+    const lines = Array.from({ length }, (_, line) => `const value${line} = ${line}`)
+    for (const name of ['file.ts', 'next.ts']) await writeFile(join(root, name), lines.join('\n'))
+    await git(['add', '.'])
+    await git(['commit', '-m', 'base'])
+    for (const name of ['file.ts', 'next.ts']) await writeFile(join(root, name), ['new', ...lines].join('\n'))
+    await launchGitWorkspace()
+    await selectFile('file.ts')
+    await page.getByRole('button', { name: 'Edit', exact: true }).click()
+    const editor = page.locator('.workspace-editor')
+    const host = editor.locator('.workspace-editor-host')
+    const caret = editor.locator('[data-caret]')
+    const row = editor.locator('[contenteditable="true"] [data-line]').filter({ hasText: 'const value80 ' })
+    await expect(caret).toBeVisible()
+    await expect(async () => {
+      await host.evaluate((element) => { element.scrollTop = 900 })
+      await expect(row).toBeInViewport({ timeout: 500 })
+    }).toPass()
+    await row.click({ position: { x: (await row.boundingBox())!.width - 10, y: 5 } })
+    await expect(row).toHaveAttribute('data-editor-active-line')
+    await page.keyboard.type(' one')
+    await expect(row).toHaveText('const value80 = 80 one')
+    await editor.getByRole('button', { name: 'Save', exact: true }).click()
+    await expect.poll(() => readFile(path, 'utf8')).toContain('80 one')
+    const top = async () => (await row.boundingBox())?.y ?? Infinity
+    const before = await top()
+
+    await reloadComparison()
+    await expect(row).toHaveAttribute('data-editor-active-line')
+    await expect(caret).toBeVisible()
+    await expect.poll(async () => Math.abs(await top() - before)).toBeLessThan(3)
+    await page.keyboard.type(' two')
+    await expect(row).toHaveText('const value80 = 80 one two')
+
+    // Save All before the reload, and lines that another program has added.
+    await page.keyboard.press('F5')
+    await page.getByRole('dialog').getByRole('button', { name: 'Save All', exact: true }).click()
+    await expect.poll(() => readFile(path, 'utf8')).toContain('80 one two')
+    await expect(row).toHaveAttribute('data-editor-active-line')
+    await expect(caret).toBeVisible()
+    await writeFile(path, `${'above\n'.repeat(12)}${await readFile(path, 'utf8')}`)
+    await reloadComparison()
+    await expect(row).toHaveAttribute('data-line', '94')
+    await expect(caret).toBeVisible()
+    await page.keyboard.type(' three')
+    await expect(row).toHaveText('const value80 = 80 one two three')
+    await editor.getByRole('button', { name: 'Save', exact: true }).click()
+    await expect.poll(() => readFile(path, 'utf8')).toContain('80 one two three')
+
+    // Another file still opens at its start.
+    await selectFile('next.ts')
+    await expect(editor.locator('[data-line="1"][data-editor-active-line]')).toBeVisible()
+  })
+}
+
 function selectedPath() {
   return page.evaluate(() => (window as unknown as {
     __difflyE2E: { getState(): { selectedRelativePath: string | null } }

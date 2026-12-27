@@ -23,6 +23,8 @@
   export let resolvedThemeMode: 'light' | 'dark'
   export let viewMode: 'sideBySide' | 'unified' = 'sideBySide'
   export let onSaved: () => Promise<void> | void = () => {}
+  /** What is compared. Other repositories can have a file with the same path. */
+  export let comparison = ''
   export let reviewSessionId = ''
   export let reviewEntryId = ''
   export let opening = false
@@ -46,6 +48,7 @@
   // a second on a CPU slowed down 20 times, so only one that hangs gets here.
   const HIGHLIGHTER_WAIT_MS = 5000
   let renderedDocumentId = ''
+  let renderedFile = ''
   let loading = true
   let error = ''
   let ready = false
@@ -67,6 +70,8 @@
 
   $: canUndo = ready && Boolean(editor?.canUndo) && historyRevision >= 0
   $: canRedo = ready && Boolean(editor?.canRedo) && historyRevision >= 0
+  // A reload opens the same file in a new session.
+  $: fileKey = JSON.stringify({ comparison, ...state.document.target, sessionId: '', sourceSessionId: '' })
   $: documentKey = `${state.id}:${reviewSessionId}:${reviewEntryId}`
   $: if (editor && requestedDocument !== documentKey) {
     requestedDocument = documentKey
@@ -110,6 +115,9 @@
           historyRevision += 1
         },
       })
+      // When the width changes, the library focuses its text again, and the browser would scroll to the start of it.
+      const { focus } = editor
+      editor.focus = (options) => focus.call(editor, options?.lineNumber === undefined ? { ...options, preventScroll: true } : options)
     }).catch(cause => { error = message(cause); loading = false })
     return () => { cancelled = true }
   })
@@ -196,7 +204,7 @@
   function renderDocument(key: string) {
     if (!host || !editor || !baseline) return
     if (readyFrame !== null) cancelAnimationFrame(readyFrame)
-    if (renderedDocumentId !== state.id || handledFocusRevision !== state.focusRevision) place = null
+    if (renderedFile !== fileKey || state.focusRevision > shownHit.focusRevision) place = null
     else if (editor.getState().selections?.length) place = readPlace(editor)
     settled = null
     ready = false
@@ -234,6 +242,7 @@
       disposeFileView = () => view.cleanUp()
     }
     renderedDocumentId = state.id
+    renderedFile = fileKey
     detach = editor.edit(fileView)
     renderedKey = key
     let moved: ReturnType<typeof movePlace> | null = null

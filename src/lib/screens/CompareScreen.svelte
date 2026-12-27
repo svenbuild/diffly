@@ -802,6 +802,7 @@
         state={$activeWorkspaceDocument}
         opening={$documentWorkspace.loading}
         {isActiveScreen}
+        comparison={JSON.stringify(activeDiffSource)}
         onSurfaceChange={(surface) => editSurface = surface}
         onSettled={(documentKey) => settledDocumentKey = documentKey}
         {appearanceSettings}
