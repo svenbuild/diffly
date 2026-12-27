@@ -270,12 +270,14 @@ function relocateThreads(
   for (const thread of threads) {
     const side = reviewSide(diff, thread.anchor.side)
     const result = relocateReviewAnchor(thread.anchor, side.contents, side.revision)
-    if (result.state === 'relocated') {
+    // The old text can be back, for example after a look at another Git tab.
+    if (result.state === 'relocated' || (result.state === 'unchanged' && thread.state === 'outdated')) {
       thread.anchor = result.anchor
-      if (thread.state === 'outdated') thread.state = 'open'
+      if (thread.state === 'outdated') thread.state = thread.wasResolved ? 'resolved' : 'open'
       thread.updatedAt = new Date().toISOString()
       changed = true
     } else if (result.state === 'outdated' && thread.state !== 'outdated') {
+      thread.wasResolved = thread.state === 'resolved'
       thread.state = 'outdated'
       thread.updatedAt = new Date().toISOString()
       changed = true

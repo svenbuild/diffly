@@ -59,6 +59,32 @@ describe('ReviewService', () => {
     expect(relocated?.state).toBe('open')
   })
 
+  it('shows a comment again when the text it was written for is back', async () => {
+    const left = join(root, 'left.txt')
+    const right = join(root, 'right.txt')
+    const text = 'one\ntwo changed\nanchor\nfour\n'
+    await writeFile(left, 'one\ntwo\nanchor\nfour\n')
+    await writeFile(right, text)
+    const sessions = new DiffSessionService({ localProvider: new LocalProvider() })
+    const { sessionId } = await sessions.create(
+      { kind: 'local', compareMode: 'file', leftPath: left, rightPath: right },
+      { ignoreCase: false, ignoreWhitespace: false },
+    )
+    const service = new ReviewService(sessions, new ReviewStore(join(root, 'reviews')))
+    const comment = (lineNumber: number, body: string) =>
+      service.createThread({ sessionId, entryId: 'file', side: 'additions', lineNumber, body, author })
+    await comment(2, 'open')
+    await service.setThreadState(sessionId, (await comment(2, 'resolved')).id, 'resolved')
+    const states = async (contents: string) => {
+      await writeFile(right, contents)
+      await sessions.refresh(sessionId)
+      return (await service.listThreads(sessionId, 'file')).map((thread) => thread.state)
+    }
+
+    expect(await states('one\ntwo\nanchor\nfour\n')).toEqual(['outdated', 'outdated'])
+    expect(await states(text)).toEqual(['open', 'resolved'])
+  })
+
   it('resolves, reopens, and exports a versioned bundle', async () => {
     const left = join(root, 'left.txt')
     const right = join(root, 'right.txt')
