@@ -373,6 +373,8 @@ test('shows a search result of the old version in the diff and keeps the unsaved
 })
 
 test('shows a search result of the old version in the tab that has its line', async () => {
+  // Five results from each of the four tabs.
+  test.slow()
   const lines = Array.from({ length: 300 }, (_, line) => `const value${line} = ${line}`)
   const write = (name: string, text: string[]) => writeFile(join(root, name), text.join('\n'))
   await write('file.ts', lines)
@@ -416,6 +418,11 @@ test('shows a search result of the old version in the tab that has its line', as
       await expect.poll(selectedPath).toBe(file)
       await test.step(`${text} from ${tab}`, () => expectInMiddle(page, text, number))
       await expect(page.getByRole('button', { name: 'Save All (1)', exact: true })).toBeVisible()
+      // The same without Edit.
+      if (number !== 51) continue
+      await tabs.getByRole('button', { name: new RegExp(`^${tab}`) }).click()
+      await result.click()
+      await test.step(`${text} from ${tab} without Edit`, () => expectInMiddle(page, text, number))
     }
     await page.getByRole('button', { name: 'Search', exact: true }).click()
   }
