@@ -251,6 +251,27 @@ describe('ConflictService integration', () => {
     expect((await runGit(root, ['ls-files', '--unmerged'])).stdout).not.toBe('')
   })
 
+  it('keeps what another program writes right after the resolution was written', async () => {
+    const { path, session, entry } = await openConflict()
+    const service = new ConflictService(sessions!, new OperationJournal(join(root, '.journal')))
+    const { revision } = await service.open(session.sessionId, entry!.id)
+    const actual = await vi.importActual<typeof import('../atomic-file')>('../atomic-file')
+    vi.mocked(replaceFile).mockImplementation(async (from, to) => {
+      await actual.replaceFile(from, to)
+      if (to === path) await writeFile(path, 'from another program\n')
+    })
+    try {
+      await expect(service.resolve({
+        sessionId: session.sessionId, entryId: entry!.id, expectedRevision: revision,
+        resolution: { kind: 'contents', contents: 'typed\n' },
+      })).rejects.toThrow('newer version of another program')
+    } finally {
+      vi.mocked(replaceFile).mockImplementation(actual.replaceFile)
+    }
+    expect(await readFile(path, 'utf8')).toBe('from another program\n')
+    expect((await runGit(root, ['ls-files', '--unmerged'])).stdout).not.toBe('')
+  })
+
   it('resolves with the merged text on the second try after Git was locked', async () => {
     const { path, session, entry } = await openConflict()
     const service = new ConflictService(sessions!, new OperationJournal(join(root, '.journal')))

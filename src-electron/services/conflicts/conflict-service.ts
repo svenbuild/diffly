@@ -144,7 +144,9 @@ export class ConflictService {
             }, false)
         await writeAtomic(path, bytes, document.workingFile?.format.mode ?? stage?.mode ?? chosen?.mode ?? 0o100644)
         // Before Git runs, or an edit made meanwhile would count as a part of the resolution.
-        resolvedFile = await fileVersion(path)
+        const written = await readWorkingSnapshot(path)
+        resolvedFile = snapshotVersion({ ...written, exists: true, bytes: Buffer.from(bytes).toString('base64') })
+        if (snapshotVersion(written) !== resolvedFile) throw new Error('Another program changed the file.')
         await runGit(entry.repositoryRoot, ['add', '--', entry.path])
         if (await fileVersion(path) !== resolvedFile) {
           // Another program changed the file. Before Git read it, that text is staged in place of the resolution.
@@ -268,7 +270,11 @@ async function readWorkingSnapshot(path: string): Promise<ConflictUndoData['work
 }
 
 async function fileVersion(path: string) {
-  return sha256(JSON.stringify(await readWorkingSnapshot(path)))
+  return snapshotVersion(await readWorkingSnapshot(path))
+}
+
+function snapshotVersion(snapshot: ConflictUndoData['working']) {
+  return sha256(JSON.stringify(snapshot))
 }
 
 async function indexVersion({ repositoryRoot, path }: ConflictUndoData) {
