@@ -1,3 +1,8 @@
+<script module lang="ts">
+  /** The last search hit that was shown. A file that is opened again later must not go back to its older one. */
+  const shownHit = { focusRevision: 0 }
+</script>
+
 <script lang="ts">
   import { onDestroy, onMount } from 'svelte'
   import { File, FileDiff, VirtualizedFileDiff, getFiletypeFromFileName, preloadHighlighter, type EditorState, type FileContents } from '@pierre/diffs'
@@ -71,7 +76,7 @@
   $: if (editor && baseline && !loading && renderKey !== renderedKey) renderDocument(renderKey)
   $: if (ready || error) onSettled(documentKey)
   $: if (ready && editor && handledFocusRevision !== state.focusRevision) {
-    handledFocusRevision = state.focusRevision
+    handledFocusRevision = shownHit.focusRevision = state.focusRevision
     editor.setState({ selections: state.selections })
     const selection = state.selections[0]
     if (selection) editor.focus({ lineNumber: selection.start.line + 1, character: selection.start.character })
@@ -251,8 +256,9 @@
         const top = rowTop(line) ?? (fileView instanceof VirtualizedFileDiff ? fileView.getLinePosition(line + 1)?.top : undefined)
         editor.setState({ selections, view: { scrollLeft, scrollTop: top === undefined || offset === undefined ? place.view.scrollTop : top - offset } })
       } else editor.setState({ selections: state.selections, view: { scrollLeft: 0, scrollTop: state.scrollTop } })
-      openedByHit = state.focusRevision > 0 && handledFocusRevision !== state.focusRevision
+      openedByHit = state.focusRevision > shownHit.focusRevision
       handledFocusRevision = state.focusRevision
+      if (openedByHit) shownHit.focusRevision = state.focusRevision
       ready = true
       historyRevision += 1
       if (place) {
@@ -283,7 +289,10 @@
           settled.scrollTop = host.scrollTop
         }
         takeFocus(editor)
-      } else if (openedByHit || !typesElsewhere()) editor.focus({ lineNumber: 'first-visible' })
+      } else if (openedByHit && state.selections[0]) {
+        const { line, character } = state.selections[0].start
+        editor.focus({ lineNumber: line + 1, character })
+      } else if (!typesElsewhere()) editor.focus({ lineNumber: 'first-visible' })
     }
     if (place) void restoreAtOnce()
     else readyFrame = requestAnimationFrame(restore)

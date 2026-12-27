@@ -481,6 +481,33 @@ test('leaves the focus in the search when a file that opens slowly is shown', as
   }
 })
 
+test('puts the caret at a search result in another file', async () => {
+  const lines = Array.from({ length: 300 }, (_, line) => `const value${line} = ${line}`)
+  const names = ['large.ts', 'other.ts', 'small.ts']
+  const write = async (...added: string[]) => {
+    for (const name of names) await writeFile(join(root, name), [...added, ...lines.slice(name === 'small.ts' ? 180 : 0)].join('\n'))
+  }
+  await write()
+  await git(['add', '.'])
+  await git(['commit', '-m', 'base'])
+  await write('new')
+  await launchGitWorkspace()
+  await selectFile('other.ts')
+  await page.getByRole('button', { name: 'Edit', exact: true }).click()
+  await expect(page.locator('.workspace-editor [data-caret]')).toBeVisible()
+  await search(page, 'const value250 = 250', 6)
+  const row = page.locator('.workspace-editor [contenteditable="true"] [data-line]').filter({ hasText: 'const value250 = 250' })
+  for (const [name, line] of [['small.ts', 72], ['large.ts', 252], ['small.ts', 72]] as const) {
+    await searchResults(page).filter({ hasText: `${name}:${line}` }).click()
+    await expect(page.getByRole('region', { name: `Editing ${name}` })).toBeVisible()
+    await expect(row).toHaveAttribute('data-editor-active-line')
+    await expect(row).toBeInViewport()
+  }
+  // Without a result a file opens at its start, also one that had a result before.
+  await selectFile('large.ts')
+  await expect(page.locator('.workspace-editor [data-line="1"][data-editor-active-line]')).toBeVisible()
+})
+
 function selectedPath() {
   return page.evaluate(() => (window as unknown as {
     __difflyE2E: { getState(): { selectedRelativePath: string | null } }

@@ -57,6 +57,8 @@ const defaultApi: DocumentApi = {
 
 export class DocumentController {
   private openGeneration = 0
+  /** One for all documents, so that the newest search hit has the highest number. */
+  private focusRevision = 0
   private recoverySessionId = ''
   private readonly saves = new Set<Promise<void>>()
   private readonly externalReads = new Map<string, number>()
@@ -388,7 +390,7 @@ export class DocumentController {
           end: { line: Math.max(0, lineNumber - 1), character: endColumn },
           direction: 1,
         }],
-        focusRevision: current.focusRevision + 1,
+        focusRevision: this.focusRevision += 1,
       })
       return { ...state, documents, activeDocumentId: id, mode: 'edit' }
     })
