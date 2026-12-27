@@ -43,7 +43,7 @@
   import { workspaceDocumentController } from '../workspace/document-controller'
   import SearchPanel from '../search/SearchPanel.svelte'
   import { comparisonSearch, type SearchResult } from '../search/search-store'
-  import { matchInEntries, workspaceSearchController } from '../search/search-controller'
+  import { matchInEntries, matchInDiffs, workspaceSearchController } from '../search/search-controller'
   import ReviewWorkspacePanel from '../review/ReviewWorkspacePanel.svelte'
   import { STARTED_RESOLUTION_MESSAGE, workspaceConflictController } from '../conflicts/conflict-controller'
   import { conflictStore } from '../conflicts/conflict-store'
@@ -94,6 +94,8 @@
   export let resolvedThemeMode: 'light' | 'dark'
   export let selectEntry: (entry: DirectoryEntryResult) => Promise<void>
   export let gitScope: GitWorkingTreeScope = 'all'
+  /** The entries of all tabs. */
+  export let gitScopeDirectoryEntries: DirectoryEntryResult[] = []
   export let gitScopeCounts: Record<GitWorkingTreeScope, number> = {
     all: 0,
     staged: 0,
@@ -406,10 +408,13 @@
   }
 
   async function navigateToSearchMatch(result: SearchResult) {
-    const match = matchInEntries(result, directoryEntries)
+    let match = matchInEntries(result, directoryEntries)
     if ($documentWorkspace.mode === 'edit' && match.side === 'left' && match.target.kind === 'scratch') {
       // The editor would show a copy of the old version in place of the file, whose unsaved text is then out of reach.
       if (!selectWorkspaceMode('review')) return
+      match = matchInDiffs(result, directoryEntries, gitScopeDirectoryEntries)
+      const scope = gitScopeDirectoryEntries.find((entry) => entry.diffEntryId === match.entryId)?.diffEntryScope
+      if (scope) setGitScope(scope)
       await tick()
     }
     const editing = $documentWorkspace.mode === 'edit'

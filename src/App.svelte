@@ -3040,6 +3040,7 @@
     {startCompareSidebarResize}
     {activeDiff}
     {gitScope}
+    {gitScopeDirectoryEntries}
     {gitScopeCounts}
     setGitScope={applyGitScope}
     detailLoader={directoryDetailLoader}

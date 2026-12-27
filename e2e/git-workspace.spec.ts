@@ -372,6 +372,82 @@ test('shows a search result of the old version in the diff and keeps the unsaved
   await expect.poll(() => readFile(join(root, 'file.ts'), 'utf8')).toContain('// unsaved const value0')
 })
 
+test('shows a search result of the old version in the tab that has its line', async () => {
+  const lines = Array.from({ length: 300 }, (_, line) => `const value${line} = ${line}`)
+  const write = (name: string, text: string[]) => writeFile(join(root, name), text.join('\n'))
+  await write('file.ts', lines)
+  await write('other.ts', lines.map((line) => `other ${line}`))
+  await git(['add', '.'])
+  await git(['commit', '-m', 'base'])
+  // Every version has other line numbers. Line 50 is only gone in the staged one, 101 also in the file,
+  // 200 only in the file, and the new line 150 is only in the staged one.
+  await write('file.ts', ['staged', ...lines.with(150, 'const index150 = 150').filter((_, line) => line !== 50 && line !== 101)])
+  await write('other.ts', lines.map((line) => `other ${line}`).toSpliced(150, 1))
+  await git(['add', '.'])
+  await write('file.ts', ['new', 'new', 'new', ...lines.filter((_, line) => line !== 101 && line !== 200)])
+  await write('new.ts', ['new'])
+  await launchGitWorkspace()
+  const edit = page.getByRole('button', { name: 'Edit', exact: true })
+  await edit.click()
+  await expect(page.locator('.workspace-editor [data-caret]')).toBeVisible()
+  await page.keyboard.type('// unsaved ')
+  await edit.click()
+
+  const tabs = page.getByRole('group', { name: 'Git scope' })
+  for (const [text, number, file, lineScope = 'All files'] of [
+    ['const value50 = 50', 51, 'file.ts'],
+    ['const value101 = 101', 102, 'file.ts'],
+    ['const value200 = 200', 201, 'file.ts'],
+    ['const index150 = 150', 150, 'file.ts', 'Deleted lines'],
+    ['other const value150 = 150', 151, 'other.ts'],
+  ] as const) {
+    await page.getByRole('button', { name: 'Search', exact: true }).click()
+    const panel = page.getByRole('complementary', { name: 'Search entire comparison' })
+    await panel.getByPlaceholder('Search comparison').fill(text)
+    await panel.getByLabel('Search scope').selectOption(lineScope)
+    const result = searchResults(page).filter({ hasText: `${file}:${number}` }).first()
+    await expect(result).toContainText(text)
+    for (const tab of ['All', 'Staged', 'Unstaged', 'Untracked']) {
+      await tabs.getByRole('button', { name: new RegExp(`^${tab}`) }).click()
+      await edit.click()
+      await expect(page.locator('.workspace-editor [contenteditable="true"]')).toBeVisible()
+      await result.click()
+      await expect(page.locator('.workspace-editor')).toHaveCount(0)
+      await expect.poll(selectedPath).toBe(file)
+      await test.step(`${text} from ${tab}`, () => expectInMiddle(page, text, number))
+      await expect(page.getByRole('button', { name: 'Save All (1)', exact: true })).toBeVisible()
+    }
+    await page.getByRole('button', { name: 'Search', exact: true }).click()
+  }
+})
+
+test('shows a search result of the old version of a commit in the diff', async () => {
+  const lines = Array.from({ length: 300 }, (_, line) => `const value${line} = ${line}`)
+  for (const name of ['a.ts', 'b.ts']) await writeFile(join(root, name), lines.join('\n'))
+  await git(['add', '.'])
+  await git(['commit', '-m', 'base'])
+  for (const name of ['a.ts', 'b.ts']) await writeFile(join(root, name), lines.toSpliced(200, 1).join('\n'))
+  await git(['commit', '-am', 'remove a line'])
+  await writeFile(join(root, 'new.ts'), 'new\n')
+  await launchGitWorkspace()
+  await openLastCommit()
+  await selectFile('a.ts')
+  await page.getByRole('button', { name: 'Edit', exact: true }).click()
+  await expect(page.locator('.workspace-editor [data-caret]')).toBeVisible()
+  await page.keyboard.type('// unsaved ')
+  await search(page, 'const value200 = 200', 2)
+  for (const file of ['b.ts', 'a.ts']) {
+    await searchResults(page).filter({ hasText: file }).click()
+    await expect(page.locator('.workspace-editor')).toHaveCount(0)
+    await expect.poll(selectedPath).toBe(file)
+    await expectInMiddle(page, 'const value200 = 200', 201)
+    await expect(page.getByRole('button', { name: 'Save All (1)', exact: true })).toBeVisible()
+    await page.getByRole('button', { name: 'Edit', exact: true }).click()
+    await expect(page.getByRole('region', { name: `Editing ${file}` }).locator('[data-caret]')).toBeVisible()
+  }
+  await expect(page.getByRole('region', { name: 'Editing a.ts' }).getByText('// unsaved')).toBeVisible()
+})
+
 function selectedPath() {
   return page.evaluate(() => (window as unknown as {
     __difflyE2E: { getState(): { selectedRelativePath: string | null } }

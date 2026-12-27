@@ -118,6 +118,18 @@ export function matchInEntries(result: SearchResult, entries: Array<Pick<Directo
   return [result, ...result.twins ?? []].find((match) => ids.has(match.entryId)) ?? result
 }
 
+/** The same in the first tab whose diff shows the line: the open one if possible. */
+export function matchInDiffs(result: SearchResult, shown: DirectoryEntryResult[], entries: DirectoryEntryResult[]) {
+  const match = matchInEntries(result, shown)
+  return [match, result, ...result.twins ?? []].find(({ entryId, side, lineNumber }) => {
+    const patch = entries.find((entry) => entry.diffEntryId === entryId)?.diffPatchText ?? ''
+    return [...patch.matchAll(/^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/gm)].some(([, left, leftCount = 1, right, rightCount = 1]) => {
+      const [start, count] = (side === 'left' ? [left, leftCount] : [right, rightCount]).map(Number)
+      return lineNumber >= start! && lineNumber < start! + count!
+    })
+  }) ?? match
+}
+
 /** A working tree file has one entry per scope, but only one text. */
 function documentKey(target: DocumentTarget, path: string) {
   return target.kind === 'gitWorktree' ? `${target.sessionId}:${path}` : workspaceDocumentId(target)
