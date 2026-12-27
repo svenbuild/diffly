@@ -39,6 +39,7 @@
     dirtyDocumentCount,
     documentWorkspace,
     setWorkspaceMode,
+    workspaceDocumentId,
   } from '../workspace/document-store'
   import { workspaceDocumentController } from '../workspace/document-controller'
   import SearchPanel from '../search/SearchPanel.svelte'
@@ -409,8 +410,11 @@
 
   async function navigateToSearchMatch(result: SearchResult) {
     let match = matchInEntries(result, directoryEntries)
-    if ($documentWorkspace.mode === 'edit' && match.side === 'left' && match.target.kind === 'scratch') {
-      // The editor would show a copy of the old version in place of the file, whose unsaved text is then out of reach.
+    if (
+      $documentWorkspace.mode === 'edit' && match.side === 'left' && match.target.kind === 'scratch' &&
+      !$documentWorkspace.documents.get(workspaceDocumentId(match.target))?.dirty
+    ) {
+      // The editor would show a new copy of the old version in place of the file, whose unsaved text is then out of reach.
       if (!selectWorkspaceMode('review')) return
     }
     const editing = $documentWorkspace.mode === 'edit'

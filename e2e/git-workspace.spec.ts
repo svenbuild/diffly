@@ -428,6 +428,30 @@ test('shows a search result of the old version in the tab that has its line', as
   }
 })
 
+test('opens the edited copy of an old version for a search result in it', async () => {
+  await writeFile(join(root, 'a.txt'), 'first\nword\n')
+  await git(['add', '.'])
+  await git(['commit', '-m', 'base'])
+  await writeFile(join(root, 'a.txt'), 'first\n')
+  await git(['commit', '-am', 'remove a line'])
+  await writeFile(join(root, 'new.txt'), 'new\n')
+  await launchGitWorkspace()
+  await openLastCommit()
+  await selectFile('a.txt')
+  await page.getByRole('button', { name: 'Search', exact: true }).click()
+  const panel = page.getByRole('complementary', { name: 'Search entire comparison' })
+  await panel.getByPlaceholder('Search comparison').fill('word')
+  await panel.getByRole('button', { name: 'Replace…' }).click()
+  await panel.getByPlaceholder('Replace with').fill('changed')
+  await panel.getByRole('button', { name: 'Preview', exact: true }).click()
+  await panel.getByRole('button', { name: 'Replace in 1 files', exact: true }).click()
+  await panel.getByPlaceholder('Search comparison').fill('changed')
+  // Replace has opened Edit, which shows the new version.
+  await expect(page.locator('.workspace-editor [contenteditable="true"]')).toContainText('first')
+  await searchResults(page).filter({ hasText: 'a.txt' }).first().click()
+  await expect(page.locator('.workspace-editor [contenteditable="true"]')).toContainText('changed')
+})
+
 test('shows a search result of the old version of a commit in the diff', async () => {
   const lines = Array.from({ length: 300 }, (_, line) => `const value${line} = ${line}`)
   for (const name of ['a.ts', 'b.ts']) await writeFile(join(root, name), lines.join('\n'))
