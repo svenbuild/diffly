@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { modalFocus } from '../app/modal-focus'
   import { tick } from 'svelte'
 
   export let onResetPreferences: () => void
@@ -114,11 +115,13 @@
       on:click={closeResetEverythingDialog}
     ></button>
     <div
+      use:modalFocus
       aria-describedby="reset-everything-description"
       aria-labelledby="reset-everything-title"
       aria-modal="true"
       class="settings-dialog"
       role="dialog"
+      tabindex="-1"
     >
       <div class="settings-dialog-header">
         <h2 id="reset-everything-title">Reset everything?</h2>

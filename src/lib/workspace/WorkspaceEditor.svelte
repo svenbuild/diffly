@@ -4,7 +4,7 @@
 </script>
 
 <script lang="ts">
-  import { onDestroy, onMount } from 'svelte'
+  import { onDestroy, onMount, tick } from 'svelte'
   import { File, FileDiff, VirtualizedFileDiff, getFiletypeFromFileName, preloadHighlighter, type EditorState, type FileContents } from '@pierre/diffs'
   import type { Editor } from '@pierre/diffs/edit'
   import { openDiffEntry } from '../api'
@@ -36,6 +36,8 @@
 
   let host: HTMLDivElement
   let editor: Editor<undefined> | null = null
+  /** Set when the file was drawn under the settings or a dialog. */
+  let focusLater: (() => void) | null = null
   let disposeFileView: (() => void) | null = null
   let detach: (() => void) | null = null
   const colors = createEditorColors()
@@ -79,6 +81,11 @@
   }
   $: renderKey = `${documentKey}:${state.renderRevision}:${surface}:${viewMode}:${resolvedThemeMode}:${JSON.stringify(appearanceSettings)}`
   $: if (editor && baseline && !loading && renderKey !== renderedKey) renderDocument(renderKey)
+  $: if (isActiveScreen && focusLater) {
+    // Not before the dialog is gone, which keeps the focus.
+    void tick().then(focusLater)
+    focusLater = null
+  }
   $: if (ready || error) onSettled(documentKey)
   $: if (ready && editor && handledFocusRevision !== state.focusRevision) {
     handledFocusRevision = shownHit.focusRevision = state.focusRevision
@@ -207,6 +214,7 @@
     if (renderedFile !== fileKey || state.focusRevision > shownHit.focusRevision) place = null
     else if (editor.getState().selections?.length) place = readPlace(editor)
     settled = null
+    focusLater = null
     ready = false
     removeView()
     const file: FileContents = {
@@ -288,6 +296,10 @@
       const blocked = Boolean(host.closest('[inert]'))
       if (blocked || (framesLeft > 0 && !visibleRow('[data-line]'))) {
         readyFrame = requestAnimationFrame(() => focusFirstVisibleLine(blocked ? framesLeft : framesLeft - 1))
+        return
+      }
+      if (!isActiveScreen) {
+        focusLater = focusFirstVisibleLine
         return
       }
       if (place) {

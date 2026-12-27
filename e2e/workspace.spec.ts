@@ -1385,6 +1385,66 @@ test('does not save a restored draft over lines that another program has written
   expect(await readFile(path, 'utf8')).toBe(foreign)
 })
 
+for (const [way, open] of [
+  ['a reload', () => page.keyboard.press('F5')],
+  ['closing the window', () => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.close())],
+] as const) {
+  test(`changes no file under the question about unsaved text of ${way}`, async () => {
+    await page.getByRole('button', { name: 'Edit', exact: true }).click()
+    const editor = page.locator('.workspace-editor')
+    const text = editor.locator('[contenteditable="true"]')
+    await expect(editor.locator('[data-caret]')).toBeVisible()
+    await page.keyboard.type('// typed ')
+    const before = await text.innerText()
+    await open()
+    const dialog = page.getByRole('dialog', { name: /Unsaved changes/ })
+    await expect(dialog).toBeFocused()
+    for (const key of ['Enter', 'Space', 'x', 'Delete', 'Escape']) await page.keyboard.press(key)
+    // Around once: the four buttons, and back to the dialog.
+    for (const name of ['Save All', 'Discard All', 'Review Files', 'Cancel']) {
+      await page.keyboard.press('Tab')
+      await expect(dialog.getByRole('button', { name, exact: true })).toBeFocused()
+    }
+    await page.keyboard.press('Tab')
+    await expect.poll(() => dialog.evaluate((element) => element.contains(document.activeElement))).toBe(true)
+    expect(await text.innerText()).toBe(before)
+
+    await dialog.getByRole('button', { name: 'Cancel', exact: true }).click()
+    await expect(editor.locator('[data-caret]')).toBeVisible()
+    await page.keyboard.type('on')
+    await expect(text).toContainText('// typed on')
+  })
+}
+
+test('changes no file under the question about recovered text, which comes back with a reload', async () => {
+  await page.getByRole('button', { name: 'Edit', exact: true }).click()
+  await expect(page.locator('.workspace-editor [data-caret]')).toBeVisible()
+  await page.keyboard.type('// typed ')
+  await expect.poll(storedDraftCount).toBe(1)
+  await crashApp(app, join(root, 'user-data'))
+  await launchWorkspace()
+  const dialog = page.getByRole('dialog', { name: /recovered/ })
+  await expect(dialog).toBeFocused()
+  await dialog.getByRole('button', { name: 'Later', exact: true }).click()
+  await page.getByRole('button', { name: 'Edit', exact: true }).click()
+  const text = page.locator('.workspace-editor [contenteditable="true"]')
+  await expect(page.locator('.workspace-editor [data-caret]')).toBeVisible()
+  const before = await text.innerText()
+
+  await page.keyboard.press('F5')
+  await expect(dialog).toBeVisible()
+  await expect(text).toBeVisible()
+  // The editor used to take the focus some frames later.
+  await page.waitForTimeout(500)
+  await expect(dialog).toBeFocused()
+  for (const key of ['Enter', 'Space', 'x', 'Delete']) await page.keyboard.press(key)
+  expect(await text.innerText()).toBe(before)
+  await dialog.getByRole('button', { name: 'Later', exact: true }).click()
+  await expect(page.locator('.workspace-editor [data-caret]')).toBeVisible()
+  await page.keyboard.type('// on ')
+  await expect(text).toContainText('// on ')
+})
+
 test('goes on typing into the search while another program changes the open file', async () => {
   const path = join(right, 'app.ts')
   await page.getByRole('button', { name: 'Edit', exact: true }).click()

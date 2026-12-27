@@ -104,6 +104,7 @@
     isTargetSelected,
     retitlePane,
   } from './lib/app/explorer-state'
+  import { modalFocus } from './lib/app/modal-focus'
   import { buildPersistedSession } from './lib/app/session'
   import { planPathDrop, type PathDropPlan } from './lib/app/file-drop'
   import {
@@ -3174,7 +3175,7 @@
 
 {#if unsavedDialogOpen}
   <div class="workspace-dialog-backdrop" role="presentation">
-    <div class="workspace-dialog" role="dialog" aria-modal="true" aria-labelledby="unsaved-dialog-title" tabindex="-1">
+    <div use:modalFocus class="workspace-dialog" role="dialog" aria-modal="true" aria-labelledby="unsaved-dialog-title" tabindex="-1">
       <h2 id="unsaved-dialog-title">Unsaved changes in {Array.from($documentWorkspace.documents.values()).filter((item) => item.dirty).length} file(s)</h2>
       <p>Save or discard the open drafts before continuing.</p>
       {#if unsavedDialogError}<p class="workspace-dialog-error">{unsavedDialogError}</p>{/if}
@@ -3189,7 +3190,7 @@
 {/if}
 {#if recoveryDialogOpen && !unsavedDialogOpen}
   <div class="workspace-dialog-backdrop" role="presentation">
-    <div class="workspace-dialog" role="dialog" aria-modal="true" aria-labelledby="recovery-dialog-title" tabindex="-1">
+    <div use:modalFocus class="workspace-dialog" role="dialog" aria-modal="true" aria-labelledby="recovery-dialog-title" tabindex="-1">
       <h2 id="recovery-dialog-title">{$documentWorkspace.recoveredDrafts.length} unsaved document(s) recovered</h2>
       <p>These drafts survived an earlier shutdown. Restore them, inspect them individually, save copies, or discard them.</p>
       <ul class="workspace-dialog-list">
@@ -3225,6 +3226,7 @@
 
 <style>
   .workspace-dialog-backdrop { position: fixed; inset: 0; z-index: 10000; display: grid; place-items: center; padding: 24px; background: rgb(0 0 0 / 55%); }
+  .workspace-dialog:focus { outline: none; }
   .workspace-dialog { width: min(520px, 100%); padding: 18px; border: 1px solid var(--border-color); border-radius: 8px; background: var(--panel-surface); box-shadow: 0 18px 60px rgb(0 0 0 / 45%); }
   .workspace-dialog h2 { margin: 0 0 8px; font-size: 17px; }
   .workspace-dialog p { margin: 0 0 14px; color: var(--muted-text); }
