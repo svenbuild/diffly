@@ -1641,7 +1641,10 @@
 
   function rememberPositionBeforeRefresh(view: CodeView<DifflyCommentAnnotation>) {
     syncUserScroll(view)
+    // On a slow computer the jump to a file that was just selected has not been drawn yet.
+    const target = view['pendingScrollTarget']
     let anchor: ScrollAnchor | undefined = positionToRestore?.anchor ??
+      (target?.type === 'item' && target.id === heldPath ? { type: 'item', id: heldPath, viewportOffset: 0 } : undefined) ??
       filesInView(view).find(({ id }) => id === heldPath) ?? view['getScrollAnchor'](view.getScrollTop())
     if (!anchor) return
     const previous = [...entryByPath.values()].map(({ entry }) => entry)
