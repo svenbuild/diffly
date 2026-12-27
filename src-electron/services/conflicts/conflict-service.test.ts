@@ -229,6 +229,28 @@ describe('ConflictService integration', () => {
     expect(await readFile(path, 'utf8')).toBe('merged by hand\n')
   })
 
+  it.each([true, false])('keeps what another program writes while a resolution is staged (staging fails: %s)', async (fails) => {
+    const { path, session, entry } = await openConflict()
+    const service = new ConflictService(sessions!, new OperationJournal(join(root, '.journal')))
+    const { revision } = await service.open(session.sessionId, entry!.id)
+    git.afterRun = async (args) => {
+      if (args[0] !== 'add') return
+      git.afterRun = async () => {}
+      await writeFile(path, 'from another program\n')
+      if (fails) throw new Error('index.lock')
+      // As if it had been written right before Git read the file.
+      await runGit(root, ['add', '--', entry!.path])
+    }
+
+    await expect(service.resolve({
+      sessionId: session.sessionId, entryId: entry!.id, expectedRevision: revision,
+      resolution: { kind: 'contents', contents: 'typed\n' },
+    })).rejects.toThrow('newer version of another program')
+
+    expect(await readFile(path, 'utf8')).toBe('from another program\n')
+    expect((await runGit(root, ['ls-files', '--unmerged'])).stdout).not.toBe('')
+  })
+
   it('resolves with the merged text on the second try after Git was locked', async () => {
     const { path, session, entry } = await openConflict()
     const service = new ConflictService(sessions!, new OperationJournal(join(root, '.journal')))

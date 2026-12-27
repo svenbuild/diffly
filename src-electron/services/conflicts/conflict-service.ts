@@ -146,6 +146,11 @@ export class ConflictService {
         // Before Git runs, or an edit made meanwhile would count as a part of the resolution.
         resolvedFile = await fileVersion(path)
         await runGit(entry.repositoryRoot, ['add', '--', entry.path])
+        if (await fileVersion(path) !== resolvedFile) {
+          // Another program changed the file. Before Git read it, that text is staged in place of the resolution.
+          const { stdout } = await runGit(entry.repositoryRoot, ['hash-object', '--stdin', `--path=${entry.path}`], { stdin: bytes })
+          if (!(await indexVersion(undo)).includes(stdout.trim())) throw new Error('Another program changed the file.')
+        }
       }
       if ((await readUnmergedStages(entry.repositoryRoot, entry.path)).length > 0) {
         throw new Error('Git still reports the file as unmerged.')
@@ -156,7 +161,9 @@ export class ConflictService {
     } catch (error) {
       let restoreError: unknown = null
       // The file comes first: its text exists nowhere else, while Git still has the stages.
-      await restoreWorkingFile(undo).catch((reason: unknown) => { restoreError = reason })
+      const isNewer = resolvedFile !== '' && await fileVersion(path).catch(() => '') !== resolvedFile
+      if (isNewer) restoreError = new Error('The file has a newer version of another program, which was kept.')
+      else await restoreWorkingFile(undo).catch((reason: unknown) => { restoreError = reason })
       await restoreIndex(undo).catch(async (reason: unknown) => {
         // A locked index often refused the resolution too, then nothing is missing.
         const current = await readUnmergedStages(undo.repositoryRoot, undo.path).catch(() => null)
