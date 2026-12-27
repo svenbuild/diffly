@@ -1,5 +1,57 @@
 # Changelog
 
+## Diffly v0.2.9
+
+Released: 2026-12-27
+
+This stable release protects your text, above all when another program works in the same repository, makes typing faster in most files, and keeps the view where you were.
+
+### Highlights
+
+**Text and files**
+
+- Save works after you or another program staged or committed the file. Before, it only said STALE_DOCUMENT. A file whose text has changed is still refused.
+- Undo after Discard and Replace All works in the same cases, and a conflict can be resolved on the second try after Git was locked.
+- In the File view and in "Edit manually" of a conflict, the rows below stay right after Enter or a deleted line. Before, they were one line off, and removing conflict markers by hand could delete a line of code.
+- Text recovered after a crash can only be restored in the comparison it belongs to, and no longer overwrites lines that another program has added since. A new "Later" button keeps it.
+- While you resolve a conflict, a newer version written by another program is kept.
+- Replace stops before it drops text that you typed into an editable copy.
+- Questions such as "Unsaved changes" take the keyboard. Before, Enter or a letter changed the file under them.
+- Letters typed into the search no longer end up in the file when that is changed by another program or opens slowly.
+
+**Editing**
+
+- Typing is faster in files of 200 to 1,000 lines. In a file of 440 lines the first letter takes 0.08 s instead of 0.29 s.
+- The caret and the view stay at your text after F5, after an outside change and when you switch the view. Before, the next letters could land in another line.
+- Ctrl+A with a quick copy or cut takes the whole text of a large file, and its last lines are always shown.
+- The text cursor blinks without fading, which redrew the window about 33 times a second.
+- Conflicts in long files open and resolve without freezing the window.
+
+**Comments**
+
+- A comment that is not sent yet stays in sight when its line moves or changes. If its place is not certain, it says so.
+- A sent comment lands on the line you saw, also when the file has changed since.
+- A sent comment is shown again when its text is back, for example after a look at another Git tab.
+- Started replies and edits of comments are kept.
+
+**Getting around**
+
+- The view stays at the same line after F5, Stage, Unstage, Discard, Undo and copying a change, and collapsed files stay closed.
+- A search result goes to its line in folder and Git compares, in two files and in other Git tabs.
+- The window no longer stays white when the settings were opened before the first comparison.
+- The list of changes no longer freezes the window for a file that has the same change twice.
+- A selected file no longer keeps saying "Preparing diff..." on a slow computer.
+- Git compares also work with the settings `diff.noprefix`, `diff.mnemonicPrefix` and `color.ui=always`.
+- The Update button appears by itself as soon as an update is found.
+
+### Validation
+
+- `npm run build`
+- `npm run check`
+- `npm run test:unit`
+
+**Full Changelog**: https://github.com/svenbuild/diffly/compare/v0.2.8...v0.2.9
+
 ## Diffly v0.2.8
 
 Released: 2026-12-25
