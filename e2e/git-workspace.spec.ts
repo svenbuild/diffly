@@ -898,6 +898,25 @@ test('keeps a comment beside its line when another program changes the file', as
   await expect(input).toHaveCount(0)
 })
 
+test('lists the changes of a file that has the same change twice', async () => {
+  const lines = Array.from({ length: 60 }, (_, index) => index % 30 === 10 ? 'same' : `line ${index}`)
+  await writeFile(join(root, 'file.txt'), lines.join('\n'))
+  await git(['add', '.'])
+  await git(['commit', '-m', 'base'])
+  await writeFile(join(root, 'file.txt'), lines.join('\n').replaceAll('same', 'other'))
+  await git(['commit', '-am', 'second'])
+  await writeNewFile('new.txt', 3)
+  await launchGitWorkspace()
+  await openLastCommit()
+  await page.getByRole('button', { name: 'Review', exact: true }).click()
+  await page.getByRole('button', { name: 'Comments', exact: true }).click()
+  await selectFile('file.txt')
+  await page.getByRole('tab', { name: 'Changes', exact: true }).click()
+  await expect(page.locator('.hunk-review-list section')).toHaveCount(2)
+  await page.getByRole('tab', { name: 'Threads', exact: true }).click()
+  await expect(page.locator('.hunk-review-list')).toHaveCount(0)
+})
+
 test('sends a comment to the line that was on screen when a Git file has changed since', async () => {
   const { before, after } = commentedVersions()
   await writeFile(join(root, 'file.txt'), before)

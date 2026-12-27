@@ -47,7 +47,8 @@
   {#if $hunkResolution.loadingEntryId === entryId}<p>Loading hunks…</p>{/if}
   {#if $hunkResolution.error}<p class="error">{$hunkResolution.error}</p>{/if}
   <div class="hunk-review-list">
-    {#each hunks as hunk (hunk.fingerprint.changeHash)}
+    <!-- The same change can be in a file twice. -->
+    {#each hunks as hunk (hunk.index)}
       <section id={`hunk-${entryId}-${hunk.fingerprint.changeHash}`}>
         <code>{hunk.header}</code>
         <div class="hunk-actions">
