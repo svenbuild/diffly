@@ -84,6 +84,10 @@ const GIT_DIFF_ENTRY_ARGS = [
 ]
 
 const GIT_DIFF_PATCH_ARGS = [
+  // The Git settings of the user can change both, and the patch could not be read then.
+  '--no-color',
+  '--src-prefix=a/',
+  '--dst-prefix=b/',
   '--no-ext-diff',
   '--no-textconv',
   '--full-index',

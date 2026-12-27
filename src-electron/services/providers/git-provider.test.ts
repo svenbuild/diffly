@@ -29,6 +29,17 @@ describe('GitProvider working tree entries', () => {
     expect(entries).toEqual([])
   })
 
+  it.each([['diff.noprefix', 'true'], ['diff.mnemonicPrefix', 'true'], ['color.ui', 'always']])('reads the changes with the Git setting %s', async (name, value) => {
+    const repoPath = await createRepo()
+    await commitFile(repoPath, 'tracked.txt', 'baseline\n')
+    await git(repoPath, ['config', name, value])
+    await writeFile(join(repoPath, 'tracked.txt'), 'changed\n')
+
+    const entry = findEntry(await createEntries(repoPath), 'unstaged', 'tracked.txt')
+
+    expect(entry?.diffPatchText).toContain('--- a/tracked.txt\n+++ b/tracked.txt\n@@ -1 +1 @@\n-baseline\n+changed\n')
+  })
+
   it('returns untracked entries with their capabilities in a repository without HEAD', async () => {
     const repoPath = await createRepo()
     await writeFile(join(repoPath, 'new.txt'), 'new\n')
