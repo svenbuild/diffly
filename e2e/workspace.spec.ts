@@ -1357,6 +1357,27 @@ test('recovers a debounced editor draft after an unclean shutdown', async () => 
   await expect(restored.locator('[contenteditable="true"]').first()).toContainText('// crash draft')
 })
 
+test('does not save a restored draft over lines that another program has written since', async () => {
+  const path = join(right, 'app.ts')
+  await page.getByRole('button', { name: 'Edit', exact: true }).click()
+  await expect(page.locator('.workspace-editor [data-caret]')).toBeVisible()
+  await page.keyboard.type('// typed ')
+  await expect.poll(storedDraftCount).toBe(1)
+  await crashApp(app, join(root, 'user-data'))
+  const foreign = `// another program\n${await readFile(path, 'utf8')}`
+  await writeFile(path, foreign)
+  await launchWorkspace()
+  await page.getByRole('dialog', { name: /unsaved document.*recovered/i }).getByRole('button', { name: 'Restore all', exact: true }).click()
+
+  const editor = page.getByRole('region', { name: /Editing/ })
+  await expect(editor.getByText('This file changed on disk. Your unsaved edits are preserved.')).toBeVisible()
+  await editor.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect(editor.getByText('STALE_DOCUMENT')).toBeVisible()
+  await expect(editor.locator('[contenteditable="true"]')).toContainText('// typed')
+  await expect(editor.getByRole('button', { name: 'Save a copy…', exact: true })).toBeVisible()
+  expect(await readFile(path, 'utf8')).toBe(foreign)
+})
+
 test('goes on typing into the search while another program changes the open file', async () => {
   const path = join(right, 'app.ts')
   await page.getByRole('button', { name: 'Edit', exact: true }).click()

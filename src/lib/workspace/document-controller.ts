@@ -158,7 +158,8 @@ export class DocumentController {
       result = await this.api.save({
         target: current.document.target,
         contents: current.contents,
-        expectedRevision: current.document.revision,
+        // Of a restored draft, the version it was typed in. Lines that another program has added since then must not get lost.
+        expectedRevision: current.outdatedRevision ?? current.document.revision,
         format: current.format,
       })
     } catch (error) {
@@ -185,7 +186,7 @@ export class DocumentController {
         documents: writable.map((item) => ({
           target: item.document.target,
           contents: item.contents,
-          expectedRevision: item.document.revision,
+          expectedRevision: item.outdatedRevision ?? item.document.revision,
           format: item.format,
         })),
       }) : { ok: true, value: [] }
