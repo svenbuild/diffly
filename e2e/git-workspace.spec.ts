@@ -389,6 +389,8 @@ test('shows a search result of the old version in the tab that has its line', as
   await write('file.ts', ['new', 'new', 'new', ...lines.filter((_, line) => line !== 101 && line !== 200)])
   await write('new.ts', ['new'])
   await launchGitWorkspace()
+  // So low that every line can be in the middle.
+  await setHeight(page, 400)
   const edit = page.getByRole('button', { name: 'Edit', exact: true })
   await edit.click()
   await expect(page.locator('.workspace-editor [data-caret]')).toBeVisible()
@@ -419,7 +421,7 @@ test('shows a search result of the old version in the tab that has its line', as
       await test.step(`${text} from ${tab}`, () => expectInMiddle(page, text, number))
       await expect(page.getByRole('button', { name: 'Save All (1)', exact: true })).toBeVisible()
       // The same without Edit.
-      if (number !== 51) continue
+      if (number !== 51 && number !== 201) continue
       await tabs.getByRole('button', { name: new RegExp(`^${tab}`) }).click()
       await result.click()
       await test.step(`${text} from ${tab} without Edit`, () => expectInMiddle(page, text, number))

@@ -420,8 +420,12 @@
     const editing = $documentWorkspace.mode === 'edit'
     if (!editing) {
       match = matchInDiffs(result, directoryEntries, gitScopeDirectoryEntries)
-      const scope = gitScopeDirectoryEntries.find((entry) => entry.diffEntryId === match.entryId)?.diffEntryScope
-      if (scope) setGitScope(scope)
+      const found = gitScopeDirectoryEntries.find((entry) => entry.diffEntryId === match.entryId)
+      if (found?.diffEntryScope && found.diffEntryScope !== gitScope) {
+        // Before the tab, which would go to the file that was open so far.
+        void selectEntry(found)
+        setGitScope(found.diffEntryScope)
+      }
       await tick()
     }
     // The diff can show another version of the file, the editor opens exactly the one that was found.
@@ -429,6 +433,8 @@
     const entry = exact ??
       (editing ? undefined : directoryEntries.find((candidate) => candidate.relativePath === match.path))
     if (entry && selectedRelativePath !== entry.relativePath) await selectEntry(entry)
+    // The view must know the new tab and file first, or it goes to the start of the file.
+    await tick()
     if (editing) {
       await workspaceDocumentController.open(match.target)
       workspaceDocumentController.focusMatch(
