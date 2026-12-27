@@ -33,7 +33,8 @@ export async function loadInlineHunks(
     return {
       ...changeAnchor(change, partlyStaged),
       metadata: {
-        id: `hunk-${entryId}-${hunk.index}-${change.changeIndex}-${hunk.fingerprint.changeHash}`,
+        // With the session: the buttons of an earlier one do not work any more.
+        id: `hunk-${sessionId}-${entryId}-${hunk.index}-${change.changeIndex}-${hunk.fingerprint.changeHash}`,
         text: hunk.header,
         // Keeps an open confirmation when the row gets another position.
         render: () => row ??= renderActions(sessionId, entryId, hunk, change, operations, refresh),

@@ -2395,6 +2395,17 @@ for (const length of [500, 3000]) test(`reloads two compared files with ${length
   }
 })
 
+test('copies a change between two files after a reload', async () => {
+  await compareFilesAfterFolders()
+  await page.getByRole('button', { name: 'Review', exact: true }).click()
+  const copy = page.getByRole('button', { name: 'Copy left → right', exact: true }).first()
+  await expect(copy).toBeVisible()
+  await reloadAndWait(page)
+  await copy.click()
+  await page.getByRole('button', { name: 'Confirm', exact: true }).click()
+  await expect.poll(async () => await readFile(join(right, 'app.ts'), 'utf8') === await readFile(join(left, 'app.ts'), 'utf8')).toBe(true)
+})
+
 test('searches again after a reload', async () => {
   await search(page, 'message', 2)
   await writeFile(join(right, 'app.ts'), 'export const message = "new"\n// message outside\n')
