@@ -21,18 +21,17 @@ export class EditableFile extends File<undefined> {
     const [numbers, content] = this.code?.children ?? []
     if (!(numbers instanceof HTMLElement) || !(content instanceof HTMLElement)) return
     const { drawn } = this
+    const rows = this.rows()
     const elements = [...content.children] as HTMLElement[]
     const oldLines = new Map(before.map((row, line) => [row, line]))
     // Between several cursors the library makes new rows without colors, although the old ones are still right.
-    const reused = new Set(this.rows())
-    const dropped = before.flatMap((row, line) => drawn.has(line) || reused.has(row) ? [] : [line])
-    const next = this.rows().map((row, line, rows) => {
+    let dropped: Map<string, number[]> | null = null
+    const next = rows.map((row, line) => {
       let oldLine = drawn.has(line) ? line : oldLines.get(row)
-      const same = oldLine === undefined ? dropped.findIndex((old) => elements[old]?.textContent === change[0].getLineText(line)) : -1
-      if (same >= 0) {
-        oldLine = dropped[same]!
-        dropped.splice(0, same + 1)
-        rows[line] = { ...before[oldLine]!, properties: (row as { properties: object }).properties } as Row
+      if (oldLine === undefined) {
+        dropped ??= droppedLines(before, rows, drawn, elements)
+        oldLine = dropped.get(change[0].getLineText(line))?.pop()
+        if (oldLine !== undefined) rows[line] = { ...before[oldLine]!, properties: (row as { properties: object }).properties } as Row
       }
       const moved = oldLine === undefined || (oldLine !== line && drawn.has(oldLine)) ? undefined : elements[oldLine]
       return moved ?? this.createRow(content, row)
@@ -72,4 +71,18 @@ export class EditableFile extends File<undefined> {
     content.insertAdjacentHTML('beforeend', this.fileRenderer.renderPartialHTML([row]))
     return content.lastElementChild as HTMLElement
   }
+}
+
+/** The old lines that got a new row although nothing changed in them, by their text. The first one is last. */
+function droppedLines(before: Row[], after: Row[], drawn: ReadonlyMap<number, unknown>, elements: HTMLElement[]) {
+  const reused = new Set(after)
+  const lines = new Map<string, number[]>()
+  for (let line = Math.min(before.length, elements.length) - 1; line >= 0; line -= 1) {
+    if (drawn.has(line) || reused.has(before[line]!)) continue
+    const text = elements[line]!.textContent ?? ''
+    const same = lines.get(text)
+    if (same) same.push(line)
+    else lines.set(text, [line])
+  }
+  return lines
 }
