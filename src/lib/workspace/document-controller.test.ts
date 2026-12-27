@@ -26,6 +26,45 @@ beforeEach(() => documentWorkspace.set({
 }))
 afterEach(() => vi.unstubAllGlobals())
 describe('document switching', () => {
+  it('keeps text typed into a file that is opened a second time meanwhile', async () => {
+    vi.stubGlobal('window', { setTimeout, clearTimeout })
+    const reads: Array<() => void> = []
+    const api = {
+      open: (target: DocumentTarget) => new Promise<EditableDocument>((resolve) => reads.push(() => resolve(documentFor(target)))),
+      saveDraft: async () => ({ id: 'draft' }), deleteDraft: async () => {},
+    } as unknown as ConstructorParameters<typeof DocumentController>[0]
+    const controller = new DocumentController(api)
+    const opened = [controller.open(target('first')), controller.open(target('first'))]
+    reads[1]!()
+    const { id } = await opened[1]!
+    controller.updateContents(id, 'typed')
+    reads[0]!()
+    await opened[0]
+    expect(get(documentWorkspace).documents.get(id)).toMatchObject({ contents: 'typed', dirty: true })
+    controller.dispose()
+  })
+  it.each([[false, ['new']], [true, ['old']]])('always has a draft of a restored text on disk (disk full: %s)', async (full, left) => {
+    vi.stubGlobal('window', { setTimeout, clearTimeout })
+    const stored = new Set(['old'])
+    const document = documentFor(target('first'))
+    const api = {
+      open: async () => document,
+      loadDraft: async () => ({
+        id: 'old', target: document.target, contents: 'typed', format: document.format,
+        originalRevision: document.revision, selections: [], scrollTop: 0,
+      }),
+      saveDraft: async () => {
+        if (full) throw new Error('disk full')
+        stored.add('new')
+        return { id: 'new' }
+      },
+      deleteDraft: async (id: string) => { stored.delete(id); expect(stored.size).toBeGreaterThan(0) },
+    } as unknown as ConstructorParameters<typeof DocumentController>[0]
+    const controller = new DocumentController(api)
+    await controller.restoreDraft('old', 'test')
+    expect([...stored]).toEqual(left)
+    controller.dispose()
+  })
   it('preserves edits made while a save is in flight', async () => {
     vi.stubGlobal('window', { setTimeout, clearTimeout })
     let completeSave!: () => void

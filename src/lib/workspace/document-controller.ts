@@ -83,7 +83,8 @@ export class DocumentController {
     documentWorkspace.update((state) => ({ ...state, loading: true }))
     try {
       const document = await this.api.open(target)
-      const item = workspaceStateFromDocument(document)
+      // Opened twice, the user can have typed into the first one already.
+      const item = get(documentWorkspace).documents.get(id) ?? workspaceStateFromDocument(document)
       documentWorkspace.update((state) => {
         const documents = new Map(state.documents)
         documents.set(id, item)
@@ -313,8 +314,10 @@ export class DocumentController {
         recoveredDrafts: state.recoveredDrafts.filter((summary) => summary.id !== id),
       }
     })
-    await this.api.deleteDraft(id)
-    if (item.dirty) this.drafts.schedule(item)
+    // The new draft is written first, or a crash right now would lose the text.
+    const stored = item.dirty ? await this.drafts.persist(item).then((draft) => draft.id, () => null) : ''
+    if (stored === null) this.drafts.schedule(item)
+    else if (stored !== id) await this.api.deleteDraft(id)
     await this.api.watch?.(target).catch(() => false)
     this.ensureExternalSubscription()
     return item
