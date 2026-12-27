@@ -15,7 +15,8 @@ export function commentedVersions() {
 export function lineAbove(page: Page, selector = '.diffly-comment-composer') {
   return page.locator(selector).last().evaluate((box) => {
     const { left, top } = box.getBoundingClientRect()
-    const rows = [...box.closest('diffs-container')!.shadowRoot!.querySelectorAll('[data-line]')]
+    // While the box is drawn again, it is not in the page for a moment.
+    const rows = [...box.closest('diffs-container')?.shadowRoot?.querySelectorAll('[data-line]') ?? []]
       .map((row) => ({ row, area: row.getBoundingClientRect() }))
       .filter(({ area }) => area.left <= left + 1 && area.right > left && area.bottom <= top + 1)
     return rows.sort((a, b) => b.area.bottom - a.area.bottom)[0]?.row.textContent
