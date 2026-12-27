@@ -1304,6 +1304,8 @@ test('types into the line that was clicked in the File view after lines were add
   await expect(rows.nth(2)).toHaveAttribute('data-editor-active-line')
   await page.keyboard.press('ControlOrMeta+D')
   await expect(editor.locator('[data-selection-range]')).not.toHaveCount(0)
+  // The browser reports the selection some frames later, and a second key before that would select the same word again.
+  await waitForFrames()
   await page.keyboard.press('ControlOrMeta+D')
   await expect(editor.locator('[data-caret]')).toHaveCount(2)
   await page.keyboard.press('Enter')
