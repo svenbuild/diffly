@@ -448,6 +448,32 @@ test('shows a search result of the old version of a commit in the diff', async (
   await expect(page.getByRole('region', { name: 'Editing a.ts' }).getByText('// unsaved')).toBeVisible()
 })
 
+test('leaves the focus in the search when a file that opens slowly is shown', async () => {
+  await writeChangedFiles(['a.txt', 'b.txt'])
+  await launchGitWorkspace()
+  await selectFile('a.txt')
+  const release = await holdBack('diffly:openDiffEntry')
+  await page.getByRole('button', { name: 'Edit', exact: true }).click()
+  await release.called()
+  await page.getByRole('button', { name: 'Search', exact: true }).click()
+  const field = page.getByPlaceholder('Search comparison')
+  await field.click()
+  await page.keyboard.type('chan')
+  await release()
+  const text = page.locator('.workspace-editor [contenteditable="true"]')
+  await expect(text).toContainText('changed a.txt')
+  // The editor takes the focus some frames later.
+  await page.waitForTimeout(500)
+  await page.keyboard.type('ged')
+  await expect(field).toHaveValue('changed')
+
+  // A click on a file or a result still goes to the editor.
+  for (const target of [page.getByRole('treeitem', { name: /b\.txt/ }), searchResults(page).filter({ hasText: 'a.txt' })]) {
+    await target.click()
+    await expect(page.locator('.workspace-editor [data-caret]')).toBeVisible()
+  }
+})
+
 function selectedPath() {
   return page.evaluate(() => (window as unknown as {
     __difflyE2E: { getState(): { selectedRelativePath: string | null } }

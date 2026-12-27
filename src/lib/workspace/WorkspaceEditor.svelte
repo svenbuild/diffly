@@ -232,6 +232,7 @@
     detach = editor.edit(fileView)
     renderedKey = key
     let moved: ReturnType<typeof movePlace> | null = null
+    let openedByHit = false
     const request = generation
     const started = performance.now()
     const restore = () => {
@@ -250,6 +251,7 @@
         const top = rowTop(line) ?? (fileView instanceof VirtualizedFileDiff ? fileView.getLinePosition(line + 1)?.top : undefined)
         editor.setState({ selections, view: { scrollLeft, scrollTop: top === undefined || offset === undefined ? place.view.scrollTop : top - offset } })
       } else editor.setState({ selections: state.selections, view: { scrollLeft: 0, scrollTop: state.scrollTop } })
+      openedByHit = state.focusRevision > 0 && handledFocusRevision !== state.focusRevision
       handledFocusRevision = state.focusRevision
       ready = true
       historyRevision += 1
@@ -281,7 +283,7 @@
           settled.scrollTop = host.scrollTop
         }
         takeFocus(editor)
-      } else editor.focus({ lineNumber: 'first-visible' })
+      } else if (openedByHit || !typesElsewhere()) editor.focus({ lineNumber: 'first-visible' })
     }
     if (place) void restoreAtOnce()
     else readyFrame = requestAnimationFrame(restore)
@@ -293,11 +295,16 @@
     }
   }
 
-  /** The editor itself waits for the next frame. The user can be typing somewhere else, for example into the search. */
-  function takeFocus(editor: Editor<undefined>) {
+  /** For example into the search while the file was loading or was drawn again. */
+  function typesElsewhere() {
     let focused = document.activeElement
     while (focused?.shadowRoot?.activeElement) focused = focused.shadowRoot.activeElement
-    if (!isActiveScreen || focused?.matches('input, textarea, select')) return
+    return !isActiveScreen || Boolean(focused?.matches('input, textarea, select'))
+  }
+
+  /** The editor itself waits for the next frame. */
+  function takeFocus(editor: Editor<undefined>) {
+    if (typesElsewhere()) return
     editor.focus({ preventScroll: true })
     host.querySelector('diffs-container')?.shadowRoot?.querySelector<HTMLElement>('[contenteditable="true"]')?.focus({ preventScroll: true })
   }
