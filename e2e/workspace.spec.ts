@@ -142,6 +142,13 @@ test('compare settings render every section and keep the active comparison intac
   await expect(page.getByRole('button', { name: 'Edit', exact: true })).toBeVisible()
 })
 
+test('shows the first comparison after the settings were open on the start screen', async () => {
+  await openFileComparison(async () => {
+    await page.getByRole('button', { name: 'Settings', exact: true }).click()
+    await page.getByRole('button', { name: 'Close settings', exact: true }).click()
+  })
+})
+
 test('theme inspector highlights app elements and cleans up on escape', async () => {
   await page.getByRole('button', { name: 'Settings', exact: true }).click()
   await page.getByRole('button', { name: 'Appearance', exact: true }).click()
@@ -2688,7 +2695,7 @@ async function compareFilesAfterFolders() {
 }
 
 /** Reloads the page without the folder comparison and compares both versions of app.ts. */
-async function openFileComparison() {
+async function openFileComparison(onStartScreen = async () => {}) {
   const pane = (folder: string) => ({
     currentPath: folder, history: [folder], historyIndex: 0,
     selectedTargetPath: join(folder, 'app.ts'), selectedTargetKind: 'file' as const,
@@ -2702,6 +2709,7 @@ async function openFileComparison() {
     await save(null, { session: { mode: 'file', setupMode: 'local', ignoreWhitespace: false, ignoreCase: false, ...panes } })
   }, { leftPane: pane(left), rightPane: pane(right) })
   await page.evaluate(() => { location.search = '' })
+  await onStartScreen()
   await page.locator('.setup-launcher').getByRole('button', { name: 'Compare', exact: true }).click()
   await expect(page.locator('.pierre-diff-host [data-line]').first()).toBeVisible()
 }

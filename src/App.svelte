@@ -410,10 +410,6 @@
     return screen === 'compare' || (screen === 'settings' && settingsReturnScreen === 'compare')
   }
 
-  function shouldKeepCompareMounted() {
-    return screen === 'compare' || (screen === 'settings' && settingsReturnScreen === 'compare')
-  }
-
   function syncCompareDirtyState() {
     if (!hasActiveCompareSession() || mode !== 'directory') {
       compareDirtyReason = null
@@ -3002,7 +2998,7 @@
     {activateListEntry}
     {isTargetSelected}
   />
-{:else if shouldKeepCompareMounted()}
+{:else if screen === 'compare' || (screen === 'settings' && settingsReturnScreen === 'compare')}
   <CompareScreen
     isActiveScreen={screen === 'compare' && !unsavedDialogOpen && !recoveryDialogOpen && !themeEditorOpen}
     {updateIndicatorState}
