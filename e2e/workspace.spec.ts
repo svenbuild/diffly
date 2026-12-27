@@ -1357,6 +1357,27 @@ test('recovers a debounced editor draft after an unclean shutdown', async () => 
   await expect(restored.locator('[contenteditable="true"]').first()).toContainText('// crash draft')
 })
 
+test('goes on typing into the search while another program changes the open file', async () => {
+  const path = join(right, 'app.ts')
+  await page.getByRole('button', { name: 'Edit', exact: true }).click()
+  const text = page.locator('.workspace-editor [contenteditable="true"]')
+  await expect(page.locator('.workspace-editor [data-caret]')).toBeVisible()
+  await page.getByRole('button', { name: 'Search', exact: true }).click()
+  const input = page.getByPlaceholder('Search comparison')
+  await input.click()
+  await page.keyboard.type('mes')
+  const foreign = `// another program\n${await readFile(path, 'utf8')}`
+  await writeFile(path, foreign)
+  await expect(text).toContainText('// another program')
+  // The editor used to take the focus some frames later.
+  await waitForFrames()
+  await waitForFrames()
+  await page.keyboard.type('sage')
+  await expect(input).toHaveValue('message')
+  await expect(text).not.toContainText('sage// another')
+  await expect(page.locator('.workspace-editor').getByText('Saved', { exact: true })).toBeVisible()
+})
+
 test('reviews inline with gutter comments, replies, and local hunk confirmation', async () => {
   await page.getByRole('button', { name: 'Review', exact: true }).click()
   await expect(page.getByRole('complementary', { name: 'Review workspace' })).toHaveCount(0)

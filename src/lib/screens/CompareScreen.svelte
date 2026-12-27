@@ -785,6 +785,7 @@
         this={WorkspaceEditorComponent}
         state={$activeWorkspaceDocument}
         opening={$documentWorkspace.loading}
+        {isActiveScreen}
         onSurfaceChange={(surface) => editSurface = surface}
         onSettled={(documentKey) => settledDocumentKey = documentKey}
         {appearanceSettings}

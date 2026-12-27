@@ -21,6 +21,8 @@
   export let reviewSessionId = ''
   export let reviewEntryId = ''
   export let opening = false
+  /** Not while the settings or a dialog are open above the editor. */
+  export let isActiveScreen = true
   export let onSurfaceChange: (surface: 'diff' | 'file') => void = () => {}
   /** Called with the key of the shown document, once it can be edited or its error is visible. */
   export let onSettled: (documentKey: string) => void = () => {}
@@ -291,8 +293,11 @@
     }
   }
 
-  /** The editor itself waits for the next frame. */
+  /** The editor itself waits for the next frame. The user can be typing somewhere else, for example into the search. */
   function takeFocus(editor: Editor<undefined>) {
+    let focused = document.activeElement
+    while (focused?.shadowRoot?.activeElement) focused = focused.shadowRoot.activeElement
+    if (!isActiveScreen || focused?.matches('input, textarea, select')) return
     editor.focus({ preventScroll: true })
     host.querySelector('diffs-container')?.shadowRoot?.querySelector<HTMLElement>('[contenteditable="true"]')?.focus({ preventScroll: true })
   }
